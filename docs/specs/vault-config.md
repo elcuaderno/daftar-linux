@@ -39,6 +39,7 @@ A repository is text that other people and other computers can change. It must n
 | `files.hidden`, `files.show_hidden` | yes |
 | `files.attachments`, `files.ignore`, `daily.*`, `templates.*`, `properties.types.*`, `tasks.statuses.*`, `home.greeting`, `home.clock`, `home.show_*` | yes ([no-obsidian-folder.md](no-obsidian-folder.md)); a path is in the vault by the same rule |
 | `calendar.working_day`, `tasks.default_scheduled`, `notifications.digest_filter`, `jobs.waiting`, `jobs.closed`, `folders."<folder>".*` | yes ([more-vault-settings.md](more-vault-settings.md)) |
+| `work.*` | yes ([work-items.md](work-items.md)) |
 | `vault`, `vault_settings` | never |
 | `editor.vim_mode`, `editor.neovide`, `editor.nvim`, `editor.nvim_config`, `terminal.shell` | never: they name or start a program |
 | `wakatime.*` | never: it sends the notes' paths to a service |
@@ -90,7 +91,12 @@ What a value from the vault must be, the same in every app:
 | `properties.types.<name>` | text of one line that is not blank |
 | `tasks.statuses.<id>.symbol`, `.next` | one character |
 | `tasks.statuses.<id>.name` | text of one line that is not blank |
-| `tasks.statuses.<id>.type` | `TODO`, `IN_PROGRESS`, `DONE`, `CANCELLED` or `NON_TASK` |
+| `tasks.statuses.<id>.type` | `TODO`, `IN_PROGRESS`, `ON_HOLD`, `DONE`, `CANCELLED` or `NON_TASK` |
+| `tasks.statuses.<id>.category` | `backlog`, `unstarted`, `started`, `completed` or `canceled` |
+| `work.archive_folder`, `work.tasks_folder` | a path in the vault, or empty |
+| `work.archive_after_days` | 0 to 36500 |
+| `work.epic_statuses`, `work.epic_closed` | a list of one-line texts |
+| `work.reason_max` | 1 to 10000 |
 | `calendar.working_day` | `HH:MM-HH:MM`, the start before the end |
 | `tasks.default_scheduled` | 0 to 365 |
 | `folders."<folder>".direction` | `rtl`, `ltr` or `auto` |
