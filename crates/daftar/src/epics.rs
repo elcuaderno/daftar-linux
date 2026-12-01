@@ -6,6 +6,10 @@
 //! its progress, and how many of its tasks are blocked and waiting. A click
 //! opens the epic's note; a card dropped on another column, or moved from
 //! its menu, writes the note's `status` and nothing else.
+//!
+//! The keys on a focused card, as on the task board: Enter or o opens the
+//! note, Shift with Left or Right (or H, L) moves the card to the status
+//! before or after, and the Menu key or Shift+F10 opens its menu.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,6 +36,38 @@ pub struct Epics {
     store: RefCell<Option<Rc<VaultStore>>>,
     open: Open,
     moved: Move,
+    /// The epic whose card a key moved: it has the focus again once drawn.
+    refocus: Rc<RefCell<Option<String>>>,
+}
+
+/// What a key does on a focused card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EpicKey {
+    Open,
+    /// Move the card to the status this many over, in the board's order.
+    Move(isize),
+    Menu,
+}
+
+/// The key's meaning on a card, with no Control, Alt or Super held.
+pub fn epic_key(key: gdk::Key, shift: bool) -> Option<EpicKey> {
+    use gdk::Key;
+    Some(match key {
+        Key::Menu => EpicKey::Menu,
+        Key::F10 if shift => EpicKey::Menu,
+        Key::Return | Key::KP_Enter | Key::o => EpicKey::Open,
+        other => match crate::board::card_key(other, shift)? {
+            crate::board::CardKey::Move(step) => EpicKey::Move(step),
+            _ => return None,
+        },
+    })
+}
+
+/// The status [step] over from [from] in [statuses], the board's order;
+/// none past either end.
+pub fn moved_to<'s>(statuses: &'s [String], from: &str, step: isize) -> Option<&'s String> {
+    let at = statuses.iter().position(|status| status == from)?;
+    statuses.get(at.checked_add_signed(step)?)
 }
 
 impl Epics {
@@ -65,7 +101,17 @@ impl Epics {
         stack.add_named(&scroller, Some("columns"));
         stack.add_named(&empty, Some("empty"));
         widget.append(&stack);
-        let epics = Rc::new(Epics { widget, count, columns, stack, unfold, store: RefCell::new(None), open, moved });
+        let epics = Rc::new(Epics {
+            widget,
+            count,
+            columns,
+            stack,
+            unfold,
+            store: RefCell::new(None),
+            open,
+            moved,
+            refocus: Rc::new(RefCell::new(None)),
+        });
         let this = Rc::downgrade(&epics);
         epics.unfold.connect_toggled(move |_| {
             if let Some(this) = this.upgrade() {
@@ -105,6 +151,7 @@ impl Epics {
         } else if !board.closed.is_empty() {
             self.columns.append(&self.folded(&board));
         }
+        self.refocus.borrow_mut().take();
     }
 
     fn column(self: &Rc<Self>, column: &EpicColumn, statuses: &[String], store: &VaultStore, closed: bool) -> gtk::Box {
@@ -268,18 +315,43 @@ impl Epics {
             });
         }
         body.add_controller(click);
+        // Its keys: open, move to the status before or after, or the menu.
         let keys = gtk::EventControllerKey::new();
         {
-            let (open, path) = (self.open.clone(), epic.path.clone());
-            keys.connect_key_pressed(move |_, key, _, _| {
-                if matches!(key, gdk::Key::Return | gdk::Key::KP_Enter) {
-                    open(&path);
-                    return glib::Propagation::Stop;
+            let (open, moved, refocus) = (self.open.clone(), self.moved.clone(), self.refocus.clone());
+            let (path, from, statuses, weak) = (epic.path.clone(), epic.status.clone(), statuses.to_vec(), body.downgrade());
+            keys.connect_key_pressed(move |_, key, _, state| {
+                let held = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK;
+                if state.intersects(held) {
+                    return glib::Propagation::Proceed;
                 }
-                glib::Propagation::Proceed
+                match epic_key(key, state.contains(gdk::ModifierType::SHIFT_MASK)) {
+                    Some(EpicKey::Open) => open(&path),
+                    Some(EpicKey::Move(step)) => {
+                        let Some(to) = moved_to(&statuses, &from, step) else { return glib::Propagation::Stop };
+                        *refocus.borrow_mut() = Some(path.clone());
+                        moved(&path, &from, to);
+                    }
+                    Some(EpicKey::Menu) => {
+                        let Some(card) = weak.upgrade() else { return glib::Propagation::Stop };
+                        let popover = menu(&card, &path, &from, &statuses, open.clone(), moved.clone());
+                        popover.set_pointing_to(Some(&gdk::Rectangle::new(card.width() / 2, card.height() / 2, 1, 1)));
+                        popover.popup();
+                    }
+                    None => return glib::Propagation::Proceed,
+                }
+                glib::Propagation::Stop
             });
         }
         body.add_controller(keys);
+        if self.refocus.borrow().as_deref() == Some(epic.path.as_str()) {
+            let card = body.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(card) = card.upgrade() {
+                    card.grab_focus();
+                }
+            });
+        }
         let drag = gtk::DragSource::builder().actions(gdk::DragAction::MOVE).build();
         {
             let carried = format!("{}\t{}", epic.status, epic.path);
@@ -409,5 +481,22 @@ mod tests {
         assert_eq!(tint("done"), "t-green");
         assert_eq!(tint("shipping"), tint("shipping"));
         assert!(crate::style::TINTS.contains(&tint("shipping").trim_start_matches("t-")));
+    }
+
+    #[test]
+    fn a_card_moves_and_opens_its_menu_from_the_keyboard() {
+        use gdk::Key;
+        assert_eq!(epic_key(Key::Right, true), Some(EpicKey::Move(1)));
+        assert_eq!(epic_key(Key::H, true), Some(EpicKey::Move(-1)));
+        assert_eq!(epic_key(Key::Right, false), None);
+        assert_eq!(epic_key(Key::Return, false), Some(EpicKey::Open));
+        assert_eq!(epic_key(Key::Menu, false), Some(EpicKey::Menu));
+        assert_eq!(epic_key(Key::F10, true), Some(EpicKey::Menu));
+        assert_eq!(epic_key(Key::F10, false), None);
+        let statuses: Vec<String> = ["backlog", "active", "done"].map(String::from).to_vec();
+        assert_eq!(moved_to(&statuses, "active", 1).map(String::as_str), Some("done"));
+        assert_eq!(moved_to(&statuses, "active", -1).map(String::as_str), Some("backlog"));
+        assert_eq!(moved_to(&statuses, "done", 1), None);
+        assert_eq!(moved_to(&statuses, "backlog", -1), None);
     }
 }
