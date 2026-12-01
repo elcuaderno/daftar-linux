@@ -98,7 +98,9 @@ impl EpicPanel {
                 self.rows.append(
                     &gtk::Label::builder()
                         .label(Vault::title(&task.path))
+                        .tooltip_text(&task.path)
                         .xalign(0.0)
+                        .ellipsize(gtk::pango::EllipsizeMode::End)
                         .margin_top(6)
                         .css_classes(["caption", "daftar-note", "heading"])
                         .build(),

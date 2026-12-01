@@ -470,16 +470,30 @@ fn joinable(url: &str) -> bool {
 }
 
 /// A rounded group in its own color: a tinted icon, the title and a count.
+/// The title may be a note's heading or who a task waits for, so it is cut
+/// with an ellipsis rather than widen the pane.
 pub fn card(title: &str, icon: &str, tint: &str, count: Option<usize>) -> gtk::Box {
     let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).css_classes(["daftar-card", tint]).build();
     let head = gtk::Box::builder().spacing(10).build();
     head.append(&gtk::Image::builder().icon_name(icon).css_classes(["card-icon"]).build());
-    head.append(&gtk::Label::builder().label(title).css_classes(["card-title", "heading"]).build());
+    head.append(&title_label(title));
     if let Some(count) = count {
         head.append(&gtk::Label::builder().label(count.to_string()).css_classes(["daftar-count", tint, "numeric"]).build());
     }
     card.append(&head);
     card
+}
+
+/// A card's title: cut with an ellipsis, whole in its tooltip, so its
+/// width never sets the pane's.
+fn title_label(title: &str) -> gtk::Label {
+    gtk::Label::builder()
+        .label(title)
+        .tooltip_text(title)
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .css_classes(["card-title", "heading"])
+        .build()
 }
 
 /// The Tasks plugin's priority emoji as a mark and its color.
@@ -515,6 +529,19 @@ mod tests {
 
     fn task(path: &str, raw: &str, line: usize) -> VaultTask {
         VaultTask { path: path.into(), task: TaskLine::parse(raw, line, "").unwrap() }
+    }
+
+    /// A card's title from the vault (Ready's heading, Waiting's who) never
+    /// sets the pane's width. Needs a display: `xvfb-run -a cargo test -p
+    /// daftar -- --ignored a_long_card_title`.
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_long_card_title_never_widens_the_pane() {
+        gtk::init().unwrap();
+        let long = "Procurement team at the client, after the legal review of the MSA amendment ".repeat(3);
+        let (wide, ..) = card(&long, "emoji-people-symbolic", "t-blue", Some(3)).measure(gtk::Orientation::Horizontal, -1);
+        let (short, ..) = card("Today", "emoji-people-symbolic", "t-blue", Some(3)).measure(gtk::Orientation::Horizontal, -1);
+        assert!(wide <= short + 40, "{wide} against {short}");
     }
 
     #[test]

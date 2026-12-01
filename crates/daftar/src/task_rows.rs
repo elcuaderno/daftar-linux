@@ -64,6 +64,7 @@ pub fn work_marks(work: &WorkItems, task: &VaultTask, show_epic: bool, open: &At
             &gtk::Label::builder()
                 .label(&epic.name)
                 .tooltip_text(&epic.path)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
                 .valign(gtk::Align::Center)
                 .css_classes(["daftar-day", "t-muted"])
                 .build(),
