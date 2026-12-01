@@ -2631,8 +2631,19 @@ mod tests {
 
     #[test]
     fn man_writes_a_page_for_each_command() {
+        // `daftar-cli man` runs on the main thread, with 8 MB of stack on
+        // Linux and macOS. A test thread has 2 MB, and a debug build that
+        // writes a page for every command used 1960 KB of it on macOS and ran
+        // out on Windows, whose frames are larger: the test gets the main
+        // thread's stack, so it fails on a real overflow, not on the margin.
         let dir = tempfile::tempdir().unwrap();
-        clap_mangen::generate_to(Cli::command(), dir.path()).unwrap();
+        let path = dir.path().to_path_buf();
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(move || clap_mangen::generate_to(Cli::command(), path).unwrap())
+            .unwrap()
+            .join()
+            .unwrap();
         assert!(dir.path().join("daftar-cli.1").is_file());
         assert!(dir.path().join("daftar-cli-check.1").is_file());
         assert!(!dir.path().join("daftar-cli-refresh.1").exists(), "a hidden command has no page");
