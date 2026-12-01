@@ -1864,7 +1864,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let settings = config(&root);
             let search = daftar_core::JobSearch::new(&index, &daftar_core::JobKeys::of(&settings), |path| !hidden.contains(path));
             let rules = daftar_core::NotificationRule::all(&settings);
-            alerts::run(&root, &search, &hidden.tasks(&index), &rules, lead, &chrono::Local, chrono::Utc::now())?;
+            alerts::run(&root, &search, &work::items(&root, &index, &hidden), &rules, lead, &chrono::Local, chrono::Utc::now())?;
         }
         Command::Agenda { day, json, waybar, .. } => {
             let (zone, now) = (chrono::Local, chrono::Utc::now());

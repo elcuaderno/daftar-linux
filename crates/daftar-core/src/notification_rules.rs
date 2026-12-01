@@ -10,7 +10,7 @@ use std::path::Path;
 
 use chrono::{Datelike, NaiveTime, Weekday};
 
-use crate::{Clock, ConfigFile, Day, MomentFormat, NoteParser, QueryTask, TasksQuery, VaultTask};
+use crate::{Clock, ConfigFile, Day, MomentFormat, NoteParser, TasksQuery, VaultTask, WorkItems};
 
 /// The section every rule is under, with its id after the dot.
 pub const SECTION: &str = "notifications.rules";
@@ -47,8 +47,9 @@ pub struct NotificationRule {
 pub struct RuleLook<'a> {
     /// A note's text by its path; empty when it is not there.
     pub read: &'a dyn Fn(&str) -> String,
-    /// The vault's tasks.
-    pub tasks: &'a dyn Fn() -> Vec<VaultTask>,
+    /// The vault's tasks with their blocks and epics, which a query sees
+    /// as the task lists do (`docs/specs/work-items.md`, section 7).
+    pub work: &'a dyn Fn() -> WorkItems,
     /// The day a note last changed (`last_change`); None when it is not there.
     pub changed: &'a dyn Fn(&str) -> Option<Day>,
 }
@@ -163,8 +164,9 @@ impl NotificationRule {
             }
             RuleKind::Query(lines) => {
                 let query = TasksQuery::parse(&lines.join("\n"), None);
+                let work = (look.work)();
                 let found: Vec<VaultTask> = query
-                    .run((look.tasks)(), day, |task: &VaultTask| QueryTask::from(task))
+                    .run(work.tasks().to_vec(), day, |task: &VaultTask| work.query_view(task))
                     .into_iter()
                     .filter(|task| !crate::TaskLine::is_closed(task.task.status))
                     .collect();
@@ -222,15 +224,16 @@ impl DigestFilter {
         DigestFilter { lines: file.strings("notifications.digest_filter").unwrap_or_default() }
     }
 
-    /// The tasks of [tasks] every line matches on [today]; a line that
-    /// cannot be read is left out.
-    pub fn keep(&self, tasks: Vec<VaultTask>, today: Day) -> Vec<VaultTask> {
+    /// The tasks of [tasks] every line matches on [today], each seen with
+    /// its blocks and epic as [work] has them; a line that cannot be read is
+    /// left out.
+    pub fn keep(&self, tasks: Vec<VaultTask>, work: &WorkItems, today: Day) -> Vec<VaultTask> {
         if self.lines.is_empty() {
             return tasks;
         }
         let query = TasksQuery::parse(&self.lines.join("\n"), None);
         // Only the filters: the digest keeps its own order and counts every task.
-        let kept = query.run(tasks.iter().enumerate(), today, |(_, task)| QueryTask::from(*task));
+        let kept = query.run(tasks.iter().enumerate(), today, |(_, task)| work.query_view(task));
         let mut at: Vec<usize> = kept.into_iter().map(|(at, _)| at).collect();
         at.sort_unstable();
         at.into_iter().map(|i| tasks[i].clone()).collect()
@@ -383,20 +386,28 @@ mod tests {
         assert!(NotificationRule::all(crate::Settings::resolved(&out, "").file()).is_empty());
     }
 
-    fn tasks(lines: &[(&str, &str)]) -> Vec<VaultTask> {
-        lines
-            .iter()
-            .enumerate()
-            .map(|(line, (path, text))| VaultTask { path: (*path).into(), task: crate::TaskLine::parse(text, line, "").unwrap() })
-            .collect()
+    /// The work of a vault of [files], each a path and its text.
+    fn work(files: &[(&str, &str)]) -> WorkItems {
+        let root = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let file = root.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let statuses = crate::TaskStatuses::default();
+        WorkItems::new(&crate::Vault::index(root.path(), None), &statuses, &crate::WorkSettings::default(), |_| true)
+    }
+
+    fn no_work() -> WorkItems {
+        work(&[])
     }
 
     fn look<'a>(
         read: &'a dyn Fn(&str) -> String,
-        tasks: &'a dyn Fn() -> Vec<VaultTask>,
+        work: &'a dyn Fn() -> WorkItems,
         changed: &'a dyn Fn(&str) -> Option<Day>,
     ) -> RuleLook<'a> {
-        RuleLook { read, tasks, changed }
+        RuleLook { read, work, changed }
     }
 
     #[test]
@@ -405,7 +416,7 @@ mod tests {
         assert!(rule.rings_on(Day::parse("2026-11-23").unwrap()));
         assert!(!rule.rings_on(Day::parse("2026-11-24").unwrap()));
         assert!(rule.rings_on(Day::parse("2026-11-27").unwrap()));
-        let (read, none, never) = (|_: &str| String::new(), Vec::new, |_: &str| None);
+        let (read, none, never) = (|_: &str| String::new(), no_work, |_: &str| None);
         assert!(rule.alert(Day::parse("2026-11-24").unwrap(), &look(&read, &none, &never)).is_none());
         assert!(rule.alert(Day::parse("2026-11-23").unwrap(), &look(&read, &none, &never)).is_some());
         // No days is every day; an empty list, or a word that is no day, is no rule.
@@ -420,19 +431,17 @@ mod tests {
         let file = "[notifications.rules.late]\nquery = [\"due before tomorrow\", \"not done\"]\nat = \"18:00\"\n";
         let rule = NotificationRule::all(&ConfigFile::new(file)).remove(0);
         assert_eq!((rule.note.as_deref(), rule.title()), (None, "Tasks".to_string()));
-        let found = || {
-            tasks(&[
-                ("Tasks/Personal.md", "- [ ] Pay the [[Rent|rent]] 📅 2026-11-25"),
-                ("Tasks/Personal.md", "- [ ] Call the bank 📅 2026-11-20"),
-                ("Tasks/Personal.md", "- [x] Paid 📅 2026-11-20"),
-                ("Tasks/Personal.md", "- [ ] Later 📅 2026-12-20"),
-            ])
-        };
+        let personal = work(&[(
+            "Tasks/Personal.md",
+            "- [ ] Pay the [[Rent|rent]] 📅 2026-11-25\n- [ ] Call the bank 📅 2026-11-20\n- [x] Paid 📅 2026-11-20\n- [ ] Later 📅 2026-12-20\n",
+        )]);
+        let found = || personal.clone();
         let (read, never) = (|_: &str| String::new(), |_: &str| None);
         let alert = rule.alert(day(), &look(&read, &found, &never)).unwrap();
         assert_eq!(alert.body, "2 tasks: Call the bank, Pay the rent");
         assert_eq!(alert.note, None);
-        let none = || tasks(&[("Tasks/Personal.md", "- [ ] Later 📅 2026-12-20")]);
+        let later = work(&[("Tasks/Personal.md", "- [ ] Later 📅 2026-12-20\n")]);
+        let none = || later.clone();
         assert!(rule.alert(day(), &look(&read, &none, &never)).is_none());
         // A query and a heading together, or neither, is no rule.
         assert!(NotificationRule::all(&ConfigFile::new(format!("{file}heading = \"D\"\nnote = \"A.md\"\n"))).is_empty());
@@ -443,7 +452,7 @@ mod tests {
     fn a_quiet_rule() {
         let file = "[notifications.rules.plan]\nnote = \"Plan.md\"\nquiet_days = 14\nat = \"10:00\"\n";
         let rule = NotificationRule::all(&ConfigFile::new(file)).remove(0);
-        let (read, none) = (|_: &str| String::new(), Vec::new);
+        let (read, none) = (|_: &str| String::new(), no_work);
         let fifteen = |_: &str| Some(day().adding_days(-15));
         let alert = rule.alert(day(), &look(&read, &none, &fifteen)).unwrap();
         assert_eq!((alert.title.as_str(), alert.body.as_str(), alert.note.as_deref()), ("Plan", "No change for 15 days", Some("Plan.md")));
@@ -465,14 +474,53 @@ mod tests {
     #[test]
     fn the_digest_is_filtered() {
         let filter = DigestFilter::of(&ConfigFile::new("[notifications]\ndigest_filter = [\"path does not include Elaheh\"]\n"));
-        let due = tasks(&[("Tasks/Elaheh Interviews.md", "- [ ] Apply 📅 2026-11-25"), ("Tasks/Personal.md", "- [ ] Pay 📅 2026-11-25")]);
-        let kept = filter.keep(due.clone(), day());
+        let vault =
+            work(&[("Tasks/Elaheh Interviews.md", "- [ ] Apply 📅 2026-11-25\n"), ("Tasks/Personal.md", "- [ ] Pay 📅 2026-11-25\n")]);
+        let due = vault.tasks().to_vec();
+        let kept = filter.keep(due.clone(), &vault, day());
         assert_eq!(kept.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(), ["Tasks/Personal.md"]);
         assert!(filter.not_understood().is_empty());
         // No filter keeps every task; a line it cannot read is left out and named.
-        assert_eq!(DigestFilter::default().keep(due.clone(), day()), due);
+        assert_eq!(DigestFilter::default().keep(due.clone(), &vault, day()), due);
         let odd = DigestFilter { lines: vec!["path does not include Elaheh".into(), "colour is blue".into()] };
-        assert_eq!(odd.keep(due, day()).len(), 1);
+        assert_eq!(odd.keep(due, &vault, day()).len(), 1);
         assert_eq!(odd.not_understood(), ["colour is blue"]);
+    }
+
+    /// A vault with an epic, a blocker and the task it blocks.
+    fn bayat() -> WorkItems {
+        work(&[
+            ("Bayat.md", "---\ntype: epic\n---\n# Bayat\n"),
+            (
+                "Tasks/Work.md",
+                "## [[Bayat]]\n\n- [ ] Deploy 🆔 d1 📅 2026-11-25\n- [ ] Announce ⛔ d1 📅 2026-11-25\n\n## Other\n\n- [ ] Pay 📅 2026-11-25\n",
+            ),
+        ])
+    }
+
+    #[test]
+    fn a_query_rule_sees_blocks_and_epics() {
+        let vault = bayat();
+        let (read, all, never) = (|_: &str| String::new(), || vault.clone(), |_: &str| None);
+        let ring = |query: &str| {
+            let file = format!("[notifications.rules.q]\nquery = [{query:?}]\nat = \"18:00\"\n");
+            NotificationRule::all(&ConfigFile::new(file)).remove(0).alert(day(), &look(&read, &all, &never)).map(|alert| alert.body)
+        };
+        assert_eq!(ring("is blocked").as_deref(), Some("1 tasks: Announce"));
+        assert_eq!(ring("is blocking").as_deref(), Some("1 tasks: Deploy"));
+        assert_eq!(ring("epic includes bayat").as_deref(), Some("2 tasks: Deploy, Announce"));
+        assert_eq!(ring("no epic").as_deref(), Some("1 tasks: Pay"));
+        assert_eq!(ring("epic includes nothing"), None);
+    }
+
+    #[test]
+    fn the_digest_filter_sees_blocks_and_epics() {
+        let vault = bayat();
+        let texts = |lines: &[&str]| {
+            let filter = DigestFilter { lines: lines.iter().map(ToString::to_string).collect() };
+            filter.keep(vault.tasks().to_vec(), &vault, day()).into_iter().map(|t| t.task.text).collect::<Vec<_>>()
+        };
+        assert_eq!(texts(&["is not blocked"]), ["Deploy", "Pay"]);
+        assert_eq!(texts(&["epic includes Bayat", "is not blocking"]), ["Announce"]);
     }
 }

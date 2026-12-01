@@ -97,8 +97,13 @@ impl VaultStore {
     /// the lists show: epics, dependencies, who each task waits for.
     pub fn work(&self) -> WorkItems {
         let excluded = self.excluded.borrow();
+        self.work_of(|path| !excluded.contains(path))
+    }
+
+    /// The vault's work items over the notes [keep] says.
+    pub fn work_of(&self, keep: impl Fn(&str) -> bool) -> WorkItems {
         let settings = WorkSettings::of(daftar_core::Settings::read(&self.root).file());
-        WorkItems::new(&self.index(), &TaskStatuses::current(), &settings, |path| !excluded.contains(path))
+        WorkItems::new(&self.index(), &TaskStatuses::current(), &settings, keep)
     }
 
     /// Gives [task] an ID, drawn for its note, or keeps its own; the ID.

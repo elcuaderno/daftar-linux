@@ -19,7 +19,7 @@ use std::process::Command;
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde_json::{Map, Value, json};
 
-use daftar_core::{Day, JobSearch, Meeting, NotificationRule, RuleLook, VaultTask, reading_places};
+use daftar_core::{Day, JobSearch, Meeting, NotificationRule, RuleLook, WorkItems, reading_places};
 
 /// Minutes before a meeting, when neither `--before` nor
 /// `notifications.meeting_lead` says: the app's.
@@ -190,12 +190,12 @@ impl Sent {
 
 /// Sends what is due for the vault at [root] at [now]: the meetings of the
 /// week notes from yesterday to tomorrow and the booked events of [jobs],
-/// [lead] minutes ahead, and the [rules] at their time, each once. Gives
-/// what it sent.
+/// [lead] minutes ahead, and the [rules] at their time, their queries on
+/// [work], each once. Gives what it sent.
 pub fn run<Tz: TimeZone>(
     root: &Path,
     jobs: &JobSearch,
-    tasks: &[VaultTask],
+    work: &WorkItems,
     rules: &[NotificationRule],
     lead: i64,
     zone: &Tz,
@@ -209,9 +209,9 @@ pub fn run<Tz: TimeZone>(
     let mut sent = Sent::load(&file).pruned(now);
     let mut alerts = due(&events, &sent, now, lead, zone);
     let read = |note: &str| fs::read_to_string(root.join(note)).unwrap_or_default();
-    let all = || tasks.to_vec();
+    let all = || work.clone();
     let changed = |note: &str| daftar_core::notification_rules::last_change(root, note);
-    alerts.extend(rule_alerts(rules, &RuleLook { read: &read, tasks: &all, changed: &changed }, &sent, now, zone));
+    alerts.extend(rule_alerts(rules, &RuleLook { read: &read, work: &all, changed: &changed }, &sent, now, zone));
     let mut failure = None;
     for alert in &alerts {
         if let Err(error) = send(alert) {
@@ -422,8 +422,12 @@ mod tests {
             "[notifications.rules.diary]\nnote = \"Diet/Diary.md\"\nheading = \"D MMM YYYY · dddd\"\nat = \"21:00\"\n",
         );
         let rules = NotificationRule::all(&file);
-        let (empty, no_tasks, never) = (|_: &str| String::new(), Vec::new, |_: &str| None);
-        let none = RuleLook { read: &empty, tasks: &no_tasks, changed: &never };
+        let no_work = || {
+            let statuses = daftar_core::TaskStatuses::default();
+            WorkItems::new(&daftar_core::VaultIndex::default(), &statuses, &daftar_core::WorkSettings::default(), |_| true)
+        };
+        let (empty, never) = (|_: &str| String::new(), |_: &str| None);
+        let none = RuleLook { read: &empty, work: &no_work, changed: &never };
         let none = &none;
         let alerts = rule_alerts(&rules, none, &Sent::default(), at("2026-11-25T21:00:30"), &Utc);
         assert_eq!(alerts.len(), 1);
@@ -435,7 +439,7 @@ mod tests {
         let sent = Sent { keys: [(alerts[0].key.clone(), alerts[0].start)].into() };
         assert!(rule_alerts(&rules, none, &sent, at("2026-11-25T21:01:00"), &Utc).is_empty());
         let today = |_: &str| "### 25 Nov 2026 · Wednesday\n".to_string();
-        let written = RuleLook { read: &today, tasks: &no_tasks, changed: &never };
+        let written = RuleLook { read: &today, work: &no_work, changed: &never };
         assert!(rule_alerts(&rules, &written, &Sent::default(), at("2026-11-25T21:00:30"), &Utc).is_empty());
     }
 

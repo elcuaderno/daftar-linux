@@ -152,10 +152,12 @@ impl Notifier {
         let jobs = JobSearch::new(&store.index(), &wanted.jobs, |_| true);
         let prep = |meeting: &Meeting| prep_for(&jobs, meeting).map(|(_, path)| path);
         let read = |note: &str| std::fs::read_to_string(store.root.join(note)).unwrap_or_default();
-        let all = || tasks.clone();
+        // Every note's, as the digest counts them, with their blocks and epics.
+        let work = store.work_of(|_| true);
+        let all = || work.clone();
         let changed = |note: &str| daftar_core::notification_rules::last_change(&store.root, note);
-        let look = RuleLook { read: &read, tasks: &all, changed: &changed };
-        let groups = |day| TaskGroups::new(wanted.digest_filter.keep(tasks.clone(), day), day, 0);
+        let look = RuleLook { read: &read, work: &all, changed: &changed };
+        let groups = |day| TaskGroups::new(wanted.digest_filter.keep(tasks.clone(), &work, day), day, 0);
         let alerts = plan(&meetings, prep, groups, &look, Local::now(), wanted);
         *self.pending.borrow_mut() = alerts;
     }
@@ -259,14 +261,14 @@ mod tests {
         assert_eq!(pending.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["later"]);
         assert!(take_due(&mut pending, at(9, 57)).is_empty());
     }
-    use daftar_core::{TaskLine, VaultTask};
+    use daftar_core::{TaskLine, TaskStatuses, VaultIndex, VaultTask, WorkItems, WorkSettings};
 
     fn empty(_: &str) -> String {
         String::new()
     }
 
-    fn no_tasks() -> Vec<VaultTask> {
-        Vec::new()
+    fn no_work() -> WorkItems {
+        WorkItems::new(&VaultIndex::default(), &TaskStatuses::default(), &WorkSettings::default(), |_| true)
     }
 
     fn never(_: &str) -> Option<Day> {
@@ -274,7 +276,7 @@ mod tests {
     }
 
     /// A vault where no rule finds anything to ring for but a missing heading.
-    const NOTHING: RuleLook<'static> = RuleLook { read: &empty, tasks: &no_tasks, changed: &never };
+    const NOTHING: RuleLook<'static> = RuleLook { read: &empty, work: &no_work, changed: &never };
 
     #[test]
     fn meetings_ahead_ring_before_they_start() {
@@ -319,7 +321,7 @@ mod tests {
             jobs: JobKeys::default(),
         };
         let index = {
-            let mut index = daftar_core::VaultIndex::default();
+            let mut index = VaultIndex::default();
             let path = "Companies/Acme/Acme.md";
             let parsed = daftar_core::NoteParser::parse("---\njob_stage: screening\n---\n");
             index.notes.insert(path.into(), daftar_core::NoteEntry { path: path.into(), modified: std::time::SystemTime::now(), parsed });
@@ -374,7 +376,7 @@ mod tests {
         assert_eq!(alerts[0].note.as_deref(), Some("Diet/Diary.md"));
         // Written before its time: nothing rings.
         let today = |_: &str| "## 2026-11-25\n".to_string();
-        let written = RuleLook { read: &today, tasks: &no_tasks, changed: &never };
+        let written = RuleLook { read: &today, work: &no_work, changed: &never };
         assert!(plan(&[], |_| None, |_| TaskGroups::default(), &written, at(25, 20), &wanted).is_empty());
         // After its time, it is tomorrow's, for tomorrow's heading.
         let alerts = plan(&[], |_| None, |_| TaskGroups::default(), &written, at(25, 22), &wanted);
