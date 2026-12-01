@@ -1,6 +1,7 @@
 //! Undo of an edit made outside an editor (`docs/specs/redesign.md`,
 //! section 13): a tick, a status, a postpone, a board drop, the task form,
-//! a new task, Sort Tasks or an epic's move writes at once, and a toast says
+//! a new task, Sort Tasks, an epic's move, a move or a rename of a note or
+//! a folder, or a note sent to the Trash writes at once, and a toast says
 //! what it did with Undo. Undo, or Ctrl+Z while no text has the focus, takes
 //! back the newest edit, when its lines are still where it wrote them.
 
@@ -25,15 +26,21 @@ impl Window {
     /// The toast of [receipt], the edit just written, with Undo. A new one
     /// takes the place of the one shown, so they do not queue.
     pub(super) fn offer_undo(&self, receipt: Option<EditUndo>) {
-        let Some(receipt) = receipt else { return };
+        if let Some(receipt) = receipt {
+            self.offer(&receipt.said);
+        }
+    }
+
+    /// The toast of the edit just kept, which [said] names, with Undo.
+    pub(super) fn offer(&self, said: &str) {
         if let Some(shown) = self.undo_toast.borrow_mut().take() {
             shown.dismiss();
         }
         let toast = adw::Toast::builder()
-            .title(&receipt.said)
+            .title(said)
             .use_markup(false)
             .button_label("_Undo")
-            .timeout(timeout(&receipt.said, false, ToastOffer::Undo))
+            .timeout(timeout(said, false, ToastOffer::Undo))
             .build();
         let this = self.clone();
         toast.connect_button_clicked(move |_| this.undo_edit());
@@ -50,7 +57,13 @@ impl Window {
             shown.dismiss();
         }
         let (text, failure) = match result {
-            Ok(text) => (text, false),
+            Ok(undone) => {
+                // A move or a trash taken back: the tree, the tabs and the marks follow.
+                if let Some(files) = undone.files {
+                    self.files_done(files);
+                }
+                (undone.said, false)
+            }
             Err(text) => (text, true),
         };
         let toast = adw::Toast::builder().title(&text).use_markup(false).timeout(timeout(&text, failure, ToastOffer::None)).build();

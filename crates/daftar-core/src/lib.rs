@@ -119,7 +119,7 @@ pub use day::Day;
 pub use detected::{Detected, DetectedItem, DetectedKind};
 pub use drill::{Card, Drill, DrillState, Rating, Review};
 pub use due_tasks::DueTasks;
-pub use edit_undo::{EditUndo, Offer as ToastOffer, UndoStack, What as UndoWhat};
+pub use edit_undo::{EditUndo, MoveUndo, Offer as ToastOffer, TrashUndo, UndoStack, Undoable, What as UndoWhat};
 pub use editor_commands::{EditorCommands, Return, Snippet, TextEdit};
 pub use empty_states::{BoardFacts, EmptyAction, EmptyState, EmptyStates};
 pub use focus_paragraph::FocusParagraph;

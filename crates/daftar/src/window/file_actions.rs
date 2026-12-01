@@ -82,30 +82,10 @@ impl Window {
 
     /// The note at [path] to the Trash, and a toast that takes it back.
     fn trash_with_undo(&self, store: &Rc<VaultStore>, path: &str) {
-        let links = files::linking_notes(&store.index(), path);
         match files::trash_kept(store, path) {
-            Ok((done, trashed)) => {
+            Ok(done) => {
+                store.wrote();
                 self.files_done(done);
-                let mut said = format!("Moved {} to the Trash.", daftar_core::Vault::title(path));
-                if links > 0 {
-                    let notes = if links == 1 { "1 note links here".to_string() } else { format!("{links} notes link here") };
-                    said.push_str(&format!(" {notes}; their links show as missing."));
-                }
-                let toast = adw::Toast::builder()
-                    .title(&said)
-                    .use_markup(false)
-                    .button_label("_Undo")
-                    .timeout(daftar_core::edit_undo::seconds(&said, false, daftar_core::ToastOffer::Undo).ceil() as u32)
-                    .build();
-                let (this, store) = (self.clone(), store.clone());
-                toast.connect_button_clicked(move |_| match files::untrash(&store, &trashed) {
-                    Ok(()) => {
-                        this.files_changed(std::collections::BTreeSet::from([trashed.path.clone()]));
-                        this.toasts.add_toast(crate::toast("Undid Move to Trash"));
-                    }
-                    Err(why) => this.toasts.add_toast(crate::toast(&why)),
-                });
-                self.toasts.add_toast(toast);
             }
             Err(why) => self.toasts.add_toast(crate::toast(&why)),
         }
@@ -178,18 +158,22 @@ impl Window {
                 Ok(done) => {
                     all.changed.extend(done.changed);
                     all.moves.extend(done.moves);
+                    all.said = done.said;
                 }
                 Err(error) => self.toasts.add_toast(crate::toast(&error.to_string())),
             }
         }
         store.wrote();
-        let count = moving.len();
+        // One item's toast offers Undo; several are taken back one by one, newest first.
+        if moving.len() > 1 {
+            all.said = None;
+            self.toasts.add_toast(crate::toast(&format!(
+                "Moved {} items to {}",
+                moving.len(),
+                if folder.is_empty() { "the vault" } else { folder.rsplit('/').next().unwrap_or(folder) }
+            )));
+        }
         self.files_done(all);
-        self.toasts.add_toast(crate::toast(&if count == 1 {
-            format!("Moved {} to {}", daftar_core::Vault::title(&moving[0]), if folder.is_empty() { "the top" } else { folder })
-        } else {
-            format!("Moved {count} files to {}", if folder.is_empty() { "the top" } else { folder })
-        }));
     }
 
     pub(super) fn files_done(&self, done: Done) {
@@ -199,6 +183,9 @@ impl Window {
         self.sidebar.set_iconic(store.iconic.borrow().clone());
         self.files_changed(done.changed.clone());
         self.refresh_marks();
+        if let Some(said) = &done.said {
+            self.offer(said);
+        }
         if done.moves.is_empty() {
             if let Some(path) = done.open {
                 self.open(&path, None);
@@ -211,9 +198,6 @@ impl Window {
             if let Some(moved) = done.moves.get(&path) {
                 self.go_in(&tab, moved, None, None, false);
             }
-        }
-        if done.moves.len() > 1 {
-            self.toasts.add_toast(crate::toast(&format!("Moved {} files; the links to them follow.", done.moves.len())));
         }
     }
 

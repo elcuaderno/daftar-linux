@@ -3,17 +3,24 @@
 //! tick, a status, a postpone, a board drop, the task form, a new task, Sort
 //! Tasks, an epic's move. It holds the one run of lines the edit changed, as
 //! they were and as they became, so an undo writes back bytes the file had
-//! and nothing about how a task is written changes.
+//! and nothing about how a task is written changes. A move or a rename of a
+//! note or a folder (`MoveUndo`) and a note sent to the Trash (`TrashUndo`)
+//! are kept beside them, in one stack (`Undoable`).
 //!
 //! An undo follows the rule of every edit (`VaultEdits`): the file is read
 //! again, and the lines are put back only when the lines the edit wrote are
 //! still exactly there. A note changed since is left as it is.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::SystemTime;
 
 use crate::day::Day;
 use crate::task_board::Drop;
 use crate::task_line::{TaskLine, plain_text};
 use crate::task_lists::relative_label;
 use crate::task_status::{TaskStatuses, TaskType};
+use crate::text::slugs;
+use crate::vault::Vault;
 use crate::vault_edits::Failure;
 
 /// The longest a task's words are in a notice.
@@ -192,10 +199,174 @@ pub fn seconds(text: &str, failure: bool, offer: Offer) -> f64 {
     seconds.min(20.0)
 }
 
+/// What a move or a rename of a note or a folder did, kept so it can be
+/// taken back (`docs/specs/redesign.md`, 13.3), the port of the Mac's
+/// `MoveUndo`: where each file went, and the text before and after of
+/// every note whose links it rewrote. An undo moves each file back by a
+/// plain rename and writes the notes' texts back, only when every file is
+/// where the move left it, every old place is free, and every note it
+/// rewrote is as it left it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveUndo {
+    /// Old path to new path: one for a note, many for a folder.
+    pub moves: BTreeMap<String, String>,
+    /// The notes whose links followed, by their path after the move: the
+    /// text before and after.
+    pub touched: BTreeMap<String, (String, String)>,
+    /// The folder moved, old and new; `None` for a file.
+    pub folder: Option<(String, String)>,
+    pub said: String,
+    pub action: String,
+}
+
+impl MoveUndo {
+    /// The receipt of a move of [from] to [to], a folder when [folder].
+    pub fn new(
+        from: &str,
+        to: &str,
+        folder: bool,
+        moves: BTreeMap<String, String>,
+        touched: BTreeMap<String, (String, String)>,
+    ) -> MoveUndo {
+        let notes = touched.keys().filter(|path| !moves.values().any(|moved| moved == *path)).count();
+        let (said, action) = Self::words(from, to, folder, notes);
+        MoveUndo { moves, touched, folder: folder.then(|| (from.to_string(), to.to_string())), said, action }
+    }
+
+    /// The words of a move of [from] to [to]: a rename when the folder is
+    /// the same, a move else; [notes] is how many other notes' links followed.
+    pub fn words(from: &str, to: &str, folder: bool, notes: usize) -> (String, String) {
+        let name = |path: &str| if Vault::is_note(path) { Vault::title(path) } else { last(path).to_string() };
+        let follow = match notes {
+            0 => String::new(),
+            1 => " 1 note's links follow.".into(),
+            n => format!(" {n} notes' links follow."),
+        };
+        if parent(from) == parent(to) {
+            return (format!("Renamed {} to {}.", name(from), name(to)), if folder { "Rename Folder" } else { "Rename Note" }.into());
+        }
+        let into = match parent(to) {
+            "" => "the vault",
+            folder => last(folder),
+        };
+        (format!("Moved {} to {into}.{follow}", name(to)), if folder { "Move Folder" } else { "Move Note" }.into())
+    }
+
+    /// Why the move cannot go back, as the toast says it; `None` when it
+    /// can. [exists] says whether a vault path is a file or a folder now,
+    /// and [text] what a note holds now. An old place that differs from the
+    /// new one only by case is the file itself on a disk that folds case,
+    /// not a file in the way.
+    pub fn refusal(&self, exists: impl Fn(&str) -> bool, text: impl Fn(&str) -> Option<String>) -> Option<String> {
+        let taken = |old: &str, new: &str| exists(old) && slugs::fold(old) != slugs::fold(new);
+        if let Some((from, to)) = &self.folder {
+            let name = last(to);
+            if !exists(to) {
+                return Some(format!("{name} is not there any more; nothing was undone."));
+            }
+            if taken(from, to) {
+                return Some(format!("{name} could not go back: {from} is taken; nothing was undone."));
+            }
+        }
+        for (old, new) in &self.moves {
+            if !exists(new) {
+                return Some(format!("{} is not there any more; nothing was undone.", Vault::title(new)));
+            }
+            if self.folder.is_none() && taken(old, new) {
+                return Some(format!("{} could not go back: {old} is taken; nothing was undone.", Vault::title(new)));
+            }
+        }
+        self.touched
+            .iter()
+            .find(|(path, (_, after))| text(path).as_ref() != Some(after))
+            .map(|(path, _)| format!("{} changed since; nothing was undone.", Vault::title(path)))
+    }
+
+    /// The moves the other way: new path to old.
+    pub fn reversed(&self) -> BTreeMap<String, String> {
+        self.moves.iter().map(|(old, new)| (new.clone(), old.clone())).collect()
+    }
+}
+
+/// A note sent to the Trash, kept so it can be taken back
+/// (`docs/specs/redesign.md`, 13.3): its bytes, its path and its bookmark,
+/// read before the trash, and when the Trash took it, to find its copy by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrashUndo {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    pub bookmarked: bool,
+    pub at: SystemTime,
+}
+
+impl TrashUndo {
+    /// The largest note a trash keeps in memory to take back: a larger one
+    /// asks first and has no Undo.
+    pub const LARGEST: u64 = 16 * 1024 * 1024;
+    pub const ACTION: &str = "Move to Trash";
+
+    /// The words of a trash of [path] that [links] notes link to.
+    pub fn words(path: &str, links: usize) -> String {
+        let mut said = format!("Moved {} to the Trash.", Vault::title(path));
+        match links {
+            0 => {}
+            1 => said.push_str(" 1 note links here; their links show as missing."),
+            n => said.push_str(&format!(" {n} notes link here; their links show as missing.")),
+        }
+        said
+    }
+
+    /// Why it cannot come back, when a file is at its path again.
+    pub fn refusal(path: &str, taken: bool) -> Option<String> {
+        taken.then(|| format!("{path} is there again; nothing was undone."))
+    }
+}
+
+/// One edit made outside an editor that can be taken back: lines of a
+/// note, a move or a rename, or a note sent to the Trash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Undoable {
+    Lines(EditUndo),
+    Move(MoveUndo),
+    Trash(TrashUndo),
+}
+
+impl Undoable {
+    /// What Undo names: `Complete Task`, `Move Note`.
+    pub fn action(&self) -> &str {
+        match self {
+            Undoable::Lines(edit) => &edit.action,
+            Undoable::Move(edit) => &edit.action,
+            Undoable::Trash(_) => TrashUndo::ACTION,
+        }
+    }
+
+    /// The vault paths it is about: a line edit's note, a move's every
+    /// path before and after and the notes it rewrote, a trashed note's.
+    pub fn paths(&self) -> BTreeSet<&str> {
+        match self {
+            Undoable::Lines(edit) => BTreeSet::from([edit.path.as_str()]),
+            Undoable::Move(edit) => edit
+                .moves
+                .iter()
+                .flat_map(|(old, new)| [old.as_str(), new.as_str()])
+                .chain(edit.touched.keys().map(String::as_str))
+                .collect(),
+            Undoable::Trash(edit) => BTreeSet::from([edit.path.as_str()]),
+        }
+    }
+}
+
+impl From<EditUndo> for Undoable {
+    fn from(edit: EditUndo) -> Undoable {
+        Undoable::Lines(edit)
+    }
+}
+
 /// The receipts of a window, the newest last, at most [EditUndo::DEPTH].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UndoStack {
-    receipts: Vec<EditUndo>,
+    receipts: Vec<Undoable>,
 }
 
 impl EditUndo {
@@ -204,19 +375,19 @@ impl EditUndo {
 }
 
 impl UndoStack {
-    pub fn push(&mut self, receipt: EditUndo) {
-        self.receipts.push(receipt);
+    pub fn push(&mut self, receipt: impl Into<Undoable>) {
+        self.receipts.push(receipt.into());
         if self.receipts.len() > EditUndo::DEPTH {
             self.receipts.remove(0);
         }
     }
 
     /// The newest receipt, taken off.
-    pub fn pop(&mut self) -> Option<EditUndo> {
+    pub fn pop(&mut self) -> Option<Undoable> {
         self.receipts.pop()
     }
 
-    pub fn last(&self) -> Option<&EditUndo> {
+    pub fn last(&self) -> Option<&Undoable> {
         self.receipts.last()
     }
 
@@ -228,15 +399,24 @@ impl UndoStack {
         self.receipts.is_empty()
     }
 
-    /// Drops the receipts of [path]: after a refusal, what was written
-    /// before it in the same note was written under it.
-    pub fn forget(&mut self, path: &str) {
-        self.receipts.retain(|r| r.path != path);
+    /// Drops the receipts that name any of [paths]: after a refusal, what
+    /// was written before it there was written under it.
+    pub fn forget<'a>(&mut self, paths: impl IntoIterator<Item = &'a str>) {
+        let paths: BTreeSet<&str> = paths.into_iter().collect();
+        self.receipts.retain(|r| r.paths().is_disjoint(&paths));
     }
 
     pub fn clear(&mut self) {
         self.receipts.clear();
     }
+}
+
+fn last(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
 #[cfg(test)]
@@ -442,8 +622,8 @@ mod tests {
             });
         }
         assert_eq!(stack.len(), 30);
-        assert_eq!(stack.pop().unwrap().line, 30);
-        stack.forget("a.md");
+        assert!(matches!(stack.pop(), Some(Undoable::Lines(EditUndo { line: 30, .. }))));
+        stack.forget(["a.md"]);
         assert!(stack.is_empty());
     }
 }

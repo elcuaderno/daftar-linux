@@ -13,6 +13,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_perc
 use rayon::prelude::*;
 use regex::Regex;
 
+use crate::edit_undo::MoveUndo;
 use crate::link_resolver::LinkResolver;
 use crate::note_parser::Wikilink;
 use crate::text::slugs;
@@ -208,6 +209,19 @@ impl VaultMoves {
     /// Moves the files on disk, then writes the notes whose links changed.
     /// Returns every vault path that changed, old and new.
     pub fn perform(from: &str, to: &str, index: &VaultIndex, root: &Path) -> Result<BTreeSet<String>, MoveFailure> {
+        Self::perform_keeping(from, to, index, root).map(|(changed, _)| changed)
+    }
+
+    /// As `perform`, and the text before and after of every note whose
+    /// links it rewrote, by its path after the move: what an Undo writes
+    /// back (`MoveUndo`).
+    #[expect(clippy::type_complexity, reason = "the changed paths and the texts, as the Mac's performKeeping returns them")]
+    pub fn perform_keeping(
+        from: &str,
+        to: &str,
+        index: &VaultIndex,
+        root: &Path,
+    ) -> Result<(BTreeSet<String>, BTreeMap<String, (String, String)>), MoveFailure> {
         crate::VaultEdits::writable(root).map_err(|_| MoveFailure::ReadOnly)?;
         let moves = Self::plan(from, to, &index.files)?;
         let (source, destination) = (root.join(from), root.join(to));
@@ -221,14 +235,14 @@ impl VaultMoves {
         // A folder with no file in it moves alone: no link can name it.
         if moves.is_empty() {
             if !index.empty_folders.contains(from) {
-                return Ok(BTreeSet::new());
+                return Ok((BTreeSet::new(), BTreeMap::new()));
             }
             if differs && destination.exists() {
                 return Err(MoveFailure::Exists(to.into()));
             }
             make_parent()?;
             move_item(&source, &destination)?;
-            return Ok(BTreeSet::from([from.to_string(), to.to_string()]));
+            return Ok((BTreeSet::from([from.to_string(), to.to_string()]), BTreeMap::new()));
         }
         let (old_name, new_name) = (last(from), last(to));
         let folder_note = moves.get(&format!("{from}/{old_name}.md")) == Some(&format!("{to}/{new_name}.md")) && old_name != new_name;
@@ -244,6 +258,14 @@ impl VaultMoves {
             return Err(MoveFailure::Exists(format!("{to}/{new_name}.md")));
         }
         let edits = Self::relinked(index, &moves, |path| fs::read_to_string(root.join(path)).ok());
+        let back: BTreeMap<&String, &String> = moves.iter().map(|(old, new)| (new, old)).collect();
+        let texts: BTreeMap<String, (String, String)> = edits
+            .iter()
+            .filter_map(|(path, text)| {
+                let before = fs::read_to_string(root.join(back.get(path).copied().unwrap_or(path))).ok()?;
+                Some((path.clone(), (before, text.clone())))
+            })
+            .collect();
         make_parent()?;
         move_item(&source, &destination)?;
         // The folder note, renamed with its folder.
@@ -251,16 +273,74 @@ impl VaultMoves {
             move_item(&destination.join(format!("{old_name}.md")), &destination.join(format!("{new_name}.md")))?;
         }
         for (path, text) in &edits {
-            let file = root.join(path);
-            let temporary = file.with_file_name(format!(".{}.daftar-{}", last(path), std::process::id()));
-            fs::write(&temporary, text)?;
-            fs::rename(&temporary, &file)?;
+            write_note(&root.join(path), text)?;
         }
         let mut changed: BTreeSet<String> = moves.keys().chain(moves.values()).cloned().collect();
         changed.insert(from.into());
         changed.insert(to.into());
+        Ok((changed, texts))
+    }
+
+    /// Takes back [undo]: each file goes back by a plain rename, with no
+    /// link rewritten, and each note whose links followed gets its text
+    /// back. Refused, with nothing written, when a file is not where the
+    /// move left it, an old place is taken, or a note it rewrote changed
+    /// since (`MoveUndo::refusal`). A folder goes back whole, by one rename,
+    /// so its empty folders and the files the index does not list go with
+    /// it. Returns every vault path that changed, old and new.
+    pub fn undo(undo: &MoveUndo, root: &Path) -> Result<BTreeSet<String>, String> {
+        crate::VaultEdits::writable(root).map_err(|e| e.to_string())?;
+        let exists = |path: &str| root.join(path).exists();
+        if let Some(refusal) = undo.refusal(exists, |path| fs::read_to_string(root.join(path)).ok()) {
+            return Err(refusal);
+        }
+        let failed = |e: MoveFailure| format!("{e}; nothing more was undone.");
+        let mut moved = undo.moves.clone();
+        if let Some((from, to)) = &undo.folder {
+            let destination = root.join(from);
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent).map_err(|e| failed(e.into()))?;
+            }
+            move_item(&root.join(to), &destination).map_err(failed)?;
+            // Its files are where the move found them now, but for a folder
+            // note renamed with its folder.
+            moved = moved
+                .into_iter()
+                .map(|(old, new)| {
+                    let now = format!("{from}{}", &new[to.len()..]);
+                    (old, now)
+                })
+                .filter(|(old, now)| old != now)
+                .collect();
+        }
+        for (old, new) in &moved {
+            let destination = root.join(old);
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent).map_err(|e| failed(e.into()))?;
+            }
+            move_item(&root.join(new), &destination).map_err(failed)?;
+        }
+        let back = undo.reversed();
+        for (path, (before, _)) in &undo.touched {
+            write_note(&root.join(back.get(path).unwrap_or(path)), before).map_err(failed)?;
+        }
+        let mut changed: BTreeSet<String> = undo.moves.keys().chain(undo.moves.values()).cloned().collect();
+        changed.extend(undo.touched.keys().map(|path| back.get(path).unwrap_or(path).clone()));
+        if let Some((from, to)) = &undo.folder {
+            changed.insert(from.clone());
+            changed.insert(to.clone());
+        }
         Ok(changed)
     }
+}
+
+/// Writes [text] to [file] through a temporary file and a rename.
+fn write_note(file: &Path, text: &str) -> Result<(), MoveFailure> {
+    let name = file.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
+    let temporary = file.with_file_name(format!(".{name}.daftar-{}", std::process::id()));
+    fs::write(&temporary, text)?;
+    fs::rename(&temporary, file)?;
+    Ok(())
 }
 
 fn last(path: &str) -> &str {
@@ -442,6 +522,7 @@ fn spelling(written: &str, path: &str, source: &str, resolver: &LinkResolver, un
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TrashUndo;
     use crate::note_parser::NoteParser;
 
     // Every fixture here is made up. The repository is public; the vault is not.
@@ -630,5 +711,154 @@ A [markdown link](Projects/Gamma/Gamma.md) and `[[Alpha]]` in code.
         perform("Old", "Notes (old)", &root);
         assert_eq!(read("Home.md", &root), "[a](Notes%20%28old%29/a.md)");
         assert_eq!(NoteParser::parse(&read("Home.md", &root)).links[0].target, "Notes (old)/a.md");
+    }
+
+    /// What every file of [root] holds, by its vault path.
+    fn snapshot(root: &tempfile::TempDir) -> BTreeMap<String, Vec<u8>> {
+        fn walk(folder: &Path, root: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+            for entry in fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, root, out);
+                } else {
+                    out.insert(path.strip_prefix(root).unwrap().to_string_lossy().into_owned(), fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(root.path(), root.path(), &mut out);
+        out
+    }
+
+    /// A move, kept and taken back, as the store keeps it.
+    fn moved(from: &str, to: &str, root: &tempfile::TempDir) -> MoveUndo {
+        let index = Vault::index(root.path(), None);
+        let moves = VaultMoves::plan(from, to, &index.files).unwrap();
+        let folder = !index.files.contains(from);
+        let (_, touched) = VaultMoves::perform_keeping(from, to, &index, root.path()).unwrap();
+        MoveUndo::new(from, to, folder, moves, touched)
+    }
+
+    /// docs/specs/redesign.md, 13.3: a note's move and its links' rewrites
+    /// go back to the bytes they had.
+    #[test]
+    fn a_moved_note_comes_back_with_its_links() {
+        let root = make_vault(&files());
+        let before = snapshot(&root);
+        let undo = moved("Projects/Alpha/Plan.md", "Projects/Alpha/Roadmap.md", &root);
+        assert_eq!((undo.said.as_str(), undo.action.as_str()), ("Renamed Plan to Roadmap.", "Rename Note"));
+        assert_eq!(undo.touched.keys().collect::<Vec<_>>(), ["Projects/Alpha/Alpha.md", "Work/Beta.md"]);
+        assert!(read("Work/Beta.md", &root).contains("[[Roadmap]]"));
+        let changed = VaultMoves::undo(&undo, root.path()).unwrap();
+        assert!(changed.contains("Projects/Alpha/Plan.md") && changed.contains("Work/Beta.md"));
+        assert_eq!(snapshot(&root), before);
+        // A move to another folder says where it went.
+        let undo = moved("Other.md", "Work/Other.md", &root);
+        assert_eq!((undo.said.as_str(), undo.action.as_str()), ("Moved Other to Work.", "Move Note"));
+        VaultMoves::undo(&undo, root.path()).unwrap();
+        assert_eq!(snapshot(&root), before);
+    }
+
+    /// A folder goes back whole, its folder note renamed back and a file
+    /// the index does not list with it.
+    #[test]
+    fn a_renamed_folder_comes_back_whole() {
+        let root = make_vault(&files());
+        fs::write(root.path().join("Projects/Alpha/.hidden"), "kept").unwrap();
+        let before = snapshot(&root);
+        let undo = moved("Projects/Alpha", "Projects/Gamma", &root);
+        assert_eq!((undo.said.as_str(), undo.action.as_str()), ("Renamed Alpha to Gamma.", "Rename Folder"));
+        assert!(root.path().join("Projects/Gamma/Gamma.md").exists());
+        VaultMoves::undo(&undo, root.path()).unwrap();
+        assert_eq!(snapshot(&root), before);
+        assert!(!root.path().join("Projects/Gamma").exists());
+    }
+
+    #[test]
+    fn a_change_of_case_only_comes_back() {
+        let root = make_vault(&files());
+        let before = snapshot(&root);
+        let undo = moved("Other.md", "other.md", &root);
+        assert_eq!(undo.said, "Renamed Other to other.");
+        VaultMoves::undo(&undo, root.path()).unwrap();
+        assert_eq!(snapshot(&root), before);
+    }
+
+    /// The moved-line guard of a move: a note it rewrote that changed since,
+    /// a file gone from its new place, or an old place taken, refuse, and
+    /// nothing is written.
+    #[test]
+    fn a_move_is_refused_when_anything_changed_since() {
+        let root = make_vault(&files());
+        let undo = moved("Projects/Alpha/Plan.md", "Projects/Alpha/Roadmap.md", &root);
+        let beta = read("Work/Beta.md", &root);
+        fs::write(root.path().join("Work/Beta.md"), format!("{beta}\nA line written since.")).unwrap();
+        let after = snapshot(&root);
+        assert_eq!(VaultMoves::undo(&undo, root.path()), Err("Beta changed since; nothing was undone.".into()));
+        assert_eq!(snapshot(&root), after);
+        fs::write(root.path().join("Work/Beta.md"), beta).unwrap();
+        fs::write(root.path().join("Projects/Alpha/Plan.md"), "a new plan").unwrap();
+        assert_eq!(
+            VaultMoves::undo(&undo, root.path()),
+            Err("Roadmap could not go back: Projects/Alpha/Plan.md is taken; nothing was undone.".into())
+        );
+        fs::remove_file(root.path().join("Projects/Alpha/Plan.md")).unwrap();
+        fs::remove_file(root.path().join("Projects/Alpha/Roadmap.md")).unwrap();
+        assert_eq!(VaultMoves::undo(&undo, root.path()), Err("Roadmap is not there any more; nothing was undone.".into()));
+    }
+
+    /// The Mac's `aMoveIsRefusedWhenAnythingChangedSince`, on the words alone.
+    #[test]
+    fn a_move_says_why_it_cannot_go_back() {
+        let touched = BTreeMap::from([("B.md".to_string(), ("[[A]]\n".to_string(), "[[Folder/A]]\n".to_string()))]);
+        let undo = MoveUndo::new("A.md", "Folder/A.md", false, BTreeMap::from([("A.md".into(), "Folder/A.md".into())]), touched);
+        let mut files = BTreeSet::from(["Folder/A.md", "B.md"]);
+        let mut texts = BTreeMap::from([("B.md", "[[Folder/A]]\n".to_string())]);
+        assert_eq!(undo.refusal(|p| files.contains(p), |p| texts.get(p).cloned()), None);
+        texts.insert("B.md", "[[Folder/A]] and more\n".into());
+        assert_eq!(undo.refusal(|p| files.contains(p), |p| texts.get(p).cloned()).as_deref(), Some("B changed since; nothing was undone."));
+        texts.insert("B.md", "[[Folder/A]]\n".into());
+        files.insert("A.md");
+        assert_eq!(
+            undo.refusal(|p| files.contains(p), |p| texts.get(p).cloned()).as_deref(),
+            Some("A could not go back: A.md is taken; nothing was undone.")
+        );
+        assert_eq!(undo.reversed(), BTreeMap::from([("Folder/A.md".into(), "A.md".into())]));
+        // A change of case only: on a disk that folds case the old name is the file itself.
+        let renamed = MoveUndo::new("a.md", "A.md", false, BTreeMap::from([("a.md".into(), "A.md".into())]), BTreeMap::new());
+        assert_eq!(renamed.refusal(|p| p.eq_ignore_ascii_case("a.md"), |_| None), None);
+        // A folder: gone from its new place, or its old place taken.
+        let folder = MoveUndo::new("Old", "New", true, BTreeMap::from([("Old/x.md".into(), "New/x.md".into())]), BTreeMap::new());
+        assert_eq!(folder.refusal(|p| ["New", "New/x.md"].contains(&p), |_| None), None);
+        assert_eq!(
+            folder.refusal(|p| ["New/x.md"].contains(&p), |_| None).as_deref(),
+            Some("New is not there any more; nothing was undone.")
+        );
+        assert_eq!(
+            folder.refusal(|p| ["Old", "New", "New/x.md"].contains(&p), |_| None).as_deref(),
+            Some("New could not go back: Old is taken; nothing was undone.")
+        );
+        // The words of a move and a rename.
+        assert_eq!(
+            MoveUndo::words("A.md", "Folder/A.md", false, 1),
+            ("Moved A to Folder. 1 note's links follow.".into(), "Move Note".into())
+        );
+        assert_eq!(MoveUndo::words("A.md", "Folder/A.md", false, 2).0, "Moved A to Folder. 2 notes' links follow.");
+        assert_eq!(MoveUndo::words("Folder/A.md", "Folder/B.md", false, 0), ("Renamed A to B.".into(), "Rename Note".into()));
+        assert_eq!(MoveUndo::words("Old", "New", true, 0), ("Renamed Old to New.".into(), "Rename Folder".into()));
+        assert_eq!(MoveUndo::words("Inbox/A.md", "A.md", false, 0).0, "Moved A to the vault.");
+        assert_eq!(TrashUndo::words("Plan.md", 2), "Moved Plan to the Trash. 2 notes link here; their links show as missing.");
+        assert_eq!(TrashUndo::refusal("Plan.md", true).as_deref(), Some("Plan.md is there again; nothing was undone."));
+    }
+
+    #[test]
+    fn a_read_only_vault_takes_no_move_back() {
+        let root = make_vault(&files());
+        let undo = moved("Other.md", "Work/Other.md", &root);
+        let git = crate::Git::new(root.path());
+        git.run(&["init", "-q"]).unwrap();
+        git.run(&["config", "daftar.readonly", "true"]).unwrap();
+        assert_eq!(VaultMoves::undo(&undo, root.path()), Err(crate::VaultEdits::READ_ONLY.into()));
+        assert!(root.path().join("Work/Other.md").exists());
     }
 }

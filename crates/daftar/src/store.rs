@@ -13,11 +13,19 @@ use daftar_core::properties::{PropertyEdit, PropertySheet};
 use daftar_core::{
     Areas, BoardDrop, Bookmarks, CalendarDay, CalendarWeek, Clock, DailyNotes, Day, EditUndo, Epic, ExcludedFiles, Failure, Iconic,
     JobNotes, PeriodicNotes, QuickCapture, RandomNote, ReplaceMatch, ReplacePattern, Scope, SearchIndex, Sections, TagRename, TaskAt,
-    TaskFields, TaskLine, TaskSorter, TaskStatuses, Templates, UndoStack, UndoWhat, Vault, VaultEdits, VaultIndex, VaultReplace, VaultTask,
-    WorkItems, WorkSettings,
+    TaskFields, TaskLine, TaskSorter, TaskStatuses, Templates, TrashUndo, UndoStack, UndoWhat, Undoable, Vault, VaultEdits, VaultIndex,
+    VaultMoves, VaultReplace, VaultTask, WorkItems, WorkSettings,
 };
 
 use crate::places::PlaceBook;
+
+/// What an Undo did: what the toast says, and for a move or a trash the
+/// files it brought back, which the window follows as it follows a move.
+#[derive(Debug)]
+pub struct Undone {
+    pub said: String,
+    pub files: Option<crate::files::Done>,
+}
 
 pub struct VaultStore {
     pub root: PathBuf,
@@ -170,36 +178,58 @@ impl VaultStore {
         Some(receipt)
     }
 
-    /// Takes back the newest edit, when the lines it wrote are still where
-    /// it wrote them: `Undid Complete Task`, or why nothing was undone.
-    /// `None` when there is nothing to take back.
-    pub fn undo(&self) -> Option<Result<String, String>> {
-        let receipt = self.undo.borrow_mut().pop()?;
-        let name = Vault::title(&receipt.path);
-        let path = receipt.path.clone();
-        if file_in(&path, &self.root).is_none_or(|file| !file.is_file()) {
-            self.undo.borrow_mut().forget(&path);
-            return Some(Err(format!("{name} is not there any more; nothing was undone.")));
+    /// Keeps a move, a rename or a trash to be taken back.
+    pub fn keep(&self, undoable: Undoable) {
+        self.undo.borrow_mut().push(undoable);
+    }
+
+    /// Takes back the newest edit, when what it wrote is still where it
+    /// wrote it: `Undid Complete Task`, with the files a move or a trash
+    /// brought back, or why nothing was undone. `None` when there is
+    /// nothing to take back.
+    pub fn undo(&self) -> Option<Result<Undone, String>> {
+        let last = self.undo.borrow_mut().pop()?;
+        let paths: Vec<String> = last.paths().into_iter().map(String::from).collect();
+        let result = match last {
+            Undoable::Lines(receipt) => self.undo_lines(&receipt).map(|said| Undone { said, files: None }),
+            Undoable::Move(undo) => VaultMoves::undo(&undo, &self.root).map(|changed| {
+                let moves = undo.reversed();
+                let folder = undo.folder.as_ref().map(|(from, to)| (to.as_str(), from.as_str()));
+                crate::files::follow(self, &moves, folder);
+                Undone { said: format!("Undid {}", undo.action), files: Some(crate::files::Done { changed, moves, ..Default::default() }) }
+            }),
+            Undoable::Trash(trashed) => crate::files::untrash(self, &trashed).map(|()| Undone {
+                said: format!("Undid {}", TrashUndo::ACTION),
+                files: Some(crate::files::Done { changed: BTreeSet::from([trashed.path.clone()]), ..Default::default() }),
+            }),
+        };
+        match &result {
+            Ok(_) => self.wrote(),
+            // What was written before it there was written under it.
+            Err(_) => self.undo.borrow_mut().forget(paths.iter().map(String::as_str)),
         }
-        let result = VaultEdits::apply(&path, &self.root, |text| EditUndo::reverted(text, &receipt));
-        self.refresh(std::slice::from_ref(&path));
-        Some(match result {
+        Some(result)
+    }
+
+    /// Puts back the lines of [receipt], when they are still where it wrote them.
+    fn undo_lines(&self, receipt: &EditUndo) -> Result<String, String> {
+        let (name, path) = (Vault::title(&receipt.path), &receipt.path);
+        if file_in(path, &self.root).is_none_or(|file| !file.is_file()) {
+            return Err(format!("{name} is not there any more; nothing was undone."));
+        }
+        let result = VaultEdits::apply(path, &self.root, |text| EditUndo::reverted(text, receipt));
+        self.refresh(std::slice::from_ref(path));
+        match result {
             Ok(()) => {
-                if self.places.last_read(&path).is_some() {
-                    self.places.mark_read(&path);
+                if self.places.last_read(path).is_some() {
+                    self.places.mark_read(path);
                 }
-                self.wrote();
                 Ok(format!("Undid {}", receipt.action))
             }
-            Err(failure) => {
-                self.undo.borrow_mut().forget(&path);
-                Err(match failure {
-                    Failure::TextMoved | Failure::TaskMoved => format!("{name} changed since; nothing was undone."),
-                    Failure::Unreadable => format!("{name} could not be read; nothing was undone."),
-                    other => format!("{other}; nothing was undone."),
-                })
-            }
-        })
+            Err(Failure::TextMoved | Failure::TaskMoved) => Err(format!("{name} changed since; nothing was undone.")),
+            Err(Failure::Unreadable) => Err(format!("{name} could not be read; nothing was undone.")),
+            Err(other) => Err(format!("{other}; nothing was undone.")),
+        }
     }
 
     /// The open tasks' notes' tasks, without the hidden notes', for Today and the board.
@@ -724,7 +754,7 @@ mod tests {
         // The line moved since the board drew it: nothing is written, nothing kept.
         assert!(store.toggle_task("Plan.md", 5, ' ').is_err());
         assert!(store.keep_undo(|_| UndoWhat::Tick).is_none());
-        assert_eq!(store.undo(), Some(Ok("Undid Complete Task".into())));
+        assert_eq!(store.undo().map(|r| r.map(|u| u.said)), Some(Ok("Undid Complete Task".into())));
         assert_eq!(read(), once);
         assert!(store.undo().unwrap().is_ok());
         assert_eq!(read(), plan);
@@ -739,12 +769,12 @@ mod tests {
         store.keep_undo(|_| UndoWhat::Tick).unwrap();
         let other = "- [x] a, ticked and written again elsewhere\n";
         fs::write(root.path().join("Plan.md"), other).unwrap();
-        assert_eq!(store.undo(), Some(Err("Plan changed since; nothing was undone.".into())));
+        assert_eq!(store.undo().map(|r| r.map(|u| u.said)), Some(Err("Plan changed since; nothing was undone.".into())));
         assert_eq!(fs::read_to_string(root.path().join("Plan.md")).unwrap(), other);
         store.toggle_task("Gone.md", 0, ' ').unwrap();
         store.keep_undo(|_| UndoWhat::Tick).unwrap();
         fs::remove_file(root.path().join("Gone.md")).unwrap();
-        assert_eq!(store.undo(), Some(Err("Gone is not there any more; nothing was undone.".into())));
+        assert_eq!(store.undo().map(|r| r.map(|u| u.said)), Some(Err("Gone is not there any more; nothing was undone.".into())));
         assert!(!root.path().join("Gone.md").exists());
         assert!(store.undo().is_none());
     }

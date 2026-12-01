@@ -15,7 +15,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use daftar_core::text::slugs;
-use daftar_core::{EditorCommands, Iconic, MoveFailure, Vault, VaultEdits, VaultIndex, VaultMoves};
+use daftar_core::{EditorCommands, Iconic, MoveFailure, MoveUndo, TrashUndo, Undoable, Vault, VaultEdits, VaultIndex, VaultMoves};
 
 use crate::store::{VaultStore, file_in};
 
@@ -57,6 +57,9 @@ pub struct Done {
     pub open: Option<String>,
     /// After an extract: the link that takes the selection's place.
     pub link: Option<String>,
+    /// What the toast with Undo says, when the change was kept to be taken
+    /// back (`docs/specs/redesign.md`, 13.1): a move, a rename, a trash.
+    pub said: Option<String>,
 }
 
 // The work, with no window
@@ -154,34 +157,44 @@ pub fn linking_notes(index: &VaultIndex, path: &str) -> usize {
 }
 
 /// Renames or moves [from] to [to] with every link to it, and what the vault
-/// keeps beside the files follows: bookmarks, icons, reading places.
+/// keeps beside the files follows: bookmarks, icons, reading places. The
+/// move is kept to be taken back (`MoveUndo`).
 pub fn move_path(store: &VaultStore, from: &str, to: &str) -> Result<Done, MoveFailure> {
     if file_in(from, &store.root).is_none() || file_in(to, &store.root).is_none() {
         return Err(MoveFailure::BadName(to.into()));
     }
-    let (moves, changed) = {
+    let (moves, folder, (changed, touched)) = {
         let index = store.index();
         let moves = VaultMoves::plan(from, to, &index.files)?;
-        (moves, VaultMoves::perform(from, to, &index, &store.root)?)
+        let folder = !index.files.contains(from);
+        (moves, folder, VaultMoves::perform_keeping(from, to, &index, &store.root)?)
     };
     let is_file = moves.len() == 1 && moves.contains_key(from);
-    let folder = (!is_file).then_some((from, to));
+    follow(store, &moves, (!is_file).then_some((from, to)));
+    let open = moves.get(from).cloned();
+    let undo = MoveUndo::new(from, to, folder, moves.clone(), touched);
+    let said = undo.said.clone();
+    store.keep(Undoable::Move(undo));
+    Ok(Done { changed, moves, open, link: None, said: Some(said) })
+}
+
+/// The bookmarks, the Iconic icons and the reading places follow [moves];
+/// [folder] is the folder moved, old and new, or `None` for files.
+pub fn follow(store: &VaultStore, moves: &BTreeMap<String, String>, folder: Option<(&str, &str)>) {
     {
         let mut bookmarks = store.bookmarks.borrow_mut();
-        if bookmarks.follow(&moves, folder) {
+        if bookmarks.follow(moves, folder) {
             let _ = bookmarks.save(&store.root);
         }
     }
     let iconic = Iconic::file(&store.root);
     if let Ok(data) = fs::read_to_string(&iconic)
-        && let Ok(Some(moved)) = Iconic::moving(&moves, folder, &data)
+        && let Ok(Some(moved)) = Iconic::moving(moves, folder, &data)
         && write(&iconic, &moved).is_ok()
     {
         *store.iconic.borrow_mut() = Iconic::parse(&moved);
     }
-    store.places.moved(&moves);
-    let open = moves.get(from).cloned();
-    Ok(Done { changed, moves, open, link: None })
+    store.places.moved(moves);
 }
 
 /// Moves [path] to the Trash, where it can be taken back.
@@ -201,53 +214,38 @@ pub fn trash(store: &VaultStore, path: &str) -> Result<Done, String> {
     Ok(Done { changed: BTreeSet::from([path.to_string()]), ..Done::default() })
 }
 
-/// The largest note that goes to the Trash with no question and an Undo:
-/// its bytes are kept in memory until then (`docs/specs/redesign.md`, 13.3).
-pub const UNDOABLE_TRASH: u64 = 16 * 1024 * 1024;
-
-/// What a trash of one note keeps to take it back: the note's bytes and
-/// path, and whether it was bookmarked.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Trashed {
-    pub path: String,
-    pub bytes: Vec<u8>,
-    pub bookmarked: bool,
-    /// When the Trash took it, to find the Trash's copy by.
-    pub at: SystemTime,
-}
-
 /// Whether [path] is one note small enough to go to the Trash with an
-/// Undo; a symbolic link keeps the question, as an Undo would write a
-/// plain file in its place.
+/// Undo (`TrashUndo::LARGEST`); a symbolic link keeps the question, as an
+/// Undo would write a plain file in its place.
 pub fn trashes_with_undo(store: &VaultStore, path: &str) -> bool {
     store.index().files.contains(path)
         && file_in(path, &store.root)
             .and_then(|file| fs::symlink_metadata(file).ok())
-            .is_some_and(|meta| meta.is_file() && meta.len() <= UNDOABLE_TRASH)
+            .is_some_and(|meta| meta.is_file() && meta.len() <= TrashUndo::LARGEST)
 }
 
 /// Moves the note at [path] to the Trash, keeping what takes it back.
-pub fn trash_kept(store: &VaultStore, path: &str) -> Result<(Done, Trashed), String> {
+pub fn trash_kept(store: &VaultStore, path: &str) -> Result<Done, String> {
     let file = file_in(path, &store.root).ok_or_else(|| format!("{path} is not in the vault"))?;
     let bytes = fs::read(&file).map_err(|e| e.to_string())?;
     let bookmarked = store.bookmarks.borrow().contains(path);
-    let done = trash(store, path)?;
-    Ok((done, Trashed { path: path.to_string(), bytes, bookmarked, at: SystemTime::now() }))
+    let links = linking_notes(&store.index(), path);
+    let mut done = trash(store, path)?;
+    store.keep(Undoable::Trash(TrashUndo { path: path.to_string(), bytes, bookmarked, at: SystemTime::now() }));
+    done.said = Some(TrashUndo::words(path, links));
+    Ok(done)
 }
 
 /// Takes [trashed] back: its bytes at its path, never over a file that is
 /// there again, its bookmark back; then the Trash's copy goes, when found.
-pub fn untrash(store: &VaultStore, trashed: &Trashed) -> Result<(), String> {
+pub fn untrash(store: &VaultStore, trashed: &TrashUndo) -> Result<(), String> {
     VaultEdits::writable(&store.root).map_err(|e| e.to_string())?;
     let file = file_in(&trashed.path, &store.root).ok_or_else(|| format!("{} is not in the vault", trashed.path))?;
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     }
-    let mut out = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&file)
-        .map_err(|_| format!("{} is there again; nothing was undone.", trashed.path))?;
+    let refused = || TrashUndo::refusal(&trashed.path, true).unwrap_or_default();
+    let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&file).map_err(|_| refused())?;
     std::io::Write::write_all(&mut out, &trashed.bytes).map_err(|e| e.to_string())?;
     if trashed.bookmarked {
         let mut bookmarks = store.bookmarks.borrow_mut();
@@ -709,5 +707,49 @@ mod tests {
         assert!(inbox.contains("[[Projects/Beta/Plan|the plan]]"), "{inbox}");
         assert!(store.bookmarks.borrow().contains("Projects/Beta/Plan.md"));
         assert!(Bookmarks::load(root.path()).contains("Projects/Beta/Plan.md"));
+    }
+
+    /// docs/specs/redesign.md, 13.3: a rename and a move are kept, and
+    /// Undo takes back the newest first, with the links, the bookmark and
+    /// the reading place, to the bytes the vault had.
+    #[test]
+    fn a_move_and_a_rename_are_taken_back() {
+        let (root, index) = vault();
+        let store = VaultStore::new(root.path().to_path_buf(), index, Arc::new(SearchIndex::new()));
+        toggle_bookmark(&store, "Projects/Alpha/Plan.md").unwrap();
+        let inbox = fs::read_to_string(root.path().join("Inbox.md")).unwrap();
+        let renamed = move_path(&store, "Projects/Alpha/Plan.md", "Projects/Alpha/Roadmap.md").unwrap();
+        assert_eq!(renamed.said.as_deref(), Some("Renamed Plan to Roadmap."));
+        store.refresh(&renamed.changed.iter().cloned().collect::<Vec<_>>());
+        let moved = move_path(&store, "Projects/Alpha", "Alpha").unwrap();
+        assert_eq!(moved.said.as_deref(), Some("Moved Alpha to the vault."));
+        store.refresh(&moved.changed.iter().cloned().collect::<Vec<_>>());
+        assert!(store.bookmarks.borrow().contains("Alpha/Roadmap.md"));
+        // The folder first, whole, then the rename.
+        let undone = store.undo().unwrap().unwrap();
+        assert_eq!(undone.said, "Undid Move Folder");
+        let files = undone.files.unwrap();
+        assert_eq!(files.moves.get("Alpha/Roadmap.md").map(String::as_str), Some("Projects/Alpha/Roadmap.md"));
+        assert!(root.path().join("Projects/Alpha/Roadmap.md").exists() && !root.path().join("Alpha").exists());
+        store.refresh(&files.changed.iter().cloned().collect::<Vec<_>>());
+        assert_eq!(store.undo().unwrap().unwrap().said, "Undid Rename Note");
+        assert_eq!(fs::read_to_string(root.path().join("Inbox.md")).unwrap(), inbox);
+        assert!(root.path().join("Projects/Alpha/Plan.md").exists());
+        assert!(store.bookmarks.borrow().contains("Projects/Alpha/Plan.md"));
+        assert!(store.undo().is_none());
+    }
+
+    /// A note that a move rewrote, changed since, refuses the Undo: nothing
+    /// is written and the move's receipts are dropped.
+    #[test]
+    fn a_move_changed_since_is_not_taken_back() {
+        let (root, index) = vault();
+        let store = VaultStore::new(root.path().to_path_buf(), index, Arc::new(SearchIndex::new()));
+        let done = move_path(&store, "Projects/Alpha/Plan.md", "Projects/Alpha/Roadmap.md").unwrap();
+        store.refresh(&done.changed.iter().cloned().collect::<Vec<_>>());
+        fs::write(root.path().join("Inbox.md"), "Written since.\n").unwrap();
+        assert_eq!(store.undo().unwrap().unwrap_err(), "Inbox changed since; nothing was undone.");
+        assert!(root.path().join("Projects/Alpha/Roadmap.md").exists());
+        assert!(store.undo().is_none());
     }
 }
