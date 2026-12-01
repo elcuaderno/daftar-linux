@@ -438,25 +438,19 @@ impl TaskLine {
     }
 
     /// [raw] with its task written from [fields]: the same indent, bullet
-    /// and block id, the signifiers in the Tasks plugin's order.
+    /// and block id, the signifiers in the Tasks plugin's order. A field in
+    /// the text with a waiting, reason or epic key (a second
+    /// `[waiting:: …]`, text when read) leaves the text: with its key
+    /// written it would come first and be read back in place of the value
+    /// written, and with its key cleared it would be read as the value.
     pub fn edited(raw: &str, fields: &TaskFields) -> Option<String> {
         let caps = FIELDS_LINE.captures(raw)?;
-        let written: Vec<(&str, String)> = [("reason", &fields.reason), ("waiting", &fields.waiting), ("epic", &fields.epic)]
-            .into_iter()
-            .filter_map(|(key, value)| value.as_deref().and_then(|value| InlineFields::field(key, value)).map(|field| (key, field)))
-            .collect();
-        // A later field with a key already read stays in the text. With no
-        // value for its key it would be read as the value, so it goes; with
-        // one, the value is written before it, so it stays text.
-        let unset: Vec<&str> = InlineFields::KEYS.into_iter().filter(|key| !written.iter().any(|(k, _)| k == key)).collect();
-        let text = InlineFields::without(trim(&fields.text), &unset);
-        let fields_text = written.into_iter().map(|(_, field)| field).collect::<Vec<_>>().join(" ");
-        let mut parts = match InlineFields::ranges(&text).first().map(|range| range.start) {
-            Some(at) if !fields_text.is_empty() => {
-                vec![trim_end(&text[..at]).to_string(), fields_text, text[at..].to_string()]
+        let mut parts = vec![InlineFields::without(trim(&fields.text), &InlineFields::KEYS)];
+        for (key, value) in [("reason", &fields.reason), ("waiting", &fields.waiting), ("epic", &fields.epic)] {
+            if let Some(field) = value.as_deref().and_then(|value| InlineFields::field(key, value)) {
+                parts.push(field);
             }
-            _ => vec![text, fields_text],
-        };
+        }
         if let Some(priority) = &fields.priority {
             parts.push(priority.clone());
         }
@@ -1324,21 +1318,36 @@ mod tests {
     }
 
     #[test]
-    fn a_later_field_with_the_same_key_stays_text_through_a_write() {
+    fn a_write_of_a_field_round_trips_past_a_second_field_with_its_key() {
+        // A later field with a key is text when read, so a write takes it
+        // out: else it comes first and is read back as the value.
         let raw = "- [ ] A [waiting:: x] B [waiting:: y]";
         let mut fields = TaskLine::fields(raw).unwrap();
-        fields.due = Some("2026-12-05".into());
+        fields.waiting = Some("Arian".into());
         let edited = TaskLine::edited(raw, &fields).unwrap();
-        assert_eq!(edited, "- [ ] A B [waiting:: x] [waiting:: y] 📅 2026-12-05");
-        let again = TaskLine::parse(&edited, 0, "").unwrap();
-        assert_eq!((again.text.as_str(), again.waiting.as_deref()), ("A B [waiting:: y]", Some("x")));
-        // A status change takes every waiting away, so none is left to be read.
+        assert_eq!(edited, "- [ ] A B [waiting:: Arian]");
+        assert_eq!(TaskLine::parse(&edited, 0, "").unwrap().waiting.as_deref(), Some("Arian"));
+        let epics = "- [ ] T [epic:: [[Old]]] U [epic:: [[Other]]]";
+        let mut epic = TaskLine::fields(epics).unwrap();
+        epic.epic = Some("[[E]]".into());
+        assert_eq!(TaskLine::parse(&TaskLine::edited(epics, &epic).unwrap(), 0, "").unwrap().epic.as_deref(), Some("[[E]]"));
+        // A field cleared takes its later copies with it, or the next one
+        // would be read back as the value.
+        epic.epic = None;
+        let cleared = TaskLine::edited(epics, &epic).unwrap();
+        assert_eq!(cleared, "- [ ] T U");
+        assert_eq!(TaskLine::parse(&cleared, 0, "").unwrap().epic, None);
+        // A write of another field keeps the value read.
+        let mut due = TaskLine::fields(raw).unwrap();
+        due.due = Some("2026-12-05".into());
+        assert_eq!(TaskLine::edited(raw, &due).as_deref(), Some("- [ ] A B [waiting:: x] 📅 2026-12-05"));
+        // A status change takes every waiting and reason field out.
         assert_eq!(toggled(raw, "2026-12-01"), ["- [x] A B ✅ 2026-12-01"]);
         assert_eq!(TaskLine::with_status(raw, '/', None, "2026-12-01").unwrap(), ["- [/] A B"]);
-        let epics = "- [ ] A [epic:: E] B [epic:: F] [reason:: r] [reason:: s]";
-        let fields = TaskLine::fields(epics).unwrap();
-        let again = TaskLine::parse(&TaskLine::edited(epics, &fields).unwrap(), 0, "").unwrap();
-        assert_eq!((again.epic.as_deref(), again.reason.as_deref()), (Some("E"), Some("r")));
+        assert_eq!(
+            TaskLine::with_status("- [ ] A [reason:: r] [reason:: s] [epic:: E]", '-', None, "2026-12-01").unwrap(),
+            ["- [-] A [epic:: E] ❌ 2026-12-01"]
+        );
     }
 
     #[test]
