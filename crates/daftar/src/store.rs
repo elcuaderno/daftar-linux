@@ -150,13 +150,15 @@ impl VaultStore {
         }
     }
 
-    /// The work items of the notes the lists show and the focus keeps: Ready, Waiting and Epics.
+    /// The work items of the notes the lists show, with Ready, Waiting and
+    /// Epics narrowed to the focus; what blocks a task is still read from
+    /// every note shown.
     pub fn focused_work(&self) -> WorkItems {
+        let work = self.work();
         let focus = self.focus.borrow();
-        let excluded = self.excluded.borrow();
-        let Some(scope) = &focus.1 else { return self.work_of(|path| !excluded.contains(path)) };
+        let Some(scope) = &focus.1 else { return work };
         let jobs = JobNotes::of(&self.index());
-        self.work_of(|path| !excluded.contains(path) && focus.0.holds(scope, path, &jobs))
+        work.within(|path| focus.0.holds(scope, path, &jobs))
     }
 
     /// The receipt of the last write, kept to be taken back (section 13):
@@ -216,7 +218,9 @@ impl VaultStore {
     /// The vault's work items over the notes [keep] says.
     pub fn work_of(&self, keep: impl Fn(&str) -> bool) -> WorkItems {
         let settings = WorkSettings::of(daftar_core::Settings::read(&self.root).file());
-        WorkItems::new(&self.index(), &TaskStatuses::current(), &settings, keep)
+        let index = self.index();
+        // A query in a note reads each task's area (`area is`, `group by area`).
+        WorkItems::new(&index, &TaskStatuses::current(), &settings, keep).with_areas(&self.focus.borrow().0, &index)
     }
 
     /// Gives [task] an ID, drawn for its note, or keeps its own; the ID.
@@ -652,6 +656,97 @@ mod tests {
         }
         let index = Vault::index(root.path(), None);
         (VaultStore::new(root.path().to_path_buf(), index, Arc::new(SearchIndex::new())), root)
+    }
+
+    /// The task of [store] on [line] of [path], as the index has it.
+    fn task_on(store: &VaultStore, path: &str, line: usize) -> VaultTask {
+        store.listed_tasks().into_iter().find(|t| t.path == path && t.task.line == line).unwrap()
+    }
+
+    /// docs/specs/redesign.md, case 52: each edit made outside an editor
+    /// keeps a receipt, and an Undo writes back the bytes the note had.
+    #[test]
+    fn each_edit_outside_an_editor_is_taken_back() {
+        let plan = "# Plan\n\n- [ ] a 📅 2026-12-01\n- [x] b ✅ 2026-11-01\n";
+        let epic = "---\ntype: epic\nstatus: active\n---\n# E\n";
+        let (store, root) = store_of(&[("Plan.md", plan), ("E.md", epic)]);
+        let read = |path: &str| fs::read_to_string(root.path().join(path)).unwrap();
+        type Edit = Box<dyn Fn(&VaultStore)>;
+        let edits: Vec<(&str, Edit, UndoWhat)> = vec![
+            ("Plan.md", Box::new(|s: &VaultStore| s.toggle_task("Plan.md", 2, ' ').unwrap()), UndoWhat::Tick),
+            (
+                "Plan.md",
+                Box::new(|s: &VaultStore| s.move_task(&task_on(s, "Plan.md", 2), &BoardDrop::Status('/', None)).unwrap()),
+                UndoWhat::Status,
+            ),
+            (
+                "Plan.md",
+                Box::new(|s: &VaultStore| {
+                    s.move_task(&task_on(s, "Plan.md", 2), &BoardDrop::Postpone(daftar_core::Postpone::Day)).unwrap();
+                }),
+                UndoWhat::Drop(BoardDrop::Postpone(daftar_core::Postpone::Day)),
+            ),
+            (
+                "Plan.md",
+                Box::new(|s: &VaultStore| s.add_task("Plan.md", None, &TaskFields { text: "c".into(), ..TaskFields::default() }).unwrap()),
+                UndoWhat::Added("Plan".into()),
+            ),
+            ("Plan.md", Box::new(|s: &VaultStore| assert!(s.sort_tasks("Plan.md").unwrap())), UndoWhat::Sorted("Plan".into())),
+            (
+                "E.md",
+                Box::new(|s: &VaultStore| s.move_epic("E.md", "active", "done").unwrap()),
+                UndoWhat::EpicMove { epic: "E".into(), status: "Done".into() },
+            ),
+        ];
+        for (path, edit, what) in edits {
+            let before = read(path);
+            edit(&store);
+            assert_ne!(read(path), before, "{what:?}");
+            assert!(store.keep_undo(|_| what.clone()).is_some(), "{what:?}");
+            assert!(store.undo().unwrap().is_ok(), "{what:?}");
+            assert_eq!(read(path), before, "{what:?}");
+        }
+        assert!(store.undo().is_none());
+    }
+
+    /// Case 52: several edits are taken back the last first, and an edit
+    /// that failed leaves nothing to take back.
+    #[test]
+    fn several_edits_are_taken_back_last_first() {
+        let plan = "- [ ] a\n- [ ] b\n";
+        let (store, root) = store_of(&[("Plan.md", plan)]);
+        let read = || fs::read_to_string(root.path().join("Plan.md")).unwrap();
+        store.toggle_task("Plan.md", 0, ' ').unwrap();
+        store.keep_undo(|_| UndoWhat::Tick).unwrap();
+        let once = read();
+        store.toggle_task("Plan.md", 1, ' ').unwrap();
+        store.keep_undo(|_| UndoWhat::Tick).unwrap();
+        // The line moved since the board drew it: nothing is written, nothing kept.
+        assert!(store.toggle_task("Plan.md", 5, ' ').is_err());
+        assert!(store.keep_undo(|_| UndoWhat::Tick).is_none());
+        assert_eq!(store.undo(), Some(Ok("Undid Complete Task".into())));
+        assert_eq!(read(), once);
+        assert!(store.undo().unwrap().is_ok());
+        assert_eq!(read(), plan);
+    }
+
+    /// Case 52: a note another process changed between the edit and the
+    /// Undo is left as it is, and a note that went is not made again.
+    #[test]
+    fn a_note_changed_since_is_left_as_it_is() {
+        let (store, root) = store_of(&[("Plan.md", "- [ ] a\n"), ("Gone.md", "- [ ] g\n")]);
+        store.toggle_task("Plan.md", 0, ' ').unwrap();
+        store.keep_undo(|_| UndoWhat::Tick).unwrap();
+        let other = "- [x] a, ticked and written again elsewhere\n";
+        fs::write(root.path().join("Plan.md"), other).unwrap();
+        assert_eq!(store.undo(), Some(Err("Plan changed since; nothing was undone.".into())));
+        assert_eq!(fs::read_to_string(root.path().join("Plan.md")).unwrap(), other);
+        store.toggle_task("Gone.md", 0, ' ').unwrap();
+        store.keep_undo(|_| UndoWhat::Tick).unwrap();
+        fs::remove_file(root.path().join("Gone.md")).unwrap();
+        assert_eq!(store.undo(), Some(Err("Gone is not there any more; nothing was undone.".into())));
+        assert!(!root.path().join("Gone.md").exists());
+        assert!(store.undo().is_none());
     }
 
     #[test]
