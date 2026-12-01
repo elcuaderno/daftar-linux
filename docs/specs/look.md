@@ -12,15 +12,15 @@ A colour says what a thing is: a heading's level, bold text, code, a link, a cal
 | Headings | One weight (650; 600 for levels 5 and 6). The level is the size and the colour: 1.6, 1.35, 1.12, 1, 1 and 0.875 em. No rule under a heading and no bar beside it. |
 | Bold | The strong colour, weight 650. |
 | Italic | Slanted, in the text's colour. |
-| Highlight | A tint under the text (the highlight colour at 32%), and the text keeps its own colours. The six colours of `==🔴…==` tint the same way. |
+| Highlight | A tint under the text (the highlight colour at 24%), and the text keeps its own colours. The six colours of `==🔴…==` tint the same way. At 32% Daylight's tints were muddy and naz's light words lost their contrast on the bright ones. |
 | Link | The link colour with a thin underline of the same colour. |
-| Tag | A pill with a 6 px corner, the tag's colour at 14%, no border. |
-| Inline code | The code colour on the code background, 5 px corner, no border. |
+| Tag | A pill with a 6 px corner, the tag's colour at 11%, no border. Its words are the tag's colour taken 30% toward the text colour. |
+| Inline code | The code colour taken 15% toward the text colour, on the code background, 5 px corner, no border. In a callout, on the background colour instead, since Daylight's code background is the tint's own colour. |
 | Code block | The code background, 12 px corner. The language is a word in its colour, with no pill and no bar. |
-| Callout | The kind's colour at 10% with a hairline of the same colour at 26%, 12 px corner, the kind's icon. No bar. |
+| Callout | The kind's colour at 10% with a hairline of the same colour at 26%, 12 px corner, the kind's icon. No bar. The title is the kind's colour taken 30% toward the text colour (the icon keeps the pure colour); muted words in it are the muted colour taken 30% toward the text, and bold the strong colour taken 15%. |
 | Quote | A 3 px bar in the accent at the side the lines start. Nothing behind the text. |
 | List | One marker colour at every level. |
-| Table | A hairline box with a 12 px corner; the header row on the panel colour. |
+| Table | A hairline box with a 12 px corner; the header row on the panel colour. A table too wide for its room scrolls sideways; a cell of a few words stays on one line, and a cell of more than 32 letters (as read) wraps at 14 em or more. |
 | Rule (`---`) | One hairline. |
 | Reading progress | A 2 px line in the accent. |
 
@@ -29,6 +29,8 @@ A colour says what a thing is: a heading's level, bold text, code, a link, a cal
 There are three: Daylight (light), naz (dark) and naz, soft (dark). The values of Daylight and naz are those of `web/src/reader.css`, `Naz.kt`, `NSPalette` and `editor_style.rs`, as before.
 
 **Until one palette file makes these four, a colour is changed in all four in the same change**, and in this spec when the spec names it; naz, soft follows by its rule in each app. The four copies are the look's main risk of drift: a colour changed in one app only shows in that app and nowhere fails. The one palette file with generators is the plan to end this (the last row of the table at the end).
+
+**Every word reads on the ground it stands on**, at 4.5:1 (WCAG AA) or more in each palette: body text, a callout's title and words on the callout's own tint (not on the page), a highlight's words on each of its colours, code and each of its colours on the code background, a table's header and rows, links (a link to no note yet too: muted with a dotted line in the link colour, never faded), a task's dates, marks and chips. A word that falls short on a tint takes its colour toward the text colour; the palette's own values change only when no such rule can do it (Daylight's code string, `#5a7a00` to `#527000`). The reader's `web/test/readability.test.mjs` works each pair out from `reader.css`.
 
 ### naz, soft
 
@@ -53,7 +55,7 @@ The reader and the editor have the same size, line height and measure, so a line
 
 | Cursor | Rule |
 | --- | --- |
-| Reading block | The accent at 7% behind the block, with a 2.5 px bar in the accent at 65% where the lines start: at the right for a right-to-left block. It slides to the next block. |
+| Reading block | The accent at 7% behind the block, with a 2.5 px bar in the accent at 65% where the lines start: at the right for a right-to-left block. It slides to the next block. It is the measure's width with room at each side, or as wide as a block that grew past it; on a part of a callout it is the callout's width, inside its edge. |
 | Reading line | A band in the accent at `appearance.reading_line` percent on the line being read, with a 5 px corner and no bar. |
 | Caret | Two points wide. It moves between places in 70 ms, stays solid while keys come, and fades slowly after 650 ms with no key. |
 | Current line | A neutral tint (the text colour at 4.5%), weaker than the reading block. |
@@ -234,7 +236,7 @@ A callout is a run of `>` lines whose first is `> [!kind]`, with `+` or `-` and 
 | Panel | The kind's colour at 10%, with a 1 px hairline of the kind's colour at 26% around the whole callout, 12 px corner. One panel for the run, as wide as the measure. No bar. |
 | Room | 0.6 em above the title and under the last line, 1 em at each side. |
 | Kind | The colour and the icon are the reader's for the kind (`reader.css`, `data-callout`). A kind it does not know is drawn as `note`. |
-| Title line | The kind's icon, 1.1 em square in the kind's colour, 0.4 em before the title. The title is in the kind's colour, weight 650. With no title, the kind's name is drawn with its first letter in capital (`> [!tip]` reads "Tip"); that name is drawn only, never written. |
+| Title line | The kind's icon, 1.1 em square in the kind's colour, 0.4 em before the title. The title is in the kind's colour taken 30% toward the text colour, weight 650, as the reader draws it. With no title, the kind's name is drawn with its first letter in capital (`> [!tip]` reads "Tip"); that name is drawn only, never written. |
 | Body | The text colour, with every part 1 and part 2 style inside it (a task box in a callout is drawn and can be clicked). |
 | Marks | `> ` at the start of each line and `[!kind]` on the first are drawn at no width. They show on the caret's line only, as a heading's `#` does. |
 | The line under the title | The `>` line under the title line (the line with only `>` that a callout keeps between its title and its body) is 0.4 em high while the caret is not on it, so the title and the body are not a whole line apart. |
@@ -555,6 +557,7 @@ The table says what is built. What is built is not all proven: until each of the
 - **Clicks in the real apps.** The task box, the table sort, the footnote popover and the slash bar were tried by unit tests only, never by a hand in a running app.
 - **The Linux reader on a real display.** It was run only under Xvfb in a container, where it drew the first paragraph only.
 - **naz, soft on the phone with the real vault.** The vault sets `dark_palette = "naz-soft"` since 2026-11-22; the phone has not been checked with it.
+- **Callout titles and words on a tint in the editors.** The reader takes a callout's title, its muted and bold words, a tag's and a chip's words toward the text colour (2026-12-01); the three editors and the phone's reader still draw the pure colours until they follow.
 - **The phone's screenshot test** `find marks every hit and the current one` failed once on `main` and passed on a second run of the same code: a flaky test, not a fixed one.
 
 | Part | macOS | Linux | Android |
