@@ -279,6 +279,7 @@ fn adwaita(palette: &[(&str, &str)]) -> String {
 /// Loads the palette for the current scheme, and again when it changes.
 pub fn install() {
     let Some(display) = gdk::Display::default() else { return };
+    crate::icons::install(&display);
     let provider = gtk::CssProvider::new();
     let manager = adw::StyleManager::default();
     let load = {

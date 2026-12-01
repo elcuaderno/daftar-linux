@@ -822,7 +822,7 @@ Rules for every state:
 
 ### 11.3 Icons
 
-The same keys name the sidebar's and the drawer's rows (§4).
+The same keys name the sidebar's and the drawer's rows (§4). Linux ships `mail-inbox-symbolic`, `emblem-ok-symbolic` and `briefcase-symbolic` itself (`data/icons/`), since Adwaita 49 has none of them; a theme that has its own draws its own.
 
 | Key | macOS (SF Symbol) | Linux (icon name) | Android (Material Symbols, outlined) |
 | --- | --- | --- | --- |
@@ -834,7 +834,7 @@ The same keys name the sidebar's and the drawer's rows (§4).
 | waiting | `person.crop.circle.badge.clock` | `avatar-default-symbolic` | `Icons.Outlined.HourglassEmpty` |
 | board | `checklist` | `checkbox-checked-symbolic` | `Icons.Outlined.ViewKanban` |
 | epics | `flag.2.crossed` | `emoji-flags-symbolic` | `Icons.Outlined.Flag` |
-| jobs | `briefcase` | `briefcase-symbolic` (bundled, as the other symbolic icons the app ships) | `Icons.Outlined.Work` |
+| jobs | `briefcase` | `briefcase-symbolic` | `Icons.Outlined.Work` |
 | cards (and the Review row) | `rectangle.on.rectangle.angled` | `view-paged-symbolic` | `Icons.Outlined.Style` |
 | updates | `sparkles` | `starred-symbolic` | `Icons.Outlined.AutoAwesome` |
 | search | `magnifyingglass` | `system-search-symbolic` | `Icons.Outlined.SearchOff` |

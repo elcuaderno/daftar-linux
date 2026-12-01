@@ -26,6 +26,7 @@ mod files;
 mod graph;
 mod history;
 mod home;
+mod icons;
 mod inbox_page;
 mod inspector;
 mod neovim_session;
