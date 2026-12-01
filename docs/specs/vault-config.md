@@ -40,7 +40,8 @@ A repository is text that other people and other computers can change. It must n
 | `files.attachments`, `files.ignore`, `daily.*`, `templates.*`, `properties.types.*`, `tasks.statuses.*`, `home.greeting`, `home.clock`, `home.show_*` | yes ([no-obsidian-folder.md](no-obsidian-folder.md)); a path is in the vault by the same rule |
 | `calendar.working_day`, `tasks.default_scheduled`, `notifications.digest_filter`, `jobs.waiting`, `jobs.closed`, `folders."<folder>".*` | yes ([more-vault-settings.md](more-vault-settings.md)) |
 | `work.*` | yes ([work-items.md](work-items.md)) |
-| `sidebar.hidden`, `sidebar.tags_folded` | yes ([redesign.md](redesign.md) §2.6) |
+| `sidebar.hidden`, `sidebar.tags_folded`, `today.layout` | yes ([redesign.md](redesign.md) §2.6, §2.7) |
+| `areas.<id>.*` | yes, from the shared section only: an `areas` table under `[linux]`, `[macos]` or `[android]` is ignored ([redesign.md](redesign.md) §2.1) |
 | `vault`, `vault_settings` | never |
 | `editor.vim_mode`, `editor.neovide`, `editor.nvim`, `editor.nvim_config`, `terminal.shell` | never: they name or start a program |
 | `wakatime.*` | never: it sends the notes' paths to a service |
@@ -101,6 +102,12 @@ What a value from the vault must be, the same in every app:
 | `calendar.working_day` | `HH:MM-HH:MM`, the start before the end |
 | `sidebar.hidden` | a list of one-line texts |
 | `sidebar.tags_folded` | a boolean |
+| `today.layout` | `short` or `full` |
+| `areas.<id>.name`, `areas.<id>.icon` | text of one line (a name that is not blank) |
+| `areas.<id>.tasks`, `areas.<id>.folders` | lists of paths in the vault |
+| `areas.<id>.jobs` | a boolean |
+| `areas.<id>.color` | `red`, `orange`, `yellow`, `green`, `aqua`, `blue`, `purple`, `pink` or `grey` |
+| `areas.<id>.order` | -1000 to 1000 |
 | `tasks.default_scheduled` | 0 to 365 |
 | `folders."<folder>".direction` | `rtl`, `ltr` or `auto` |
 | `notifications.rules.<id>.days`, `notifications.rules.<id>.query` | a list of one-line texts |

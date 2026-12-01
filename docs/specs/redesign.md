@@ -474,7 +474,7 @@ Commands made from the vault are not rows: one per vault ("Switch to Vault: Work
 
 ### 8.3 The table in wave 1 and wave 2
 
-The file beside this spec is the table at the end of wave 2. The wave 1 releases ship it with `later` added, for every platform that has the row, to the rows that wave 2 builds: `go.focus`, `go.clear-focus` and `go.updates`. The `android` places name where a command is at the end of wave 2; for the one command Android cannot reach at all in wave 1, `go.inbox` (no Inbox card, screen or drawer before wave 2), the wave 1 releases also add `"later": ["android"]`. Wave 2 takes those `later` away and raises `version`. A row's `later` that names a page wave 3 builds (Linux's `go.job-search`, `go.review`, `go.weekly-review`, `go.review-cards`; Android's `go.job-search` and `go.review` in the drawer) stays through both waves, and so does Linux's `edit.replace-note` until its editor's search bar is built (§1).
+The file beside this spec is the table at the end of wave 2. The wave 1 releases ship it with `later` added, for every platform that has the row, to the rows that wave 2 builds: `go.focus`, `go.clear-focus` and `go.updates`. The `android` places name where a command is at the end of wave 2; for the one command Android cannot reach at all in wave 1, `go.inbox` (no Inbox card, screen or drawer before wave 2), the wave 1 releases also add `"later": ["android"]`. Wave 2 takes those `later` away and raises `version`. A row's `later` that names a page wave 3 builds (Linux's `go.job-search`, `go.review`, `go.weekly-review`, `go.review-cards`; Android's `go.job-search` and `go.review` in the drawer) stays through both waves. Linux's `edit.replace-note` and `view.sidebar` lose their `later` in version 2 with the editor's search bar and F9 (§1).
 
 ### 8.4 What each app builds from it
 
@@ -516,15 +516,15 @@ The place keys are renumbered in the sidebar's order (decision 3), and every kno
 | Reopen Closed Tab | ⇧⌘T, kept | none → Ctrl+Shift+T (later) | Linux lacks the command |
 | Copy Block Link | ⌥⌘B, kept | none → Ctrl+Alt+B (later) | Linux lacks the command |
 | Show Keyboard Shortcuts | ⌘/, kept | none → Ctrl+? | GNOME's key for the sheet |
-| Show Sidebar | ⌃⌘S (system), kept | none → F9 (later) | The Linux narrow-window work, outside this spec |
+| Show Sidebar | ⌃⌘S (system), kept | none → F9 (wave 2) | The Linux narrow-window work, outside this spec |
 | Move Section Up / Down | ⌥⌘↑ / ⌥⌘↓, kept | Ctrl+Alt+Up / Down → Ctrl+Alt+Page Up / Page Down | GNOME switches workspaces on Ctrl+Alt+Up and Down too (`switch-to-workspace-up` and `-down`), so the editor never sees them; `editor.rs` changes with it |
-| Replace in Note… | — (the text view's find bar) | none → Ctrl+H (later) | GNOME's key for replace; the Linux editor's search bar, outside this spec |
+| Replace in Note… | — (the text view's find bar) | none → Ctrl+H (wave 2) | GNOME's key for replace; the Linux editor's search bar, outside this spec |
 
 The release notes of both desktops list this table under "Keys that moved". A key that moved does nothing at its old place: it is not kept as a second key, so the old habit fails visibly rather than doing something else later.
 
 ### 8.6 The table
 
-The whole table, as `commands.json` version 1 holds it, generated from the file so the two cannot disagree; ✓ marks a toggle. Linux keys are shown as the shortcuts sheet shows them.
+The whole table, as `commands.json` version 2 holds it (version 1 had `later` on the wave 2 rows, §8.3), generated from the file so the two cannot disagree; ✓ marks a toggle. Linux keys are shown as the shortcuts sheet shows them.
 
 | ID | Title | macOS | Linux | Android | Aliases |
 | --- | --- | --- | --- | --- | --- |
@@ -600,7 +600,7 @@ The whole table, as `commands.json` version 1 holds it, generated from the file 
 | `edit.find` | Find… | `⌘F` | `Ctrl+F` | note | find in note, search in note |
 | `edit.find-next` | Find Next | `⌘G` | `Ctrl+G` | — | — |
 | `edit.find-previous` | Find Previous | `⇧⌘G` | `Ctrl+Shift+G` | — | — |
-| `edit.replace-note` | Replace in Note… | — | `Ctrl+H` (later) | — | find and replace, replace |
+| `edit.replace-note` | Replace in Note… | — | `Ctrl+H` | — | find and replace, replace |
 | `edit.search-vault` | Search in Vault | `⇧⌘F` | `Ctrl+Shift+F` | bar | search the notes, grep, full text |
 | `edit.replace-vault` | Replace in Vault… | `⌥⌘F` | `Ctrl+Alt+F` | — | find and replace, replace everywhere |
 | `edit.rename-tag` | Rename Tag… | no key | no key | — | tag |
@@ -636,7 +636,7 @@ The whole table, as `commands.json` version 1 holds it, generated from the file 
 | `structure.section-down` | Move Section Down | `⌥⌘↓` | `Ctrl+Alt+Page Down` | outline | move heading down |
 | `structure.sort-headings` | Sort Headings Under This | no key | no key | outline | alphabetize sections |
 | `structure.sort-tasks` | Sort Tasks | no key | no key | note.write | done first, order tasks |
-| `view.sidebar` | Show Sidebar ✓ | `⌃⌘S` (built in) | `F9` (later) | — | hide sidebar |
+| `view.sidebar` | Show Sidebar ✓ | `⌃⌘S` (built in) | `F9` | — | hide sidebar |
 | `view.inspector` | Show Inspector ✓ | `⌥⌘I` | `Ctrl+Alt+I` | — | hide inspector, info, outline |
 | `view.terminal` | Show Terminal ✓ | `` ⌃` `` | `` Ctrl+` `` | — | hide terminal, shell |
 | `view.problems` | Show Problems ✓ | `⇧⌘M` | `Ctrl+Shift+M` | — | hide problems, audit, lint |
