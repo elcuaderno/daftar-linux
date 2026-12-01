@@ -384,9 +384,10 @@ impl VaultStore {
         self.write(&task.path, |text| VaultEdits::move_task(text, task.task.line, &task.task, drop, Day::today()))
     }
 
-    /// The Edit Task dialog's save: refused when the line is no longer [before].
-    pub fn edit_task(&self, path: &str, line: usize, before: &TaskFields, fields: &TaskFields) -> Result<(), Failure> {
-        self.write(path, |text| VaultEdits::edit_task(text, line, before, fields))
+    /// The Edit Task dialog's save: refused when the line is no longer
+    /// [before]. [asked] when the form asked who the new status waits for.
+    pub fn edit_task(&self, path: &str, line: usize, before: &TaskFields, fields: &TaskFields, asked: bool) -> Result<(), Failure> {
+        self.write(path, |text| VaultEdits::edit_task_asked(text, line, before, fields, asked))
     }
 
     /// Whether the note at [path] is a deprecated concept of the Open

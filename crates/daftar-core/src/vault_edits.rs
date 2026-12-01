@@ -113,6 +113,13 @@ impl VaultEdits {
     /// status is set as `TaskLine::with_status_waiting` sets it: its dates, a
     /// repeat, and the old reason and waiting gone unless the form gave new ones.
     pub fn edit_task(text: &str, line: usize, before: &TaskFields, fields: &TaskFields) -> Result<String, Failure> {
+        Self::edit_task_asked(text, line, before, fields, false)
+    }
+
+    /// `edit_task`, where [asked] says the form asked who the task waits for
+    /// at its new status (`docs/specs/work-items.md`, 4.3), so the waiting it
+    /// holds is given with the change even when it is the one the task had.
+    pub fn edit_task_asked(text: &str, line: usize, before: &TaskFields, fields: &TaskFields, asked: bool) -> Result<String, Failure> {
         let mut lines: Vec<String> = text.split('\n').map(String::from).collect();
         let raw = lines.get(line).ok_or(Failure::TaskMoved)?;
         let crlf = raw.ends_with('\r');
@@ -125,7 +132,7 @@ impl VaultEdits {
             TaskFields { status: before.status, reason: before.reason.clone(), waiting: before.waiting.clone(), ..fields.clone() };
         let edited = TaskLine::edited(clean, &written).ok_or(Failure::TaskMoved)?;
         let reason = (fields.reason != before.reason).then(|| fields.reason.clone().unwrap_or_default());
-        let waiting = (fields.waiting != before.waiting).then(|| fields.waiting.clone().unwrap_or_default());
+        let waiting = (asked || fields.waiting != before.waiting).then(|| fields.waiting.clone().unwrap_or_default());
         let today = Day::today().to_string();
         let replacement = match TaskLine::with_status_waiting(&edited, status, reason.as_deref(), waiting.as_deref(), &today) {
             Some(lines) => lines,
@@ -447,6 +454,20 @@ mod tests {
         assert_eq!(VaultEdits::edit_task(text, 0, &before, &open).unwrap(), "- [ ] Ship 📅 2026-11-02\n");
         let cleared = TaskFields { reason: None, ..before.clone() };
         assert_eq!(VaultEdits::edit_task(text, 0, &before, &cleared).unwrap(), "- [/] Ship 📅 2026-11-02\n");
+    }
+
+    #[test]
+    fn the_form_keeps_who_it_was_asked_for() {
+        let text = "- [ ] Ship [waiting:: Arian]\n";
+        let before = TaskLine::fields("- [ ] Ship [waiting:: Arian]").unwrap();
+        let hold = TaskFields { status: '/', ..before.clone() };
+        // Not asked, the old waiting goes with the old status.
+        assert_eq!(VaultEdits::edit_task(text, 0, &before, &hold).unwrap(), "- [/] Ship\n");
+        // Asked and set to the same name, it is given with the change.
+        assert_eq!(VaultEdits::edit_task_asked(text, 0, &before, &hold, true).unwrap(), "- [/] Ship [waiting:: Arian]\n");
+        // Asked and left empty: no waiting.
+        let nobody = TaskFields { waiting: None, ..hold };
+        assert_eq!(VaultEdits::edit_task_asked(text, 0, &before, &nobody, true).unwrap(), "- [/] Ship\n");
     }
 
     fn at(path: &str, line: usize, text: &str) -> TaskAt {

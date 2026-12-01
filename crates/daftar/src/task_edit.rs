@@ -633,6 +633,9 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
     // Each status's pill, to go back to the one before when "Waiting for" is let go.
     let pills: Rc<RefCell<Vec<(char, gtk::ToggleButton)>>> = Rc::default();
     let going_back = Rc::new(std::cell::Cell::new(false));
+    // Whether "Waiting for" was set for the status chosen now: then the
+    // save gives that waiting with the new status, even when it is unchanged.
+    let asked = Rc::new(std::cell::Cell::new(false));
     for status in all {
         let symbol = status.symbol;
         let pill = gtk::ToggleButton::builder()
@@ -645,11 +648,16 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
         group.get_or_insert_with(|| pill.clone());
         pills.borrow_mut().push((symbol, pill.clone()));
         let (fields, refresh, reason, waiting, from) = (fields.clone(), refresh.clone(), reason.clone(), waiting.clone(), before.status);
-        let (pills, going_back) = (pills.clone(), going_back.clone());
+        let (pills, going_back, asked) = (pills.clone(), going_back.clone(), asked.clone());
         pill.connect_toggled(move |pill| {
-            if !pill.is_active() {
+            if !pill.is_active() || going_back.get() {
+                if pill.is_active() {
+                    fields.borrow_mut().status = symbol;
+                    refresh();
+                }
                 return;
             }
+            let asked_before = asked.replace(false);
             let was = std::mem::replace(&mut fields.borrow_mut().status, symbol);
             refresh();
             // Cancelling asks why: that is the next thing to type.
@@ -658,12 +666,13 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
             }
             // Holding asks for whom first (`docs/specs/work-items.md`, 4.3); Back
             // goes back to the status before, and changes nothing.
-            if holds(symbol) && !going_back.get() {
+            if holds(symbol) {
                 let text = fields.borrow().text.clone();
-                let (waiting, pills, going_back) = (waiting.clone(), pills.clone(), going_back.clone());
+                let (waiting, pills, going_back, asked) = (waiting.clone(), pills.clone(), going_back.clone(), asked.clone());
                 ask_waiting(pill, &text, Some(waiting.text().as_str()), move |who| {
                     if let Some(who) = who {
                         waiting.set_text(&who);
+                        asked.set(true);
                         return;
                     }
                     let back = pills.borrow().iter().find(|(s, _)| *s == was).map(|(_, pill)| pill.clone());
@@ -672,6 +681,7 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
                         back.set_active(true);
                         going_back.set(false);
                     }
+                    asked.set(asked_before);
                 });
             }
         });
@@ -833,7 +843,7 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
                 }
                 return;
             }
-            if store.edit_task(&path, line, &on_disk.borrow(), &now) == Ok(()) {
+            if store.edit_task(&path, line, &on_disk.borrow(), &now, asked.get()) == Ok(()) {
                 dialog.close();
                 saved(&path);
             } else {
@@ -1066,6 +1076,20 @@ mod tests {
             assert!(wait(context, || asked().is_none()));
             assert!(pill("Waiting").is_active());
             assert_eq!(entry("Who owes").text(), "Alireza");
+
+            // Set to the name the task had: the save keeps it with the new status,
+            // where a status change alone would take the old one away.
+            pill("Todo").set_active(true);
+            entry("Who owes").set_text("Arian");
+            pill("Waiting").set_active(true);
+            assert!(wait(context, || asked().is_some()));
+            let alert = asked().unwrap();
+            button(&alert, "Set").emit_clicked();
+            assert!(wait(context, || asked().is_none()));
+            find::<gtk::Button>(&form, |b| b.label().is_some_and(|l| l == "Save")).emit_clicked();
+            assert!(wait(context, || window.visible_dialog().is_none()), "the form saved and closed");
+            let saved = std::fs::read_to_string(vault.path().join("Tasks/T.md")).unwrap();
+            assert_eq!(saved, "- [w] Ship [waiting:: Arian]\n");
             TaskStatuses::set_current(TaskStatuses::default());
         });
     }
