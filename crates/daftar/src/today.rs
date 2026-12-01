@@ -149,11 +149,22 @@ impl Today {
         }
 
         let meetings_card = card("Meetings", "x-office-calendar-symbolic", "t-blue", None);
-        // A week note the phone last wrote before today says so.
-        if day.is_some()
-            && let Some(written) = written_on(store, today).and_then(|last| EmptyStates::written(last, today))
-        {
-            meetings_card.append(&muted(&written));
+        // A week note the phone last wrote before today says so. Its last
+        // commit is read off the main thread, as `git log` can take a while.
+        if day.is_some() {
+            let written = muted("");
+            written.set_visible(false);
+            meetings_card.append(&written);
+            let (root, path, label) = (store.root.clone(), CalendarWeek::path(today), written.downgrade());
+            gtk::glib::spawn_future_local(async move {
+                let last = gtk::gio::spawn_blocking(move || daftar_core::notification_rules::last_change(&root, &path)).await;
+                if let (Ok(Some(last)), Some(label)) = (last, label.upgrade())
+                    && let Some(text) = EmptyStates::written(last, today)
+                {
+                    label.set_label(&text);
+                    label.set_visible(true);
+                }
+            });
         }
         let now = Utc::now();
         match day {
@@ -509,11 +520,6 @@ pub fn priority(emoji: &str) -> Option<(&'static str, &'static str)> {
         "⏬" => ("⇊", "t-blue"),
         _ => return None,
     })
-}
-
-/// The day today's week note was last changed: its last commit, else its file's time.
-fn written_on(store: &VaultStore, today: Day) -> Option<Day> {
-    daftar_core::notification_rules::last_change(&store.root, &CalendarWeek::path(today))
 }
 
 /// `[[Target|label]]` as its label, `[[Target]]` as its name, for one line.

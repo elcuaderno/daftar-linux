@@ -73,7 +73,8 @@ pub fn read_new_note_target(target: &str) -> (String, String, String) {
 pub fn empty_state(state: &EmptyState, compact: bool, page: Option<PageAction>) -> adw::StatusPage {
     let status = adw::StatusPage::builder()
         .icon_name(icon_name(state.icon))
-        .title(glib::markup_escape_text(&state.title))
+        // The title is plain text; only the description is markup.
+        .title(state.title.as_str())
         .description(line_markup(&state.line))
         .build();
     if compact {

@@ -147,6 +147,8 @@ pub fn key_label(accel: &str) -> String {
     let mut held: Vec<&str> = Vec::new();
     while let Some(after) = rest.strip_prefix('<') {
         let Some((modifier, tail)) = after.split_once('>') else { break };
+        // A modifier it has no word for (`<Meta>`) is passed over, never read again.
+        rest = tail;
         held.push(match modifier.to_lowercase().as_str() {
             "ctrl" | "control" | "primary" => "Ctrl",
             "alt" | "mod1" => "Alt",
@@ -154,7 +156,6 @@ pub fn key_label(accel: &str) -> String {
             "super" => "Super",
             _ => continue,
         });
-        rest = tail;
     }
     for modifier in ["Ctrl", "Alt", "Shift", "Super"] {
         if held.contains(&modifier) {
@@ -295,6 +296,8 @@ mod tests {
         assert_eq!(key_label("<Alt>Page_Up"), "Alt+Page Up");
         assert_eq!(key_label("F2"), "F2");
         assert_eq!(key_label("<Ctrl>bracketleft"), "Ctrl+[");
+        // A modifier with no word is left out, and the label still ends.
+        assert_eq!(key_label("<Meta><Ctrl>k"), "Ctrl+K");
         assert_eq!(tooltip("go.back"), "Go Back (Ctrl+[)");
         assert_eq!(tooltip("file.capture"), "Capture…");
         assert_eq!(title("go.periodic-note", Period::Week), "Open This Week's Note");
@@ -356,6 +359,45 @@ mod tests {
         // The keys that moved do nothing at their old place.
         for old in ["<Ctrl><Alt>t", "<Ctrl><Alt>Left", "<Ctrl><Alt>Right", "<Ctrl>r", "<Ctrl><Shift>s", "<Ctrl><Alt>Up"] {
             assert!(app.actions_for_accel(old).is_empty(), "{old}");
+        }
+    }
+
+    /// An accelerator's modifiers as a sorted list and its key, in small
+    /// letters, with GTK's `<Control>` and `<Primary>` read as `<Ctrl>`.
+    fn written(accel: &str) -> (Vec<String>, String) {
+        let mut modifiers = Vec::new();
+        let mut rest = accel;
+        while let Some((modifier, tail)) = rest.strip_prefix('<').and_then(|after| after.split_once('>')) {
+            let modifier = modifier.to_lowercase();
+            modifiers.push(if modifier == "control" || modifier == "primary" { "ctrl".to_string() } else { modifier });
+            rest = tail;
+        }
+        modifiers.sort();
+        (modifiers, rest.to_lowercase())
+    }
+
+    /// Tests 27 and 29 as GTK reads the keys: every Linux key of the table
+    /// is an accelerator, written as GTK writes it up to the letter's case
+    /// and GTK's own name for Ctrl, and no two rows parse to one key.
+    #[test]
+    #[ignore = "needs a display"]
+    fn no_two_commands_share_a_key_as_gtk_reads_it() {
+        gtk::init().unwrap();
+        let mut taken: Vec<((gtk::gdk::Key, gtk::gdk::ModifierType), &str)> = Vec::new();
+        for c in &table().commands {
+            for key in c.keys(Platform::Linux) {
+                let parsed = gtk::accelerator_parse(key).unwrap_or_else(|| panic!("{key} of {} is no accelerator", c.id));
+                let name = gtk::accelerator_name(parsed.0, parsed.1).to_string();
+                assert_eq!(written(&name), written(key), "{} writes {key}, GTK {name}", c.id);
+                if let Some((_, other)) = taken.iter().find(|(combo, _)| *combo == parsed) {
+                    panic!("{key} is {} and {other}", c.id);
+                }
+                taken.push((parsed, &c.id));
+            }
+        }
+        for gnome in ["<Ctrl><Alt>t", "<Ctrl><Alt>Left", "<Ctrl><Alt>Right", "<Ctrl><Alt>Up", "<Ctrl><Alt>Down"] {
+            let parsed = gtk::accelerator_parse(gnome).unwrap();
+            assert!(!taken.iter().any(|(combo, _)| *combo == parsed), "{gnome}");
         }
     }
 

@@ -191,10 +191,6 @@ const WEBSITE: &str = "https://github.com/parham-alvani/notes-linux";
 /// the version, the developer, the website, the issues and the licence,
 /// and `daftar-cli`'s version in the debug info when it answers.
 fn show_about(parent: Option<&gtk::Window>) {
-    let cli = daftar_cli::locate()
-        .and_then(|program| std::process::Command::new(program).arg("--version").output().ok())
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
     let about = adw::AboutDialog::builder()
         .application_name("Daftar")
         .application_icon(APP_ID)
@@ -204,10 +200,22 @@ fn show_about(parent: Option<&gtk::Window>) {
         .issue_url(format!("{WEBSITE}/issues"))
         .license_type(gtk::License::Gpl30Only)
         .build();
-    if let Some(cli) = cli {
-        about.set_debug_info(&cli);
-    }
     about.present(parent);
+    // `daftar-cli --version` runs off the main thread: the dialog is up at
+    // once, and its debug info comes when the program answers.
+    let weak = about.downgrade();
+    glib::spawn_future_local(async move {
+        let cli = gtk::gio::spawn_blocking(|| {
+            daftar_cli::locate()
+                .and_then(|program| std::process::Command::new(program).arg("--version").output().ok())
+                .filter(|output| output.status.success())
+                .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        })
+        .await;
+        if let (Ok(Some(cli)), Some(about)) = (cli, weak.upgrade()) {
+            about.set_debug_info(&cli);
+        }
+    });
 }
 
 #[cfg(test)]
