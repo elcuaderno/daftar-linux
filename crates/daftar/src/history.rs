@@ -322,8 +322,7 @@ impl State {
         if let (Some(revision), Some(parent)) = (revision, self.parent(&id))
             && parent.path != revision.path
         {
-            counts
-                .append(&gtk::Label::builder().label(format!("moved from {}", parent.path)).css_classes(["dimmed", "caption"]).build());
+            counts.append(&gtk::Label::builder().label(format!("moved from {}", parent.path)).css_classes(["dimmed", "caption"]).build());
         }
         self.detail.append(&counts);
         self.detail.append(&diff_view(&LineDiff::hunks(&lines, 3)));

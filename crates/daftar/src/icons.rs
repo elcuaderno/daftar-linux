@@ -1,8 +1,10 @@
 //! The symbolic icons the app ships (`docs/specs/redesign.md`, 11.3): the
 //! names its places use that Adwaita 49 no longer has, drawn here and put
-//! on the icon theme's search path as unthemed icons, so a theme that has
-//! its own still wins and one that has none draws these, never a broken
-//! picture.
+//! in a `hicolor` folder on the icon theme's search path. Every theme
+//! inherits hicolor, so a theme that has its own still wins, and one that
+//! has none draws these rather than a broken picture or the colored
+//! legacy icon of the same name without `-symbolic`, which GTK falls back
+//! to before an unthemed icon.
 
 use std::path::{Path, PathBuf};
 
@@ -17,11 +19,15 @@ pub const BUNDLED: [(&str, &str); 5] = [
     ("emblem-important-symbolic", include_str!("../../../data/icons/emblem-important-symbolic.svg")),
 ];
 
-/// Writes the icons to [folder] where they differ, and says where they are.
+/// Where in a search path's folder hicolor finds an icon.
+const PLACE: &str = "hicolor/scalable/actions";
+
+/// Writes the icons under [folder] where they differ.
 fn write_icons(folder: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(folder)?;
+    let place = folder.join(PLACE);
+    std::fs::create_dir_all(&place)?;
     for (name, svg) in BUNDLED {
-        let file = folder.join(format!("{name}.svg"));
+        let file = place.join(format!("{name}.svg"));
         if std::fs::read_to_string(&file).ok().as_deref() != Some(svg) {
             std::fs::write(&file, svg)?;
         }
@@ -57,7 +63,7 @@ mod tests {
         for (name, svg) in BUNDLED {
             assert!(name.ends_with("-symbolic"), "{name}");
             assert!(svg.starts_with("<svg") && svg.contains("viewBox=\"0 0 16 16\""), "{name}");
-            assert_eq!(std::fs::read_to_string(folder.path().join(format!("{name}.svg"))).unwrap(), svg);
+            assert_eq!(std::fs::read_to_string(folder.path().join(PLACE).join(format!("{name}.svg"))).unwrap(), svg);
         }
     }
 
@@ -78,8 +84,10 @@ mod tests {
             let name = crate::empty_state::icon_name(key);
             assert!(theme.has_icon(name), "{key}: {name}");
         }
-        for name in ["emblem-synchronizing-symbolic", "emblem-important-symbolic", "briefcase-symbolic"] {
-            assert!(theme.has_icon(name), "{name}");
+        // Ours, not the colored legacy icon without `-symbolic`: it is drawn in the text's color.
+        for (name, _) in BUNDLED {
+            let icon = theme.lookup_icon(name, &[], 16, 1, gtk::TextDirection::Ltr, gtk::IconLookupFlags::empty());
+            assert!(icon.is_symbolic(), "{name}: {:?}", icon.file().map(|f| gtk::prelude::FileExt::uri(&f)));
         }
     }
 }

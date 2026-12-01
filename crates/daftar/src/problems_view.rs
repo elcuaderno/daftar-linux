@@ -272,12 +272,7 @@ impl ProblemsView {
             &gtk::Label::builder().label(folder).css_classes(["dimmed", "caption"]).ellipsize(gtk::pango::EllipsizeMode::Middle).build(),
         );
         line.append(
-            &gtk::Label::builder()
-                .label(counts.spoken())
-                .hexpand(true)
-                .xalign(0.0)
-                .css_classes(["dimmed", "caption", "numeric"])
-                .build(),
+            &gtk::Label::builder().label(counts.spoken()).hexpand(true).xalign(0.0).css_classes(["dimmed", "caption", "numeric"]).build(),
         );
         if fixable {
             let fix = gtk::Button::builder().label("Fix All").sensitive(!fixing).css_classes(["flat", "caption"]).build();
