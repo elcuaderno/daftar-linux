@@ -47,6 +47,10 @@ pub const TINTS: [&str; 9] = ["accent", "red", "blue", "aqua", "purple", "pink",
 /// How strongly a chip, a count or a day mark is tinted behind its words.
 const CHIP: f64 = 0.14;
 
+/// The strongest tint behind words: a calendar slot's, and a kept side of a
+/// conflict. A tint's ink reads on it, so it reads on every weaker one.
+const FILL: f64 = 0.16;
+
 /// The least contrast of words with what is behind them (WCAG AA for text).
 const READABLE: f64 = 4.5;
 
@@ -85,12 +89,12 @@ fn color(palette: &[(&str, &str)], name: &str) -> [f64; 3] {
 }
 
 /// The words of a [tint]: the tint itself where it reads, at 4.5:1 or more,
-/// on the page, on the sidebar's panel and on its own chip over either;
+/// on the page, on the sidebar's panel and on its own fill over either;
 /// else the tint moved toward the text color, the least that reads, so
 /// it keeps its hue.
 fn ink(palette: &[(&str, &str)], tint: &str) -> [f64; 3] {
     let (own, text) = (color(palette, tint), color(palette, "text"));
-    let grounds: Vec<[f64; 3]> = ["background", "panel"].iter().map(|g| color(palette, g)).flat_map(|g| [g, over(own, g, CHIP)]).collect();
+    let grounds: Vec<[f64; 3]> = ["background", "panel"].iter().map(|g| color(palette, g)).flat_map(|g| [g, over(own, g, FILL)]).collect();
     (0..=12)
         .map(|step| over(text, own, f64::from(step) * 0.05))
         .find(|ink| grounds.iter().all(|ground| contrast(*ink, *ground) >= READABLE))
@@ -123,15 +127,15 @@ fn css(palette: &[(&str, &str)]) -> String {
             ".daftar-card.t-{tint} {{ background-image: linear-gradient(135deg, alpha(@daftar_{tint}, 0.10), alpha(@daftar_{tint}, 0.03)); \
              border: 1px solid alpha(@daftar_{tint}, 0.25); }}\n\
              .daftar-card.t-{tint} .card-title, .t-{tint}.tint {{ color: @daftar_ink_{tint}; }}\n\
-             .daftar-card.t-{tint} .card-icon {{ background-image: linear-gradient(to bottom, @daftar_{tint}, alpha(@daftar_{tint}, 0.7)); }}\n\
+             .daftar-card.t-{tint} .card-icon {{ background-image: linear-gradient(to bottom, @daftar_{tint}, alpha(@daftar_{tint}, 0.85)); }}\n\
              .daftar-chip.t-{tint}, .daftar-count.t-{tint}, .daftar-day.t-{tint} {{ color: @daftar_ink_{tint}; background-color: alpha(@daftar_{tint}, {CHIP}); }}\n\
              .daftar-chip.t-{tint} {{ border: 1px solid alpha(@daftar_{tint}, 0.3); }}\n\
              .t-{tint} checkbutton check {{ border-color: @daftar_{tint}; }}\n\
-             .t-{tint} checkbutton check:indeterminate, .t-{tint} checkbutton check:checked {{ background-color: @daftar_{tint}; color: white; }}\n\
+             .t-{tint} checkbutton check:indeterminate, .t-{tint} checkbutton check:checked {{ background-color: @daftar_{tint}; color: @daftar_on_accent; }}\n\
              .daftar-meeting.t-{tint} .meeting-bar {{ background-color: @daftar_{tint}; }}\n\
-             .daftar-meeting.t-{tint} .tint {{ color: @daftar_{tint}; }}\n\
+             .daftar-meeting.t-{tint} .tint {{ color: @daftar_ink_{tint}; }}\n\
              .daftar-slot.t-{tint} {{ background-color: alpha(@daftar_{tint}, 0.16); border-left: 3px solid @daftar_{tint}; }}\n\
-             .daftar-slot.t-{tint} .tint {{ color: @daftar_{tint}; }}\n\
+             .daftar-slot.t-{tint} .tint {{ color: @daftar_ink_{tint}; }}\n\
              .daftar-column.t-{tint} {{ background-color: alpha(@daftar_{tint}, 0.05); }}\n\
              .daftar-column.t-{tint}.drop-target {{ background-color: alpha(@daftar_{tint}, 0.16); border-color: alpha(@daftar_{tint}, 0.8); }}\n\
              .daftar-column.t-{tint} .column-dot {{ background-color: @daftar_{tint}; }}\n\
@@ -142,18 +146,24 @@ fn css(palette: &[(&str, &str)]) -> String {
     }
     // An area's colour (redesign.md, 2.1): its dot and the focus's name.
     for (area, color) in [
-        ("red", "@daftar_red"),
-        ("orange", "mix(@daftar_red, @daftar_yellow, 0.5)"),
-        ("yellow", "@daftar_yellow"),
-        ("green", "@daftar_green"),
-        ("aqua", "@daftar_aqua"),
-        ("blue", "@daftar_blue"),
-        ("purple", "@daftar_purple"),
-        ("pink", "@daftar_pink"),
-        ("grey", "@daftar_muted"),
+        ("red", "red"),
+        ("orange", "orange"),
+        ("yellow", "yellow"),
+        ("green", "green"),
+        ("aqua", "aqua"),
+        ("blue", "blue"),
+        ("purple", "purple"),
+        ("pink", "pink"),
+        ("grey", "muted"),
     ] {
+        // The dot is the color; the focus's name, words, is its ink.
+        let (dot, words) = if color == "orange" {
+            ("mix(@daftar_red, @daftar_yellow, 0.5)".to_string(), "mix(@daftar_ink_red, @daftar_ink_yellow, 0.5)".to_string())
+        } else {
+            (format!("@daftar_{color}"), format!("@daftar_ink_{color}"))
+        };
         out.push_str(&format!(
-            ".daftar-area-dot.t-{area} {{ background-color: {color}; }}\n.daftar-focus-name.t-{area} {{ color: {color}; }}\n"
+            ".daftar-area-dot.t-{area} {{ background-color: {dot}; }}\n.daftar-focus-name.t-{area} {{ color: {words}; }}\n"
         ));
     }
     out.push_str(
@@ -172,25 +182,25 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-slot.is-current { box-shadow: inset 0 0 0 1px alpha(@daftar_accent, 0.6); }\n\
          .daftar-slot checkbutton { padding: 0; min-height: 0; }\n\
          .daftar-free { background-color: alpha(@daftar_green, 0.08); border-radius: 6px; padding: 2px 8px; }\n\
-         .daftar-free-label { color: @daftar_green; }\n\
+         .daftar-free-label { color: @daftar_ink_green; }\n\
          .daftar-hour-rule { background-color: alpha(@daftar_rule, 0.5); }\n\
          .daftar-now { background-color: @daftar_red; }\n\
          .daftar-now.dot { border-radius: 999px; }\n\
          .daftar-card .card-title { font-weight: bold; }\n\
-         .daftar-card .card-icon { border-radius: 7px; color: white; min-width: 26px; min-height: 26px; }\n\
+         .daftar-card .card-icon { border-radius: 7px; color: @daftar_on_accent; min-width: 26px; min-height: 26px; }\n\
          .daftar-chip { border-radius: 999px; padding: 4px 10px; font-weight: 500; }\n\
          .daftar-count, .daftar-day { border-radius: 999px; padding: 1px 7px; font-weight: bold; font-size: smaller; }\n\
-         .daftar-note { color: @daftar_aqua; }\n\
+         .daftar-note { color: @daftar_ink_aqua; }\n\
          .daftar-muted { color: @daftar_muted; }\n\
          .daftar-picker { padding: 6px; }\n\
          .daftar-picker-day { min-width: 34px; padding: 2px 0; border-radius: 8px; }\n\
          .daftar-picker-day.weekend { color: @daftar_muted; }\n\
-         .daftar-picker-day.holiday { color: @daftar_red; }\n\
+         .daftar-picker-day.holiday { color: @daftar_ink_red; }\n\
          .daftar-picker-day.today { box-shadow: inset 0 0 0 1px @daftar_accent; }\n\
          .daftar-picker-day.selected { background-color: @daftar_accent; color: @daftar_on_accent; }\n\
          .daftar-picker-other { font-size: 7pt; opacity: 0.6; }\n\
          .daftar-picker-dot { font-size: 7pt; color: @daftar_aqua; margin-top: -4px; }\n\
-         .daftar-picker-day.holiday .daftar-picker-dot { color: @daftar_red; }\n\
+         .daftar-picker-day.holiday .daftar-picker-dot { color: @daftar_ink_red; }\n\
          .daftar-picker-day.selected .daftar-picker-dot { color: @daftar_on_accent; }\n\
          .daftar-task { padding: 2px 0; }\n\
          button.daftar-blocked { padding: 0 4px; min-height: 0; font-weight: bold; }\n\
@@ -198,8 +208,8 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-meeting { padding: 3px 0; }\n\
          .daftar-meeting .meeting-bar { border-radius: 2px; min-height: 18px; }\n\
          .daftar-meeting.is-past { opacity: 0.6; }\n\
-         .daftar-meeting .meeting-warning { color: @daftar_red; }\n\
-         .daftar-badge { border-radius: 999px; padding: 0 6px; font-weight: bold; font-size: smaller; color: white; background-color: @daftar_accent; }\n\
+         .daftar-meeting .meeting-warning { color: @daftar_ink_red; }\n\
+         .daftar-badge { border-radius: 999px; padding: 0 6px; font-weight: bold; font-size: smaller; color: @daftar_on_accent; background-color: @daftar_accent; }\n\
          .daftar-join { background-color: @daftar_blue; color: @daftar_background; font-weight: bold; padding: 2px 12px; min-height: 0; }\n\
          .daftar-join-now { background-color: @daftar_accent; color: @daftar_background; font-weight: bold; padding: 2px 12px; min-height: 0; }\n\
          .daftar-prep { background-color: @daftar_purple; color: @daftar_background; font-weight: bold; padding: 2px 12px; min-height: 0; }\n\
@@ -207,13 +217,13 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-column .column-head { border-radius: 12px; padding: 8px 12px; }\n\
          .daftar-column .column-dot { border-radius: 999px; min-width: 9px; min-height: 9px; }\n\
          image.folder-logo { border-radius: 3px; }\n\
-         .daftar-outline label.outline-h1 { color: @daftar_accent; font-weight: 600; }\n\
-         .daftar-outline label.outline-h2 { color: @daftar_yellow; font-weight: 600; }\n\
-         .daftar-outline label.outline-h3 { color: @daftar_blue; }\n\
-         .daftar-outline label.outline-h4 { color: @daftar_green; }\n\
-         .daftar-outline label.outline-h5 { color: @daftar_pink; }\n\
-         .daftar-outline label.outline-h6 { color: @daftar_purple; }\n\
-         .daftar-tags link { color: @daftar_pink; }\n\
+         .daftar-outline label.outline-h1 { color: @daftar_ink_accent; font-weight: 600; }\n\
+         .daftar-outline label.outline-h2 { color: @daftar_ink_yellow; font-weight: 600; }\n\
+         .daftar-outline label.outline-h3 { color: @daftar_ink_blue; }\n\
+         .daftar-outline label.outline-h4 { color: @daftar_ink_green; }\n\
+         .daftar-outline label.outline-h5 { color: @daftar_ink_pink; }\n\
+         .daftar-outline label.outline-h6 { color: @daftar_ink_purple; }\n\
+         .daftar-tags link { color: @daftar_ink_pink; }\n\
          .daftar-vim-cursor { background-color: alpha(@daftar_accent, 0.45); border-radius: 2px; }\n\
          .daftar-vim-cursor.bar { background-color: @daftar_accent; border-radius: 1px; }\n\
          textview.daftar-editor, textview.daftar-editor text { caret-color: transparent; -gtk-secondary-caret-color: transparent; }\n\
@@ -222,7 +232,7 @@ fn css(palette: &[(&str, &str)]) -> String {
          .board-card.is-closed .board-text { color: @daftar_muted; text-decoration: line-through; }\n\
          .board-card:focus-visible { box-shadow: inset 0 0 0 2px @daftar_accent; background-color: alpha(@daftar_accent, 0.08); }\n\
          .daftar-page-header.full-width { padding: 10px 16px; }\n\
-         .daftar-board-icon { border-radius: 8px; color: white; min-width: 30px; min-height: 30px; background-image: linear-gradient(135deg, @daftar_purple, @daftar_accent); }\n\
+         .daftar-board-icon { border-radius: 8px; color: @daftar_on_accent; min-width: 30px; min-height: 30px; background-image: linear-gradient(135deg, @daftar_purple, @daftar_accent); }\n\
          .daftar-pill { border-radius: 999px; padding: 4px 9px; }\n\
          .daftar-home { background-color: @daftar_background; }\n\
          .daftar-home .home-scrim { background-image: linear-gradient(to bottom, alpha(@daftar_background, 0.15), alpha(@daftar_background, 0.3), alpha(@daftar_background, 0.6)); }\n\
@@ -238,12 +248,12 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-home .home-heading { font-weight: 600; color: @daftar_muted; margin: 0 8px 4px 8px; }\n\
          .daftar-home .home-row { border-radius: 8px; padding: 5px 8px; min-height: 0; }\n\
          .daftar-home .home-row:hover { background-color: alpha(@daftar_text, 0.08); }\n\
-         .daftar-home .home-folder, .daftar-home .home-keys { color: alpha(@daftar_muted, 0.8); }\n\
+         .daftar-home .home-folder, .daftar-home .home-keys { color: @daftar_muted; }\n\
          .daftar-home .home-quote { font-size: 14pt; font-style: italic; }\n",
     );
     // Sync Conflicts, History and Quick Capture.
     out.push_str(
-        ".daftar-sheet-icon { border-radius: 11px; color: white; min-width: 42px; min-height: 42px; }\n\
+        ".daftar-sheet-icon { border-radius: 11px; color: @daftar_on_accent; min-width: 42px; min-height: 42px; }\n\
          .daftar-sheet-icon.conflicts { background-image: linear-gradient(135deg, @daftar_accent, @daftar_red); }\n\
          .daftar-sheet-icon.history { background-image: linear-gradient(135deg, @daftar_aqua, @daftar_blue); }\n\
          .daftar-hunk { border-radius: 10px; padding: 12px; background-color: alpha(@daftar_text, 0.05); }\n\
@@ -252,21 +262,21 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-side.t-blue.kept { background-color: alpha(@daftar_blue, 0.16); border-color: alpha(@daftar_blue, 0.6); }\n\
          .daftar-side.t-accent { background-color: alpha(@daftar_accent, 0.06); }\n\
          .daftar-side.t-accent.kept { background-color: alpha(@daftar_accent, 0.16); border-color: alpha(@daftar_accent, 0.6); }\n\
-         .daftar-side-title.t-blue { color: @daftar_blue; font-weight: bold; }\n\
-         .daftar-side-title.t-accent { color: @daftar_accent; font-weight: bold; }\n\
+         .daftar-side-title.t-blue { color: @daftar_ink_blue; font-weight: bold; }\n\
+         .daftar-side-title.t-accent { color: @daftar_ink_accent; font-weight: bold; }\n\
          .daftar-diff { border-radius: 10px; background-color: alpha(@daftar_text, 0.05); padding: 6px 0; }\n\
          .daftar-diff .diff-line { padding: 0 8px; }\n\
-         .daftar-diff .diff-added { background-color: alpha(@daftar_green, 0.12); color: @daftar_green; }\n\
-         .daftar-diff .diff-removed { background-color: alpha(@daftar_red, 0.12); color: @daftar_red; }\n\
-         .daftar-diff .diff-number { color: alpha(@daftar_muted, 0.7); }\n\
-         .daftar-added-count { color: @daftar_green; font-weight: bold; }\n\
-         .daftar-removed-count { color: @daftar_red; font-weight: bold; }\n\
+         .daftar-diff .diff-added { background-color: alpha(@daftar_green, 0.12); color: @daftar_ink_green; }\n\
+         .daftar-diff .diff-removed { background-color: alpha(@daftar_red, 0.12); color: @daftar_ink_red; }\n\
+         .daftar-diff .diff-number { color: mix(@daftar_muted, @daftar_text, 0.2); }\n\
+         .daftar-added-count { color: @daftar_ink_green; font-weight: bold; }\n\
+         .daftar-removed-count { color: @daftar_ink_red; font-weight: bold; }\n\
          .daftar-capture { padding: 16px; }\n\
          .daftar-capture .capture-icon { color: @daftar_accent; }\n\
          .daftar-capture .capture-field { font-size: 16pt; }\n\
-         .daftar-capture .capture-error { color: @daftar_red; }\n\
+         .daftar-capture .capture-error { color: @daftar_ink_red; }\n\
          .daftar-crumbs .daftar-crumb { padding: 0 5px; min-height: 22px; }\n\
-         .daftar-crumbs .daftar-crumb-note { color: @daftar_accent; }\n\
+         .daftar-crumbs .daftar-crumb-note { color: @daftar_ink_accent; }\n\
          .daftar-found { background-color: alpha(@daftar_accent, 0.18); box-shadow: inset 3px 0 @daftar_accent; transition: background-color 400ms ease-out, box-shadow 400ms ease-out; }\n\
          .daftar-drop { background-color: alpha(@daftar_accent, 0.2); border-radius: 6px; }\n\
          .daftar-vim-float { border-radius: 6px; box-shadow: 0 4px 16px alpha(black, 0.25); }\n\
@@ -282,14 +292,14 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-slash-bar row.item:hover { background-color: alpha(@daftar_text, 0.06); }\n\
          .daftar-slash-bar row.item.chosen, .daftar-slash-bar row.item.chosen:hover { background-color: alpha(@daftar_accent, 0.14); }\n\
          .daftar-slash-bar row.group { padding: 6px 8px 2px 8px; }\n\
-         .daftar-slash-bar row.group, .daftar-slash-bar .group-name { color: alpha(@daftar_muted, 0.8); font-size: 0.82em; }\n\
+         .daftar-slash-bar row.group, .daftar-slash-bar .group-name { color: @daftar_muted; font-size: 0.82em; }\n\
          .daftar-slash-bar .glyph { font-weight: 700; font-size: 0.8em; }\n\
          popover.daftar-link-card > contents { padding: 0; background-color: @daftar_background; border: 1px solid @daftar_rule; border-radius: 12px; box-shadow: 0 14px 40px alpha(black, 0.35); }\n\
          .daftar-link-card .card-head { background-color: @daftar_panel; border-bottom: 1px solid @daftar_rule; border-radius: 11px 11px 0 0; padding: 7px 12px; }\n\
-         .daftar-link-card .card-title { font-weight: 700; color: @daftar_accent; }\n\
-         .daftar-link-card .card-title.missing { font-weight: 400; color: alpha(@daftar_muted, 0.8); }\n\
-         .daftar-link-card .card-heading { color: @daftar_blue; }\n\
-         .daftar-link-card .card-folder { color: alpha(@daftar_muted, 0.8); font-size: 0.82em; }\n\
+         .daftar-link-card .card-title { font-weight: 700; color: @daftar_ink_accent; }\n\
+         .daftar-link-card .card-title.missing { font-weight: 400; color: @daftar_muted; }\n\
+         .daftar-link-card .card-heading { color: @daftar_ink_blue; }\n\
+         .daftar-link-card .card-folder { color: @daftar_muted; font-size: 0.82em; }\n\
          .daftar-link-card .card-words { font-style: italic; color: @daftar_muted; padding: 10px 12px; }\n\
          .daftar-link-card scrolledwindow, .daftar-link-card textview, .daftar-link-card textview text { background: none; }\n",
     );
@@ -299,20 +309,23 @@ fn css(palette: &[(&str, &str)]) -> String {
 /// libadwaita's own colors from the palette, so the header bars, the sidebar,
 /// selections, switches and suggested buttons are naz's (or Daylight's) and
 /// not Adwaita's blue and grey. libadwaita 1.6 and later read the variables;
-/// the named colors are for older ones.
+/// the named colors are for older ones. The standalone colors
+/// (`--accent-color`, `--error-color` and the others), which libadwaita
+/// draws words in, are the tints' inks.
 fn adwaita(palette: &[(&str, &str)]) -> String {
     let color = |name: &str| palette.iter().find(|(key, _)| *key == name).map_or("", |(_, color)| *color);
     let (background, panel, text, accent) = (color("background"), color("panel"), color("text"), color("accent"));
+    let [accent_ink, red_ink, green_ink, yellow_ink] = ["accent", "red", "green", "yellow"].map(|tint| hex(ink(palette, tint)));
     let colors = [
         ("accent-bg-color", accent),
         ("accent-fg-color", color("on_accent")),
-        ("accent-color", accent),
+        ("accent-color", accent_ink.as_str()),
         ("destructive-bg-color", color("red")),
-        ("destructive-color", color("red")),
+        ("destructive-color", red_ink.as_str()),
         ("success-bg-color", color("green")),
-        ("success-color", color("green")),
-        ("warning-color", color("yellow")),
-        ("error-color", color("red")),
+        ("success-color", green_ink.as_str()),
+        ("warning-color", yellow_ink.as_str()),
+        ("error-color", red_ink.as_str()),
         ("window-bg-color", background),
         ("window-fg-color", text),
         ("view-bg-color", background),
@@ -427,6 +440,7 @@ mod tests {
                     let (own, ink) = (color(palette, tint), ink(palette, tint));
                     assert!(contrast(ink, ground) >= READABLE, "{tint}");
                     assert!(contrast(ink, over(own, ground, CHIP)) >= READABLE, "{tint} on its chip");
+                    assert!(contrast(ink, over(own, ground, FILL)) >= READABLE, "{tint} on its strongest fill");
                     if tint != "muted" {
                         let turn = (hue(ink) - hue(own)).abs();
                         assert!(turn.min(360.0 - turn) < 12.0, "{tint} keeps its hue: {turn}");
@@ -437,5 +451,130 @@ mod tests {
         // Daylight's text at libadwaita's 55% read at 3.4:1; it is dimmed less.
         assert!(dim_opacity(&DAYLIGHT) > 0.55);
         assert!(css(&DAYLIGHT).contains("--dim-opacity: "));
+    }
+
+    /// The arguments of a CSS function, split at its top-level commas.
+    fn arguments(inner: &str) -> Vec<String> {
+        let (mut parts, mut depth, mut part) = (Vec::new(), 0, String::new());
+        for c in inner.chars() {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                ',' if depth == 0 => {
+                    parts.push(std::mem::take(&mut part));
+                    continue;
+                }
+                _ => {}
+            }
+            part.push(c);
+        }
+        parts.push(part);
+        parts
+    }
+
+    /// The CSS's value [value] as the eye sees it over [ground], with the
+    /// `@define-color`s of [defined]: a color, `@name`, `alpha()`, `mix()`.
+    fn seen(value: &str, ground: [f64; 3], defined: &std::collections::HashMap<String, String>) -> [f64; 3] {
+        let value = value.trim();
+        if let Some(name) = value.strip_prefix('@') {
+            return seen(defined.get(name).unwrap_or_else(|| panic!("@{name} is not defined")), ground, defined);
+        }
+        if value.starts_with('#') {
+            return rgb(value);
+        }
+        if value == "white" {
+            return [1.0; 3];
+        }
+        if let Some(inner) = value.strip_prefix("alpha(").and_then(|v| v.strip_suffix(')')) {
+            let parts = arguments(inner);
+            return over(seen(&parts[0], ground, defined), ground, parts[1].trim().parse().unwrap());
+        }
+        if let Some(inner) = value.strip_prefix("mix(").and_then(|v| v.strip_suffix(')')) {
+            let parts = arguments(inner);
+            let f: f64 = parts[2].trim().parse().unwrap();
+            return over(seen(&parts[1], ground, defined), seen(&parts[0], ground, defined), f);
+        }
+        panic!("a color the check cannot read: {value}");
+    }
+
+    /// Computed contrast of the stylesheet itself (WCAG 2): every `color:`
+    /// the CSS sets, in both palettes, reads at 4.5:1 on what is behind it
+    /// (an icon or a check mark at 3:1): its own rule's fill, else the fill
+    /// of the rule it refines or sits in, else the page and the panel.
+    #[test]
+    fn every_color_the_stylesheet_sets_reads() {
+        for palette in [&NAZ[..], &DAYLIGHT[..]] {
+            let css = css(palette);
+            let defined: std::collections::HashMap<String, String> = css
+                .lines()
+                .filter_map(|line| line.strip_prefix("@define-color "))
+                .filter_map(|line| line.trim_end_matches(';').split_once(' '))
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect();
+            let rules: Vec<(String, Vec<(String, String)>)> = css
+                .split('}')
+                .filter_map(|rule| rule.split_once('{'))
+                .filter(|(selector, _)| !selector.contains("@define-color") && !selector.trim().is_empty())
+                .flat_map(|(selectors, body)| {
+                    let declarations: Vec<(String, String)> = body
+                        .split(';')
+                        .filter_map(|d| d.split_once(':'))
+                        .map(|(property, value)| (property.trim().to_string(), value.trim().to_string()))
+                        .collect();
+                    selectors.split(',').map(move |s| (s.trim().to_string(), declarations.clone())).collect::<Vec<_>>()
+                })
+                .collect();
+            let fill = |declarations: &[(String, String)]| -> Option<Vec<String>> {
+                declarations.iter().find_map(|(property, value)| match property.as_str() {
+                    "background-color" => Some(vec![value.clone()]),
+                    "background-image" => value
+                        .strip_prefix("linear-gradient(")
+                        .and_then(|v| v.strip_suffix(')'))
+                        .map(|inner| inner.split_once(", ").map_or(inner, |(_, stops)| stops))
+                        .map(arguments),
+                    _ => None,
+                })
+            };
+            let strip =
+                |selector: &str| selector.split(' ').map(|part| part.split(".t-").next().unwrap_or(part)).collect::<Vec<_>>().join(" ");
+            let page = [color(palette, "background"), color(palette, "panel")];
+            let mut failed = Vec::new();
+            for (selector, declarations) in &rules {
+                let Some((_, words)) = declarations.iter().find(|(property, _)| property == "color") else { continue };
+                // Behind the words: this rule's fill, a refinement's, an ancestor's, or the page.
+                let fills: Vec<Vec<String>> = fill(declarations).map_or_else(
+                    || {
+                        let refined: Vec<Vec<String>> = rules
+                            .iter()
+                            .filter(|(other, _)| {
+                                other != selector && (strip(other) == *selector || other.starts_with(&format!("{selector}.")))
+                            })
+                            .filter_map(|(_, d)| fill(d))
+                            .collect();
+                        if !refined.is_empty() {
+                            return refined;
+                        }
+                        selector
+                            .rsplit_once(' ')
+                            .and_then(|(ancestor, _)| rules.iter().find(|(other, _)| other == ancestor).and_then(|(_, d)| fill(d)))
+                            .map_or_else(Vec::new, |f| vec![f])
+                    },
+                    |f| vec![f],
+                );
+                let least = if selector.contains("icon") || selector.contains("check") { 3.0 } else { READABLE };
+                for ground in page {
+                    let behind: Vec<[f64; 3]> =
+                        if fills.is_empty() { vec![ground] } else { fills.iter().flatten().map(|f| seen(f, ground, &defined)).collect() };
+                    for behind in behind {
+                        let ratio = contrast(seen(words, behind, &defined), behind);
+                        if ratio < least {
+                            failed.push(format!("{selector}: {words} at {ratio:.2}"));
+                        }
+                    }
+                }
+            }
+            failed.dedup();
+            assert!(failed.is_empty(), "{}:\n{}", if palette == &NAZ[..] { "naz" } else { "Daylight" }, failed.join("\n"));
+        }
     }
 }
