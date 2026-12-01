@@ -283,7 +283,7 @@ fn closed(a: Option<&str>, b: Option<&str>, x: &VaultTask, y: &VaultTask) -> Ord
     b.cmp(a).then_with(|| (&x.path, x.task.line).cmp(&(&y.path, y.task.line)))
 }
 
-fn rank(priority: Option<&str>) -> u8 {
+pub(crate) fn rank(priority: Option<&str>) -> u8 {
     match priority {
         Some("🔺") => 0,
         Some("⏫") => 1,
