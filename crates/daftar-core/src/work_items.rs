@@ -268,6 +268,9 @@ pub struct WorkItems {
     field_resolves: Vec<bool>,
     /// The task each one is a sub-task of.
     parent: Vec<Option<usize>>,
+    /// The line of the heading each one is under: two headings of the same
+    /// text in a note are two places.
+    heading: Vec<Option<usize>>,
     /// The tasks with each ID.
     by_id: HashMap<String, Vec<usize>>,
     /// Each task by its path and line.
@@ -309,6 +312,7 @@ impl WorkItems {
             epic_of: Vec::new(),
             field_resolves: Vec::new(),
             parent: Vec::new(),
+            heading: Vec::new(),
             by_id: HashMap::new(),
             at: HashMap::new(),
             awaited: HashSet::new(),
@@ -328,6 +332,7 @@ impl WorkItems {
                 items.field_resolves.push(own.is_none_or(|own| own.is_some()));
                 items.epic_of.push(epic);
                 items.parent.push(parent);
+                items.heading.push(note.parsed.headings.iter().take_while(|h| h.line < task.line).last().map(|h| h.line));
                 if let Some(id) = &task.id {
                     items.by_id.entry(id.clone()).or_default().push(i);
                 }
@@ -563,21 +568,23 @@ impl WorkItems {
             .collect();
         picked.sort_by(|&a, &b| {
             let (x, y) = (&self.tasks[a], &self.tasks[b]);
-            x.path.cmp(&y.path).then_with(|| x.task.section.cmp(&y.task.section)).then_with(|| {
+            x.path.cmp(&y.path).then_with(|| self.heading[a].cmp(&self.heading[b])).then_with(|| {
                 let day = |t: &VaultTask| t.task.due.clone().unwrap_or_else(|| "9999".into());
                 day(x).cmp(&day(y)).then_with(|| rank(x).cmp(&rank(y))).then_with(|| x.task.line.cmp(&y.task.line))
             })
         });
+        // By note, then a note's headings in the order they come in it.
         let mut groups: Vec<ReadyGroup> = Vec::new();
+        let mut last: Option<(&str, Option<usize>)> = None;
         for i in picked {
             let task = &self.tasks[i];
+            let place = (task.path.as_str(), self.heading[i]);
             match groups.last_mut() {
-                Some(group) if group.path == task.path && group.heading == task.task.section => group.tasks.push(i),
+                Some(group) if last == Some(place) => group.tasks.push(i),
                 _ => groups.push(ReadyGroup { path: task.path.clone(), heading: task.task.section.clone(), tasks: vec![i] }),
             }
+            last = Some(place);
         }
-        // A note's headings in the order they come in it.
-        groups.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| first_line(self, a).cmp(&first_line(self, b))));
         groups
     }
 
@@ -643,10 +650,6 @@ impl WorkItems {
     pub fn query_view(&self, task: &VaultTask) -> QueryTask {
         self.find(&task.path, task.task.line).map_or_else(|| QueryTask::from(task), |i| self.query_task(i))
     }
-}
-
-fn first_line(items: &WorkItems, group: &ReadyGroup) -> usize {
-    group.tasks.iter().map(|&i| items.tasks[i].task.line).min().unwrap_or(0)
 }
 
 fn rank(task: &VaultTask) -> u8 {
@@ -847,6 +850,16 @@ mod tests {
             "---\ntype: epic\nstatus: planned\n---\n"
         );
         assert_eq!(Epic::moved(note, "active", "active", &settings).unwrap(), note);
+    }
+
+    #[test]
+    fn ready_keeps_two_headings_of_one_text_apart() {
+        let note = "## Bayat\n\n### Todo\n\n- [ ] a 📅 2026-12-10\n\n## Huma\n\n### Todo\n\n- [ ] b 📅 2026-12-02\n";
+        let root = vault(&[("T.md", note)]);
+        let work = items(&root);
+        let groups: Vec<(String, Vec<String>)> =
+            work.ready(day("2026-12-01")).iter().map(|g| (g.heading.clone(), texts(&work, &g.tasks))).collect();
+        assert_eq!(groups, [("Todo".to_string(), vec!["a".to_string()]), ("Todo".to_string(), vec!["b".to_string()])]);
     }
 
     #[test]
