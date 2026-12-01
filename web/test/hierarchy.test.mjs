@@ -84,7 +84,8 @@ test("markers, table headers and the bars of quotes and embeds are quiet", () =>
   assert.equal(styleOf("strong").color, "var(--strong-color)");
   assert.equal(styleOf("a.internal-link").color, "var(--link-color)");
   assert.equal(styleOf("a.internal-link.embed-title").color, "var(--accent)");
-  assert.equal(styleOf("a.tag").color, "var(--tag-color)");
+  // A tag's words are its colour taken a little toward the text, to read on its tint (readability.test.mjs).
+  assert.match(styleOf("a.tag").color, /^color-mix\(in srgb, var\(--tag-color\) \d+%, var\(--text\)\)$/);
 });
 
 test("a block's look is stated once", () => {
@@ -92,4 +93,9 @@ test("a block's look is stated once", () => {
     const stated = all.filter((rule) => rule.selectors.length === 1 && rule.selectors[0] === selector);
     assert.equal(stated.length, 1, `${selector} has ${stated.length} rules of its own: the later one overrides the earlier unseen`);
   }
+});
+
+test("a heading's lines are balanced and a paragraph never ends on one short word", () => {
+  for (const heading of ["h1", "h2", "h3", "h4", "h5", "h6", ".inline-title"]) assert.equal(styleOf(heading)["text-wrap"], "balance", heading);
+  for (const block of ["p", "li"]) assert.equal(styleOf(block)["text-wrap"], "pretty", block);
 });
