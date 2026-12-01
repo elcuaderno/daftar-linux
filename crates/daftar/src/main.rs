@@ -10,6 +10,7 @@ mod day_picker;
 mod editor;
 mod editor_caret;
 mod editor_draw;
+mod editor_find;
 mod editor_focus;
 mod editor_popup;
 mod editor_style;

@@ -443,9 +443,14 @@ impl Window {
         toasts.set_child(Some(&inspector_split));
         split.set_content(Some(&adw::NavigationPage::builder().title("Note").child(&toasts).build()));
 
-        // A narrow window shows one pane at a time.
+        // A window under 900 sp lays the inspector over the note, not beside
+        // it; under 600 sp it shows one pane at a time, the sidebar or the notes.
+        let medium = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 900sp").unwrap());
+        medium.add_setter(&inspector_split, "collapsed", Some(&true.to_value()));
+        window.add_breakpoint(medium);
         let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 600sp").unwrap());
         breakpoint.add_setter(&split, "collapsed", Some(&true.to_value()));
+        breakpoint.add_setter(&inspector_split, "collapsed", Some(&true.to_value()));
         window.add_breakpoint(breakpoint);
         window.set_content(Some(&split));
         {
@@ -2197,12 +2202,39 @@ impl Window {
         let this = self.clone();
         search.connect_activate(move |_, _| this.palette(Mode::Text, ""));
         self.window.add_action(&search);
+        // Find goes to the editor's bar while a note is edited, else the reader's.
         for (name, action) in [("find", "open"), ("find-next", "next"), ("find-previous", "previous")] {
             let find = gio::SimpleAction::new(name, None);
             let this = self.clone();
-            find.connect_activate(move |_, _| this.tab().reader.find(action));
+            find.connect_activate(move |_, _| {
+                let tab = this.tab();
+                if tab.editing() {
+                    match action {
+                        "open" => tab.editor.find(false),
+                        step => {
+                            if !tab.editor.find_again(step == "next") {
+                                tab.editor.find(false);
+                            }
+                        }
+                    }
+                } else {
+                    tab.reader.find(action);
+                }
+            });
             self.window.add_action(&find);
         }
+        // Ctrl+H, Replace in Note: the editor's bar with its replace row.
+        let replace = gio::SimpleAction::new("replace-note", None);
+        let this = self.clone();
+        replace.connect_activate(move |_, _| {
+            let tab = this.tab();
+            if tab.editing() {
+                tab.editor.find(true);
+            } else {
+                this.notice("Replace in Note works in the editor: Ctrl+E edits the note.");
+            }
+        });
+        self.window.add_action(&replace);
         for (name, run) in [("switch-vault", Window::ask_vault as fn(&Window)), ("forget-vault", Window::ask_forget_vault)] {
             let action = gio::SimpleAction::new(name, None);
             let this = self.clone();

@@ -163,7 +163,7 @@
     {"id": "edit.find", "title": "Find…", "group": "Edit", "mac": ["⌘F"], "linux": ["<Ctrl>f"], "android": ["note"], "aliases": ["find in note", "search in note"]},
     {"id": "edit.find-next", "title": "Find Next", "group": "Edit", "mac": ["⌘G"], "linux": ["<Ctrl>g"], "android": null, "aliases": []},
     {"id": "edit.find-previous", "title": "Find Previous", "group": "Edit", "mac": ["⇧⌘G"], "linux": ["<Ctrl><Shift>g"], "android": null, "aliases": []},
-    {"id": "edit.replace-note", "title": "Replace in Note…", "group": "Edit", "mac": null, "linux": ["<Ctrl>h"], "android": null, "later": ["linux"], "aliases": ["find and replace", "replace"], "note": "The Linux editor's search bar (the proposal's wave 2 item 7, outside this spec). macOS replaces through the text view's own find bar, opened by Find…."},
+    {"id": "edit.replace-note", "title": "Replace in Note…", "group": "Edit", "mac": null, "linux": ["<Ctrl>h"], "android": null, "aliases": ["find and replace", "replace"], "note": "The Linux editor's search bar (the proposal's wave 2 item 7, outside this spec). macOS replaces through the text view's own find bar, opened by Find…."},
     {"id": "edit.search-vault", "title": "Search in Vault", "group": "Edit", "mac": ["⇧⌘F"], "linux": ["<Ctrl><Shift>f"], "android": ["bar"], "aliases": ["search the notes", "grep", "full text"]},
     {"id": "edit.replace-vault", "title": "Replace in Vault…", "group": "Edit", "mac": ["⌥⌘F"], "linux": ["<Ctrl><Alt>f"], "android": null, "aliases": ["find and replace", "replace everywhere"]},
     {"id": "edit.rename-tag", "title": "Rename Tag…", "group": "Edit", "mac": [], "linux": [], "android": null, "aliases": ["tag"]},

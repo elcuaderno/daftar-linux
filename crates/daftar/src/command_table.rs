@@ -67,6 +67,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("edit.find", "win.find"),
     ("edit.find-next", "win.find-next"),
     ("edit.find-previous", "win.find-previous"),
+    ("edit.replace-note", "win.replace-note"),
     ("edit.search-vault", "win.search"),
     ("edit.replace-vault", "win.replace-in-vault"),
     ("edit.rename-tag", "win.rename-tag::"),

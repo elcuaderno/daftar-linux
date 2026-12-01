@@ -124,6 +124,8 @@ type ModeListener = Box<dyn Fn(Option<&str>)>;
 
 pub struct Editor {
     pub widget: gtk::Box,
+    /// Find, and Replace in Note (Ctrl+H), over the text.
+    find: Rc<crate::editor_find::FindBar>,
     view: sourceview5::View,
     buffer: sourceview5::Buffer,
     styler: Rc<Styler>,
@@ -230,6 +232,8 @@ impl Editor {
         // Neovim's floating windows stand over the text.
         let stage = gtk::Overlay::builder().child(&scroller).vexpand(true).build();
         let widget = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["daftar-page"]).build();
+        let find = crate::editor_find::FindBar::new(&view, &buffer);
+        widget.append(&find.widget);
         widget.append(&stage);
         widget.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         widget.append(&bar);
@@ -274,6 +278,7 @@ impl Editor {
         }
         let editor = Rc::new(Editor {
             widget,
+            find,
             styler,
             draw,
             popup: Popup::new(&view),
@@ -488,6 +493,22 @@ impl Editor {
     /// read it again.
     pub fn is_neovim(&self) -> bool {
         self.vim.borrow().is_some()
+    }
+
+    /// Find in the note being edited; with [replace], Replace in Note too,
+    /// which Neovim mode leaves out, as the buffer is Neovim's.
+    pub fn find(&self, replace: bool) {
+        self.find.open(replace, !self.is_neovim());
+    }
+
+    /// The next match of the find bar ([forward]) or the one before; false
+    /// when the bar is closed.
+    pub fn find_again(&self, forward: bool) -> bool {
+        if !self.find.is_open() {
+            return false;
+        }
+        self.find.step(forward, false);
+        true
     }
 
     /// True while the text view is its window's focus widget: the keys of

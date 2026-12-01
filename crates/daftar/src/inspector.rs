@@ -42,7 +42,9 @@ struct Outline {
 }
 
 pub struct Inspector {
-    pub widget: gtk::ScrolledWindow,
+    /// The tabs over the sections: Note, Outline and Links.
+    pub widget: gtk::Box,
+    tabs: adw::ToggleGroup,
     content: gtk::Box,
     /// A number that grows with each redraw, so a slow search for an older
     /// note does not land on a newer one.
@@ -69,9 +71,31 @@ impl Inspector {
             .margin_start(12)
             .margin_end(12)
             .build();
-        let widget = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).width_request(300).child(&content).build();
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .width_request(300)
+            .child(&content)
+            .build();
+        let tabs = adw::ToggleGroup::builder().css_classes(["round"]).margin_top(8).margin_start(12).margin_end(12).build();
+        for (name, label) in TABS {
+            tabs.add(adw::Toggle::builder().name(name).label(label).build());
+        }
+        tabs.set_active_name(Some(TABS[0].0));
+        let widget = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        widget.append(&tabs);
+        widget.append(&scroll);
+        {
+            let content = content.downgrade();
+            tabs.connect_active_name_notify(move |tabs| {
+                if let Some(content) = content.upgrade() {
+                    show_tab(&content, tabs.active_name().as_deref().unwrap_or(TABS[0].0));
+                }
+            });
+        }
         Rc::new(Inspector {
             widget,
+            tabs,
             content,
             generation: Cell::new(0),
             open: Box::new(open),
@@ -99,6 +123,16 @@ impl Inspector {
 
     /// Draws the inspector for the note at [path], or says there is none.
     pub fn show(self: &Rc<Self>, store: &Rc<VaultStore>, path: Option<&str>) {
+        self.draw(store, path);
+        self.refresh_tab();
+    }
+
+    /// The sections of the tab chosen shown, the others hidden.
+    fn refresh_tab(&self) {
+        show_tab(&self.content, self.tabs.active_name().as_deref().unwrap_or(TABS[0].0));
+    }
+
+    fn draw(self: &Rc<Self>, store: &Rc<VaultStore>, path: Option<&str>) {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
         while let Some(child) = self.content.first_child() {
@@ -644,6 +678,43 @@ fn concept_row(concept: &daftar_core::Concept, now: chrono::DateTime<chrono::Utc
     }
     row.append(&chips);
     row
+}
+
+/// The inspector's tabs, by name and label.
+const TABS: [(&str, &str); 3] = [("note", "Note"), ("outline", "Outline"), ("links", "Links")];
+
+/// The tab a section titled [title] is in: the note's own facts, its
+/// outline, or what links it with other notes.
+fn tab_of(title: &str) -> &'static str {
+    match title {
+        "Properties" => "note",
+        "Outline" => "outline",
+        _ => "links",
+    }
+}
+
+/// The title of the section [child] starts, if it starts one: a title row,
+/// or a box whose first child is one.
+fn section_title(child: &gtk::Widget) -> Option<String> {
+    let head = |widget: &gtk::Widget| -> Option<String> {
+        let label = widget.first_child().and_downcast::<gtk::Label>()?;
+        label.has_css_class("heading").then(|| label.label().to_string())
+    };
+    head(child).or_else(|| child.first_child().and_then(|first| head(&first)))
+}
+
+/// Only the sections of [tab] shown; what comes before the first section
+/// (the concept's row, "No Note") is the Note tab's.
+fn show_tab(content: &gtk::Box, tab: &str) {
+    let mut current = "note";
+    let mut child = content.first_child();
+    while let Some(widget) = child {
+        if let Some(title) = section_title(&widget) {
+            current = tab_of(&title);
+        }
+        widget.set_visible(current == tab || widget.is::<adw::StatusPage>());
+        child = widget.next_sibling();
+    }
 }
 
 fn title(text: &str, count: usize) -> gtk::Box {
