@@ -82,6 +82,7 @@ A folder's overview is the reader's request for `Folder/` (a trailing slash): `F
 - **A handler that opens a note must not run inside a `RefCell` borrow.** Opening a note borrows the reader's state, the window's recent list and its tabs again, and a panic in a GTK or WebKit callback aborts the app. Take a handler or a list out of its cell (`let handler = cell.borrow().x.clone();`) before calling it, and bind `self.tabs.borrow().clone()` to a name before a `for` loop: a temporary in the loop's head, or in an `if let` condition, lives to the end of the block.
 - **A URI scheme belongs to the web context, which every window shares.** `register_schemes` runs once; the `vault:` scheme finds the open vault through `VAULT_ROOT`.
 - **WebKit draws no frame for a page that changes under a closing dialog.** The palette opens the picked note in the dialog's `closed` handler, not before `close()`.
+- **daftar-cli is built with `opt-level = 1` even in debug** (`[profile.dev.package.daftar-cli]` in `Cargo.toml`). clap's derive builds every command in one function, and unoptimised its frame took nearly all of a test thread's 2 MB, so Windows' debug tests ran out of stack (2026-12-01). With it, a test that parses a command line needs 192 KB. Do not take it out, and do not count on splitting flags into `Args` structs to win the room back.
 - **`include_dir!` needs `crates/daftar/reader/` at compile time.** Run `just web` before `cargo build`; every `just` recipe that builds does.
 
 ## Rules the code keeps

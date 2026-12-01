@@ -70,3 +70,10 @@ needless_pass_by_value = "allow"
 unused_self = "allow"
 # `assert_eq!(x, [] as [T; 0])` says no more than `assert!(x.is_empty())`.
 assert_is_empty = "allow"
+
+# clap's derive builds all of daftar-cli's commands in one function, and
+# without optimisation its frame alone took 2000 KB of a test thread's 2 MB
+# (1968 KB before the work items' commands), so a debug test that parses a
+# command line ran out of stack on Windows. opt-level 1 takes it to 192 KB.
+[profile.dev.package.daftar-cli]
+opt-level = 1
