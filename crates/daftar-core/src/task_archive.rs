@@ -15,7 +15,8 @@ use crate::task_status::TaskStatuses;
 static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$").unwrap());
 static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(```+|~~~+)").unwrap());
 
-/// One tree to archive: a top-level task with every line indented under it.
+/// One tree to archive: a top-level task with every line indented under it,
+/// and the blank lines between them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArchivedTree {
     /// Its first line in the source note, from 0.
@@ -44,7 +45,8 @@ impl TaskArchive {
     }
 
     /// The trees of [text] to archive on [today]: a top-level task line
-    /// with the lines indented more than it, all of whose tasks are closed
+    /// with the lines indented more than it and the blank lines between
+    /// them (never the blank lines after the last), all of whose tasks are closed
     /// (by [statuses]), and whose newest `✅` or `❌` day is more than
     /// [days] days before today. A tree with no such day stays.
     pub fn plan(text: &str, today: Day, days: i64, statuses: &TaskStatuses) -> ArchivePlan {
@@ -84,7 +86,17 @@ impl TaskArchive {
                 at += 1;
                 continue;
             }
-            let end = (at + 1..lines.len()).find(|&i| !lines[i].starts_with([' ', '\t'])).unwrap_or(lines.len());
+            // Indented lines, and blank lines followed by one, are the tree's.
+            let mut end = at + 1;
+            for (i, line) in lines.iter().enumerate().skip(at + 1) {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                if !line.starts_with([' ', '\t']) {
+                    break;
+                }
+                end = i + 1;
+            }
             if let Some(year) = Self::closed_year(&lines[at..end], today, days, statuses) {
                 trees.push(ArchivedTree {
                     line: at,
@@ -239,6 +251,28 @@ mod tests {
             TaskArchive::merged(Some("---\narchived_from: \"[[N]]\"\n---\n\n# H\n"), "N", &[&top.trees[0]]),
             "---\narchived_from: \"[[N]]\"\n---\n\n- [x] first ✅ 2026-01-01\n\n# H\n"
         );
+    }
+
+    #[test]
+    fn a_loose_tree_keeps_its_sub_tasks() {
+        let note = "## A\n\n- [x] loose ✅ 2026-01-10\n\n    - [x] sub ✅ 2026-01-09\n\n    - [ ] open sub\n\n- [x] next ✅ 2026-01-10\n\n    - [x] its sub ✅ 2026-01-09\n\n\n## B\n";
+        let plan = TaskArchive::plan(note, today(), 90, &TaskStatuses::default());
+        // The open sub-task after a blank line holds its tree; the next tree ends
+        // at its last indented line, before the blank lines that follow it.
+        assert_eq!(plan.trees.len(), 1);
+        assert_eq!((plan.trees[0].line, plan.trees[0].year), (8, 2026));
+        assert_eq!(plan.trees[0].lines, ["- [x] next ✅ 2026-01-10", "", "    - [x] its sub ✅ 2026-01-09"]);
+        assert_eq!(plan.source, "## A\n\n- [x] loose ✅ 2026-01-10\n\n    - [x] sub ✅ 2026-01-09\n\n    - [ ] open sub\n\n\n## B\n");
+        assert_eq!(
+            TaskArchive::merged(None, "N", &[&plan.trees[0]]),
+            "---\narchived_from: \"[[N]]\"\n---\n\n## A\n\n- [x] next ✅ 2026-01-10\n\n    - [x] its sub ✅ 2026-01-09\n"
+        );
+        // Closed, the loose tree goes whole, its blank lines with it.
+        let closed =
+            TaskArchive::plan(&note.replace("- [ ] open sub", "- [x] open sub ✅ 2026-01-09"), today(), 90, &TaskStatuses::default());
+        assert_eq!(closed.trees.len(), 2);
+        assert_eq!(closed.trees[0].lines.len(), 5);
+        assert_eq!(closed.source, "## A\n\n\n## B\n");
     }
 
     #[test]
