@@ -68,16 +68,17 @@ impl UpdatesPage {
                 .activatable(true)
                 .build();
             row.add_suffix(&gtk::Label::builder().label(crate::sidebar::ago(now - modified)).css_classes(["dim-label", "numeric"]).build());
-            row.add_suffix(
-                &gtk::Button::builder()
-                    .icon_name("object-select-symbolic")
-                    .tooltip_text("Mark as Read")
-                    .valign(gtk::Align::Center)
-                    .action_name("win.mark-read")
-                    .action_target(&path.to_variant())
-                    .css_classes(["flat"])
-                    .build(),
-            );
+            let read = gtk::Button::builder()
+                .icon_name("object-select-symbolic")
+                .tooltip_text("Mark as Read")
+                .valign(gtk::Align::Center)
+                .action_name("win.mark-read")
+                .action_target(&path.to_variant())
+                .css_classes(["flat"])
+                .build();
+            // An icon's button is named for a screen reader, as its tooltip says.
+            read.update_property(&[gtk::accessible::Property::Label(&format!("Mark {} as Read", Vault::title(path)))]);
+            row.add_suffix(&read);
             let (open, path) = (self.actions.open.clone(), path.clone());
             row.connect_activated(move |_| open(&path, 0));
             list.append(&row);

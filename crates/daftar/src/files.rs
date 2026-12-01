@@ -216,11 +216,13 @@ pub struct Trashed {
     pub at: SystemTime,
 }
 
-/// Whether [path] is one note small enough to go to the Trash with an Undo.
+/// Whether [path] is one note small enough to go to the Trash with an
+/// Undo; a symbolic link keeps the question, as an Undo would write a
+/// plain file in its place.
 pub fn trashes_with_undo(store: &VaultStore, path: &str) -> bool {
     store.index().files.contains(path)
         && file_in(path, &store.root)
-            .and_then(|file| fs::metadata(file).ok())
+            .and_then(|file| fs::symlink_metadata(file).ok())
             .is_some_and(|meta| meta.is_file() && meta.len() <= UNDOABLE_TRASH)
 }
 
@@ -254,27 +256,37 @@ pub fn untrash(store: &VaultStore, trashed: &Trashed) -> Result<(), String> {
             let _ = bookmarks.save(&store.root);
         }
     }
-    forget_trashed(&file, trashed.at);
+    forget_trashed(&file, trashed.at, &trashed.bytes);
     Ok(())
 }
 
-/// Deletes the Trash's copy of [file], trashed at about [at]; a copy it
-/// cannot find stays in the Trash, which is harmless.
-fn forget_trashed(file: &Path, at: SystemTime) {
+/// Deletes the Trash's copy of [file], trashed at about [at] with [bytes]
+/// in it: of the copies from that path, the one trashed nearest that time
+/// whose bytes are the same, so an older copy of the same path is never
+/// lost. A copy it cannot find stays in the Trash, which is harmless.
+fn forget_trashed(file: &Path, at: SystemTime, bytes: &[u8]) {
     let trash = gio::File::for_uri("trash:///");
     let Ok(children) = trash.enumerate_children(
-        "standard::name,trash::orig-path,trash::deletion-date",
+        "standard::name,standard::size,trash::orig-path,trash::deletion-date",
         gio::FileQueryInfoFlags::NONE,
         gio::Cancellable::NONE,
     ) else {
         return;
     };
-    let seconds = at.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    for info in children.flatten() {
-        let from = info.attribute_byte_string("trash::orig-path");
-        let when = info.deletion_date().map_or(0, |date| date.to_unix());
-        if from.as_deref().map(Path::new) == Some(file) && (when - seconds).abs() <= 120 {
-            let _ = trash.child(info.name()).delete(gio::Cancellable::NONE);
+    let seconds = at.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let mut found: Vec<(i64, gio::File)> = children
+        .flatten()
+        .filter(|info| info.attribute_byte_string("trash::orig-path").as_deref().map(Path::new) == Some(file))
+        .filter(|info| usize::try_from(info.size()).is_ok_and(|size| size == bytes.len()))
+        .filter_map(|info| {
+            let away = (info.deletion_date()?.to_unix() - seconds).abs();
+            (away <= 120).then(|| (away, trash.child(info.name())))
+        })
+        .collect();
+    found.sort_by_key(|(away, _)| *away);
+    for (_, copy) in found {
+        if copy.load_contents(gio::Cancellable::NONE).is_ok_and(|(contents, _)| contents.as_ref() == bytes) {
+            let _ = copy.delete(gio::Cancellable::NONE);
             return;
         }
     }

@@ -66,11 +66,18 @@ impl Window {
         self.window.add_action(&undo);
         let this = self.clone();
         self.window.connect_focus_widget_notify(move |_| this.refresh_undo_key());
+        // The accelerator is the application's, so the active window sets
+        // it: one that becomes active sets it from its own focus.
+        let this = self.clone();
+        self.window.connect_is_active_notify(move |_| this.refresh_undo_key());
         self.refresh_undo_key();
     }
 
     fn refresh_undo_key(&self) {
         let Some(app) = self.window.application() else { return };
+        if !self.window.is_active() && app.active_window().is_some_and(|active| active != *self.window.upcast_ref::<gtk::Window>()) {
+            return;
+        }
         let focus = GtkWindowExt::focus(&self.window);
         let keys: &[&str] = if takes_undo(focus.as_ref()) { &[] } else { &["<Ctrl>z"] };
         app.set_accels_for_action("win.undo-edit", keys);

@@ -175,15 +175,20 @@ impl Places {
         self.widget.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     }
 
-    /// The focused area's row marked as such, the others plain.
+    /// The focused area's row marked as such, the others plain; a screen
+    /// reader hears it as "HatchUp, 7 open tasks, focused" (section 3.8).
     pub fn set_focus(&self, focus: Option<&Scope>) {
         let focused = focus.map(|scope| format!("area:{}", scope.id()));
         for row in self.rows.borrow().iter().filter(|row| row.id.starts_with("area:")) {
+            let count = row.count.label().parse().unwrap_or(0);
+            let mut said = spoken(&row.title, &row.id, count);
             if focused.as_deref() == Some(row.id.as_str()) {
                 row.item.add_css_class("daftar-focused");
+                said.push_str(", focused");
             } else {
                 row.item.remove_css_class("daftar-focused");
             }
+            row.item.update_property(&[gtk::accessible::Property::Label(&said)]);
         }
     }
 
