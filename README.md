@@ -104,6 +104,7 @@ daftar-cli query 'not done' 'due before next week' 'group by filename'
 daftar-cli query --note Tasks/Tasks.md  # the note's tasks blocks, as the app draws them
 daftar-cli tasks --json           # the same as one JSON array, for scripts; query takes --json and --strict too
 daftar-cli tasks --ready          # the tasks to do now: open, not on hold, not blocked, not scheduled later; --waiting, --blocked, --epic Bayat, --id hu-k3f9
+daftar-cli tasks --upcoming       # the next seven days, as the Upcoming page lists them: the open tasks due (else scheduled) from tomorrow, by day; --json gives each its day as group
 daftar-cli tasks id Inbox:12      # gives the task on line 12 an ID (🆔), or prints the one it has
 daftar-cli tasks block Inbox:14 --by hu-k3f9  # line 14 waits on that task (⛔); --remove takes it away
 daftar-cli tasks archive --dry-run  # the closed trees older than 90 days that would move to Tasks/Archive/<note> <year>.md

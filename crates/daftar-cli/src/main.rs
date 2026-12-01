@@ -184,6 +184,11 @@ enum Command {
         /// Closed tasks too.
         #[arg(long)]
         all: bool,
+        /// Only the next seven days, as the Upcoming page lists them: the open
+        /// tasks due (else scheduled) from tomorrow to the seventh day, a
+        /// `# <day>` line before each day's; `--json` gives each its day as `group`.
+        #[arg(long)]
+        upcoming: bool,
         #[command(flatten)]
         filters: work::Filters,
         /// One JSON array, each task with its path, line, status, dates and
@@ -1221,7 +1226,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 out!("{line}");
             }
         }
-        Command::Tasks { action: None, due, path, all, filters, json } => {
+        Command::Tasks { action: None, due, path, all, upcoming, filters, json } => {
             let index = Vault::index(&root, None);
             let by = due.as_deref().map(|text| day_argument(Some(text))).transpose()?.map(|day| day.to_string());
             let tasks: Vec<_> = hidden
@@ -1233,6 +1238,12 @@ fn run(cli: Cli) -> Result<(), String> {
                 .collect();
             let work = work::items(&root, &index, &hidden);
             let mut tasks = filters.apply(&index, &work, tasks, Day::today())?;
+            if upcoming {
+                for line in upcoming_lines(&tasks, Day::today(), json, &work) {
+                    out!("{line}");
+                }
+                return Ok(());
+            }
             // Due first, the earliest on top; then by note and line.
             tasks.sort_by(|a, b| {
                 let day = |t: &VaultTask| t.task.due.clone().or_else(|| t.task.scheduled.clone()).unwrap_or_else(|| "9999".into());
@@ -2283,6 +2294,28 @@ fn task_json(task: &VaultTask, groups: Option<Vec<String>>, work: Option<&daftar
     row
 }
 
+/// `tasks --upcoming`: the days of `Upcoming` among [tasks] as of [today],
+/// each after a `# <title>` line, or with [json] one array whose records
+/// carry their day as `group`.
+fn upcoming_lines(tasks: &[VaultTask], today: Day, json: bool, work: &daftar_core::WorkItems) -> Vec<String> {
+    let upcoming = daftar_core::Upcoming::new(tasks, today);
+    if json {
+        let rows: Vec<serde_json::Value> = upcoming
+            .days
+            .iter()
+            .flat_map(|day| {
+                day.tasks.iter().map(|task| {
+                    let mut row = task_json(task, None, Some(work));
+                    row["group"] = day.day.to_string().into();
+                    row
+                })
+            })
+            .collect();
+        return vec![serde_json::Value::Array(rows).to_string()];
+    }
+    upcoming.days.iter().flat_map(|day| std::iter::once(format!("# {}", day.title)).chain(day.tasks.iter().map(task_line))).collect()
+}
+
 /// The bodies of a note's ` ```tasks ` blocks, in a callout or a quote too.
 fn query_blocks(text: &str) -> Vec<String> {
     let mut blocks = Vec::new();
@@ -2399,7 +2432,7 @@ mod tests {
             assert_eq!(files(), before, "{arguments:?} changed a file");
         }
         // With --dry-run, or when it only looks, a command runs.
-        let looking: [&[&str]; 13] = [
+        let looking: [&[&str]; 14] = [
             &["mv", "Note", "Moved", "--dry-run"],
             &["rename-tag", "old", "new", "--dry-run"],
             &["replace", "Tasks", "Jobs", "--dry-run"],
@@ -2410,6 +2443,7 @@ mod tests {
             &["daily", "--no-create"],
             &["tasks"],
             &["tasks", "--ready", "--json"],
+            &["tasks", "--upcoming"],
             &["tasks", "archive", "--dry-run"],
             &["epics", "--all"],
             &["config"],
@@ -2431,6 +2465,33 @@ mod tests {
         assert!(read_only_lines(root).is_empty());
         assert_eq!(run_in(root, &["toggle", "Tasks", "5"]), Ok(()));
         assert!(fs::read_to_string(root.join("Tasks.md")).unwrap().contains("- [x] One #old ✅"));
+    }
+
+    /// docs/specs/redesign.md, case 15, as the command line lists it.
+    #[test]
+    fn upcoming_is_the_next_seven_days() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path();
+        fs::create_dir_all(root.join("Tasks")).unwrap();
+        // The waiting field stands before the date, where the task line reads one.
+        let tasks = "- [ ] a 📅 2026-11-30\n- [ ] b ⏳ 2026-11-28\n- [ ] c ⏳ 2026-11-25 📅 2026-12-04\n- [ ] d 📅 2026-12-01\n\
+                     - [ ] e ⏳ 2026-12-02\n- [ ] f 📅 2026-12-08\n- [ ] g 📅 2026-12-09\n- [x] h 📅 2026-12-03 ✅ 2026-11-30\n\
+                     - [w] i [waiting:: Arian] ⏳ 2026-12-03\n- [ ] j 🛫 2026-12-05\n";
+        fs::write(root.join("Tasks/Personal.md"), tasks).unwrap();
+        let index = Vault::index(root, None);
+        let hidden = ExcludedFiles::default();
+        let work = work::items(root, &index, &hidden);
+        let all = hidden.tasks(&index);
+        let today = Day::parse("2026-12-01").unwrap();
+        let json: serde_json::Value = serde_json::from_str(&upcoming_lines(&all, today, true, &work)[0]).unwrap();
+        let rows: Vec<(&str, &str)> =
+            json.as_array().unwrap().iter().map(|row| (row["text"].as_str().unwrap(), row["group"].as_str().unwrap())).collect();
+        assert_eq!(rows, [("e", "2026-12-02"), ("i", "2026-12-03"), ("c", "2026-12-04"), ("f", "2026-12-08")]);
+        let lines = upcoming_lines(&all, today, false, &work);
+        assert_eq!(lines[0], "# Tomorrow");
+        assert_eq!(lines[1], "Tasks/Personal.md:5\t[ ] e ⏳ 2026-12-02");
+        assert_eq!(lines.iter().filter(|l| l.starts_with('#')).count(), 4);
+        assert_eq!(run_in(root, &["tasks", "--upcoming", "--json"]), Ok(()));
     }
 
     #[test]
