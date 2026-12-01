@@ -217,6 +217,11 @@ impl VaultEdits {
         if blocked.path == blocker.path {
             Self::apply(&blocked.path, root, |text| wait(&give(text)?))?;
         } else {
+            // Both lines are checked before either is written, so a blocked
+            // line that moved since it was read leaves the blocker without a
+            // new ID that nothing waits on.
+            Self::look(&blocked.path, root, wait)?;
+            Self::look(&blocker.path, root, give)?;
             Self::apply(&blocker.path, root, give)?;
             Self::apply(&blocked.path, root, wait)?;
         }
@@ -472,6 +477,20 @@ mod tests {
 
     fn at(path: &str, line: usize, text: &str) -> TaskAt {
         TaskAt { path: path.into(), line, text: text.into() }
+    }
+
+    #[test]
+    fn a_link_refused_on_the_blocked_line_gives_the_blocker_no_id() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("T.md"), "- [ ] A\n").unwrap();
+        fs::write(root.path().join("U.md"), "- [ ] B\n").unwrap();
+        // The blocked note changes after the tasks were read: a line above B.
+        let linked = VaultEdits::link_tasks(root.path(), &at("U.md", 0, "B"), &at("T.md", 0, "A"), || {
+            fs::write(root.path().join("U.md"), "- [ ] new\n- [ ] B\n").unwrap();
+            "a1".into()
+        });
+        assert_eq!(linked, Err(Failure::TaskMoved));
+        assert_eq!(fs::read_to_string(root.path().join("T.md")).unwrap(), "- [ ] A\n");
     }
 
     #[test]
