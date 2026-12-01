@@ -301,14 +301,6 @@ impl WorkItems {
                 },
             );
         }
-        // An epic by its name or an alias, in small letters: the first by path.
-        let mut named: HashMap<String, String> = HashMap::new();
-        for epic in epics.values() {
-            let note = &index.notes[&epic.path];
-            for name in std::iter::once(&epic.name).chain(note.parsed.aliases.iter()) {
-                named.entry(name.trim().to_lowercase()).or_insert_with(|| epic.path.clone());
-            }
-        }
         let mut items = WorkItems {
             statuses: statuses.clone(),
             settings: settings.clone(),
@@ -323,22 +315,9 @@ impl WorkItems {
         };
         for path in paths {
             let note = &index.notes[path];
-            // The open tasks above, each with its depth, under the heading it is in.
-            let mut stack: Vec<(usize, usize)> = Vec::new();
-            let mut headings = note.parsed.headings.iter().peekable();
             for task in &note.parsed.tasks {
                 let i = items.tasks.len();
-                if headings.peek().is_some_and(|h| h.line < task.line) {
-                    while headings.peek().is_some_and(|h| h.line < task.line) {
-                        headings.next();
-                    }
-                    stack.clear();
-                }
-                while stack.last().is_some_and(|(depth, _)| *depth >= task.depth) {
-                    stack.pop();
-                }
-                let parent = stack.last().map(|(_, parent)| *parent);
-                stack.push((task.depth, i));
+                let parent = task.parent.and_then(|line| items.at.get(&(path.clone(), line)).copied());
                 let own = task.epic.as_deref().map(|field| items.epic_named(index, field, path));
                 let epic = own
                     .clone()
@@ -799,6 +778,19 @@ mod tests {
         assert!(!work.epic_field_resolves(named(&work, "h")) && work.epic_field_resolves(named(&work, "c")));
         assert_eq!(work.parent(named(&work, "b")), Some(named(&work, "a")));
         assert_eq!(work.parent(named(&work, "c")), None);
+    }
+
+    #[test]
+    fn a_plain_list_item_ends_a_tasks_tree() {
+        let note = "- [x] a\n- plain\n    - [ ] b\n- [ ] c\n    - plain under c\n        - [ ] d\n    words of c\n    - [ ] e\n\n## H\n\n    - [ ] f\n";
+        let root = vault(&[("T.md", note)]);
+        let work = items(&root);
+        let parent = |text: &str| work.parent(named(&work, text)).map(|p| work.tasks()[p].task.text.clone());
+        assert_eq!(parent("b"), None);
+        assert_eq!(parent("d").as_deref(), Some("c"));
+        assert_eq!(parent("e").as_deref(), Some("c"));
+        // A heading ends every tree above it.
+        assert_eq!(parent("f"), None);
     }
 
     #[test]

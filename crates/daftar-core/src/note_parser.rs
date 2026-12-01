@@ -82,6 +82,9 @@ impl NoteParser {
         let mut fence_marker: Option<String> = None;
         let mut in_comment = false;
         let mut section = String::new();
+        // The lines the next one may be indented under, each with its depth
+        // and, for a task, its line: a sub-task's parent is the nearest task here.
+        let mut open_items: Vec<(usize, Option<usize>)> = Vec::new();
         for (index, raw) in lines.iter().enumerate().skip(front.line_count) {
             // Each pattern runs only on a line that has the marks it needs:
             // a regular expression on every line was most of the time a
@@ -112,6 +115,7 @@ impl NoteParser {
                 let text = caps[2].to_string();
                 note.headings.push(Heading { level: caps[1].len(), text: text.clone(), line: index });
                 section = text;
+                open_items.clear();
             }
             let code = if line.contains('`') { INLINE_CODE.replace_all(&line, "") } else { Cow::Borrowed(line.as_str()) };
             let links = if code.contains("[[") { WIKILINK.captures_iter(&code).collect() } else { Vec::new() };
@@ -139,8 +143,17 @@ impl NoteParser {
                     note.tags.push(tag.to_string());
                 }
             }
-            if let Some(task) = TaskLine::parse(&line, index, &section) {
-                note.tasks.push(task);
+            let depth = TaskLine::depth(&line);
+            while open_items.last().is_some_and(|(above, _)| *above >= depth) {
+                open_items.pop();
+            }
+            match TaskLine::parse(&line, index, &section) {
+                Some(mut task) => {
+                    task.parent = open_items.iter().rev().find_map(|(_, task)| *task);
+                    open_items.push((depth, Some(index)));
+                    note.tasks.push(task);
+                }
+                None => open_items.push((depth, None)),
             }
             plain.push(line);
         }

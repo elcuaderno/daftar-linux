@@ -41,9 +41,11 @@ pub struct ParsedTask {
     pub depends_on: Vec<String>,
     /// Indented under another item.
     pub nested: bool,
-    /// How far it is indented, in columns (a tab is 4), inside its quote
-    /// or callout: a sub-task is indented more than its parent.
-    pub depth: usize,
+    /// The line of the task it is a sub-task of: the nearest task above it,
+    /// under the same heading, that it is indented under with nothing less
+    /// indented between them (a plain list item ends the tree). The note's
+    /// parser sets it; `None` for a task read alone.
+    pub parent: Option<usize>,
 }
 
 impl ParsedTask {
@@ -198,6 +200,21 @@ impl TaskLine {
         PATTERN.is_match(raw)
     }
 
+    /// How far [line] is indented, in columns (a tab is 4), inside its
+    /// quote or callout: the columns after its last leading `>`.
+    pub fn depth(line: &str) -> usize {
+        let mut depth = 0;
+        for c in line.chars() {
+            match c {
+                ' ' => depth += 1,
+                '\t' => depth += 4,
+                '>' => depth = 0,
+                _ => break,
+            }
+        }
+        depth
+    }
+
     pub fn parse(raw: &str, line: usize, section: &str) -> Option<ParsedTask> {
         if !raw.contains('[') {
             return None;
@@ -210,8 +227,6 @@ impl TaskLine {
         let date = |emoji: &str| meta.iter().find(|m| m.emoji == emoji).map(|m| m.value.clone()).filter(|v| !v.is_empty());
         let prefix = &caps[1];
         let indent: String = prefix.chars().take_while(|c| matches!(c, ' ' | '\t' | '>')).collect();
-        // Inside a quote or a callout, the columns after its last `>`.
-        let depth = indent.rsplit('>').next().unwrap_or_default().chars().map(|c| if c == '\t' { 4 } else { 1 }).sum();
         Some(ParsedTask {
             line,
             status,
@@ -231,7 +246,7 @@ impl TaskLine {
             id: meta.iter().find(|m| m.emoji == ID).map(|m| m.value.clone()).filter(|v| TaskIds::is_id(v)),
             depends_on: meta.iter().find(|m| m.emoji == BLOCKED).map_or_default(|m| TaskIds::list(&m.value)),
             nested: indent.contains([' ', '\t']),
-            depth,
+            parent: None,
         })
     }
 
