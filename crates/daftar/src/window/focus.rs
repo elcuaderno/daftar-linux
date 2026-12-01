@@ -1,6 +1,6 @@
 //! The focus (`docs/specs/redesign.md`, section 6): one area, No area or
 //! nothing, which narrows Today, Upcoming and the task views to the area's
-//! tasks. Each window has its own, kept in the state folder (never the
+//! tasks, the full-text search and the file tree to its notes. Each window has its own, kept in the state folder (never the
 //! vault) a second after it changes; a new window starts with the one kept
 //! last. The switcher is a menu button at the header bar's start, and the
 //! Areas rows of the sidebar set it too.
@@ -72,6 +72,17 @@ impl Window {
             }
         });
         self.window.add_action(&row);
+        // Show All Files: the focus no longer narrows the tree, until it changes.
+        let all = gio::SimpleAction::new_stateful("show-all-files", None, &false.to_variant());
+        let this = self.clone();
+        all.connect_change_state(move |action, state| {
+            let Some(all) = state.and_then(glib::Variant::get::<bool>) else { return };
+            action.set_state(&all.to_variant());
+            let Some(store) = this.store.borrow().clone() else { return };
+            store.set_all_files(all);
+            this.sidebar.set_tree(&store.tree());
+        });
+        self.window.add_action(&all);
     }
 
     fn scope_of(&self, id: &str) -> Option<Scope> {
@@ -97,6 +108,7 @@ impl Window {
         let said = store.focus_name().map_or_else(|| "Focus cleared".to_string(), |name| format!("Focus: {name}"));
         self.window.upcast_ref::<gtk::Widget>().announce(&said, gtk::AccessibleAnnouncementPriority::Medium);
         self.refresh_focus();
+        self.sidebar.set_tree(&store.tree());
         self.redraw_page();
     }
 
@@ -105,8 +117,13 @@ impl Window {
     pub(super) fn refresh_focus(&self) {
         let Some(store) = self.store.borrow().clone() else {
             self.focus_button.set_visible(false);
+            self.sidebar.set_focused(false);
             return;
         };
+        self.sidebar.set_focused(store.focus().is_some());
+        if let Some(action) = self.window.lookup_action("show-all-files").and_downcast::<gio::SimpleAction>() {
+            action.set_state(&store.all_files().to_variant());
+        }
         let areas = store.areas();
         self.focus_button.set_visible(!areas.is_empty());
         if areas.is_empty() {
@@ -149,6 +166,7 @@ impl Window {
         let Some(store) = self.store.borrow().clone() else { return };
         if store.reload_areas() {
             self.refresh_focus();
+            self.sidebar.set_tree(&store.tree());
             self.redraw_page();
         }
     }

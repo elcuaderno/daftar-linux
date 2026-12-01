@@ -2,7 +2,7 @@
 //! command palette (Ctrl+Shift+P): a field and a list under it, as on the
 //! Mac. Up and Down move in the list, Enter opens or runs, Escape closes.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -90,6 +90,18 @@ pub fn rank_commands(query: &str, commands: &[Command], recent: &[String]) -> Ve
 
 const LIMIT: usize = 50;
 
+/// The row under the results of a search narrowed by the focus: it shows
+/// the notes the focus leaves out.
+const MORE: &str = "\u{0}more";
+
+/// The hits of a search under a focus (`docs/specs/redesign.md`, 6.2): the
+/// first [limit] that [holds], and how many it left out, which the line
+/// `N more in other areas` names.
+fn narrowed<T>(hits: Vec<T>, path: impl Fn(&T) -> &str, holds: impl Fn(&str) -> bool, limit: usize) -> (Vec<T>, usize) {
+    let (kept, others): (Vec<T>, Vec<T>) = hits.into_iter().partition(|hit| holds(path(hit)));
+    (kept.into_iter().take(limit).collect(), others.len())
+}
+
 /// Every file of the vault as the quick switcher ranks it.
 fn candidates(store: &VaultStore) -> Vec<Candidate> {
     let index = store.index();
@@ -136,6 +148,10 @@ pub fn present(
         Mode::Files => "Open a note or a file",
         Mode::Text => "Search the notes",
     };
+    // The full-text search shows the focus's notes, until the line under them widens it.
+    let focus = if mode == Mode::Text { store.in_focus() } else { None };
+    let widened = Rc::new(Cell::new(false));
+    let widen = focus.is_some().then(|| widened.clone());
     let find = move |query: &str| -> Vec<Row> {
         match mode {
             Mode::Files => QuickSwitcher::rank(query, &candidates, &recent, LIMIT)
@@ -159,22 +175,39 @@ pub fn present(
                     path,
                 })
                 .collect(),
-            Mode::Text => store
-                .search
-                .search(query, LIMIT)
-                .into_iter()
-                .filter(|hit| !store.is_hidden(&hit.path))
-                .map(|hit| Row {
-                    title: dimmed(&store, &hit.path, glib::markup_escape_text(&Vault::title(&hit.path)).into()),
-                    subtitle: snippet(&hit.snippet),
-                    path: hit.path,
-                })
-                .collect(),
+            Mode::Text => {
+                let hits: Vec<_> = store
+                    .search
+                    .search(query, if focus.is_some() { LIMIT * 10 } else { LIMIT })
+                    .into_iter()
+                    .filter(|hit| !store.is_hidden(&hit.path))
+                    .collect();
+                let (hits, others) = match focus.as_ref().filter(|_| !widened.get()) {
+                    Some(holds) => narrowed(hits, |hit| hit.path.as_str(), holds, LIMIT),
+                    None => (hits.into_iter().take(LIMIT).collect(), 0),
+                };
+                let mut rows: Vec<Row> = hits
+                    .into_iter()
+                    .map(|hit| Row {
+                        title: dimmed(&store, &hit.path, glib::markup_escape_text(&Vault::title(&hit.path)).into()),
+                        subtitle: snippet(&hit.snippet),
+                        path: hit.path,
+                    })
+                    .collect();
+                if others > 0 {
+                    rows.push(Row {
+                        title: glib::markup_escape_text(&format!("{others} more in other areas")).into(),
+                        subtitle: "Shows the notes the focus leaves out".into(),
+                        path: MORE.into(),
+                    });
+                }
+                rows
+            }
         }
     };
     // A search that finds no note offers a new one by that name.
     let empty = move |query: &str| (mode == Mode::Text && !query.trim().is_empty()).then(|| daftar_core::EmptyStates::search(query, false));
-    show(parent, placeholder, query, find, empty, on_open);
+    show(parent, placeholder, query, find, empty, widen, on_open);
 }
 
 /// The command palette: [commands] ranked by how well their names match,
@@ -209,6 +242,7 @@ pub fn present_commands(parent: &impl IsA<gtk::Widget>, commands: Vec<Command>, 
         "",
         find,
         |_| None,
+        None,
         move |at| {
             if let Some(command) = at.parse::<usize>().ok().and_then(|at| commands.get(at)) {
                 on_run(command);
@@ -225,6 +259,7 @@ fn show(
     query: &str,
     find: impl Fn(&str) -> Vec<Row> + 'static,
     empty: impl Fn(&str) -> Option<daftar_core::EmptyState> + 'static,
+    widen: Option<Rc<Cell<bool>>>,
     on_open: impl Fn(&str) + 'static,
 ) {
     let entry = gtk::SearchEntry::builder().placeholder_text(placeholder).hexpand(true).build();
@@ -249,7 +284,7 @@ fn show(
     let rows: Rc<RefCell<Vec<Row>>> = Rc::new(RefCell::new(Vec::new()));
     let fill = {
         let (list, rows, dialog) = (list.clone(), rows.clone(), dialog.clone());
-        move |query: &str| {
+        Rc::new(move |query: &str| {
             let found = find(query);
             list.remove_all();
             for row in &found {
@@ -286,7 +321,7 @@ fn show(
                 None => results.set_visible_child_name("rows"),
             }
             *rows.borrow_mut() = found;
-        }
+        })
     };
     entry.set_text(query);
     entry.set_position(-1);
@@ -304,9 +339,17 @@ fn show(
         });
     }
     let pick = {
-        let (dialog, rows) = (dialog.clone(), rows);
+        let (dialog, rows, entry, fill) = (dialog.clone(), rows, entry.clone(), fill.clone());
         move |at: i32| {
             let path = rows.borrow().get(at as usize).map(|row| row.path.clone());
+            // `N more in other areas`: the list widens, and stays open.
+            if path.as_deref() == Some(MORE) {
+                if let Some(widen) = &widen {
+                    widen.set(true);
+                }
+                fill(&entry.text());
+                return;
+            }
             if path.is_some() {
                 *chosen.borrow_mut() = path;
                 dialog.close();
@@ -442,5 +485,16 @@ mod tests {
     fn matches_are_bold_and_the_rest_escaped() {
         assert_eq!(marked("A&B", &[0, 2].into()), "<b>A</b>&amp;<b>B</b>");
         assert_eq!(snippet("a \u{1}plan\u{2} <x>"), "a <b>plan</b> &lt;x&gt;");
+    }
+
+    /// docs/specs/redesign.md, 6.2: under a focus the search lists the
+    /// area's notes, in their order, and counts the rest.
+    #[test]
+    fn a_focus_narrows_the_search_and_counts_the_rest() {
+        let hits = vec!["Clients/Acme/a.md", "Notes/b.md", "Clients/Acme/c.md", "Notes/d.md", "Clients/Acme/e.md"];
+        let holds = |path: &str| path.starts_with("Clients/Acme/");
+        let (kept, others) = narrowed(hits.clone(), |hit| hit, holds, 2);
+        assert_eq!((kept, others), (vec!["Clients/Acme/a.md", "Clients/Acme/c.md"], 2));
+        assert_eq!(narrowed(hits, |hit| hit, |_| true, 50).1, 0);
     }
 }

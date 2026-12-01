@@ -28,6 +28,8 @@ pub struct Sidebar {
     tags: gio::ListStore,
     tags_title: gtk::Label,
     tags_section: gtk::Box,
+    /// Show All Files, at the tree's head while a focus is on.
+    all_files: gtk::CheckButton,
     /// The tags drawn, so an edit that keeps them draws nothing.
     shown_tags: RefCell<Vec<TagNode>>,
     shared: Rc<Shared>,
@@ -327,6 +329,18 @@ impl Sidebar {
         let widget = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         widget.append(&marks_section);
         widget.append(&updated_section);
+        // Under a focus the tree holds the area's notes; this lifts it (redesign.md 6.2).
+        let all_files = gtk::CheckButton::builder()
+            .label("Show All Files")
+            .action_name("win.show-all-files")
+            .visible(false)
+            .margin_start(12)
+            .margin_top(4)
+            .margin_bottom(2)
+            .css_classes(["caption", "daftar-all-files"])
+            .tooltip_text("Shows the files the focus leaves out of the tree")
+            .build();
+        widget.append(&all_files);
         widget.append(&tree);
         widget.append(&tags_section);
         // A link dragged from a browser onto the sidebar is clipped as a note.
@@ -359,9 +373,15 @@ impl Sidebar {
             tags,
             tags_title,
             tags_section,
+            all_files,
             shown_tags: RefCell::new(Vec::new()),
             shared,
         }
+    }
+
+    /// Shows Show All Files at the tree's head while a focus narrows it.
+    pub fn set_focused(&self, focused: bool) {
+        self.all_files.set_visible(focused);
     }
 
     /// The folder last chosen in the tree, while no file was chosen after it.

@@ -317,6 +317,32 @@ impl Areas {
         index.files.iter().filter(|path| scope.holds(self.area_of_file(path, &jobs).map(|a| a.id.as_str()))).cloned().collect()
     }
 
+    /// What the file tree shows under a focus on [scope] (section 6.2):
+    /// the files in it, and the empty folders inside the area's folders,
+    /// so the area's folders show whole; the folders on the way to them
+    /// come with the files. For No area, the empty folders in no area's
+    /// folder.
+    pub fn tree_within(
+        &self,
+        scope: &Scope,
+        files: &BTreeSet<String>,
+        empty_folders: &BTreeSet<String>,
+        jobs: &JobNotes,
+    ) -> (BTreeSet<String>, BTreeSet<String>) {
+        let kept: BTreeSet<String> =
+            files.iter().filter(|path| scope.holds(self.area_of_file(path, jobs).map(|a| a.id.as_str()))).cloned().collect();
+        let inside = |folder: &str, of: &Area| of.folders.iter().any(|f| folder == f || folder.starts_with(&format!("{f}/")));
+        let folders = empty_folders
+            .iter()
+            .filter(|folder| match scope {
+                Scope::Area(id) => self.get(id).is_some_and(|area| inside(folder, area)),
+                Scope::NoArea => !self.list.iter().any(|area| inside(folder, area)),
+            })
+            .cloned()
+            .collect();
+        (kept, folders)
+    }
+
     /// The id of [path]'s area, or `None`.
     pub fn id_of(&self, path: &str, jobs: &JobNotes) -> Option<String> {
         self.area_of_with(path, jobs).map(|a| a.id.clone())
@@ -602,5 +628,33 @@ pub(crate) mod tests {
         let areas = Areas::of(VAULT_AREAS);
         assert_eq!(areas.get("hatchup").unwrap().logo(&index).as_deref(), Some("Companies/Hatchup/logo.svg"));
         assert_eq!(areas.get("personal").unwrap().logo(&index), None);
+    }
+
+    /// docs/specs/redesign.md, 6.2: the file tree under a focus holds the
+    /// area's notes, the folders on the way to them and the area's folders
+    /// whole; No area the rest.
+    #[test]
+    fn the_tree_under_a_focus_holds_the_areas_notes() {
+        let root = vault(&[
+            ("Tasks/HatchUp.md", "- [ ] Ship"),
+            ("Tasks/Personal.md", "- [ ] Shop"),
+            ("Companies/Hatchup/Hatchup.md", "x"),
+            ("Companies/Hatchup/logo.png", "png"),
+            ("Companies/Baly/Baly.md", "x"),
+            ("Notes/Loose.md", "x"),
+        ]);
+        std::fs::create_dir_all(root.path().join("Companies/Hatchup/Calls")).unwrap();
+        std::fs::create_dir_all(root.path().join("Drafts")).unwrap();
+        let index = Vault::index(root.path(), None);
+        let areas = Areas::of(VAULT_AREAS);
+        let jobs = JobNotes::of(&index);
+        let (files, folders) = areas.tree_within(&Scope::Area("hatchup".into()), &index.files, &index.empty_folders, &jobs);
+        assert_eq!(files.iter().collect::<Vec<_>>(), ["Companies/Hatchup/Hatchup.md", "Companies/Hatchup/logo.png", "Tasks/HatchUp.md"]);
+        assert_eq!(folders.iter().collect::<Vec<_>>(), ["Companies/Hatchup/Calls"]);
+        let tree = Vault::tree(&files, &folders);
+        assert_eq!(tree.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["Companies", "Tasks"]);
+        let (files, folders) = areas.tree_within(&Scope::NoArea, &index.files, &index.empty_folders, &jobs);
+        assert_eq!(files.iter().collect::<Vec<_>>(), ["Notes/Loose.md"]);
+        assert_eq!(folders.iter().collect::<Vec<_>>(), ["Drafts"]);
     }
 }

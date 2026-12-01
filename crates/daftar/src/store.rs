@@ -1,7 +1,7 @@
 //! The open vault: its folder, its index and its search, and the one way the
 //! app writes a file.
 
-use std::cell::{Ref, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -53,6 +53,8 @@ pub struct VaultStore {
     last_write: RefCell<Option<(String, String, String)>>,
     /// The receipts of the edits made outside an editor, the newest last.
     undo: RefCell<UndoStack>,
+    /// Show All Files: the focus does not narrow the file tree.
+    all_files: Cell<bool>,
 }
 
 impl VaultStore {
@@ -74,6 +76,7 @@ impl VaultStore {
             focus: RefCell::new((Areas::in_vault(&root_areas), None)),
             last_write: RefCell::new(None),
             undo: RefCell::new(UndoStack::default()),
+            all_files: Cell::new(false),
         }
     }
 
@@ -92,14 +95,39 @@ impl VaultStore {
         self.excluded.borrow()
     }
 
-    /// The file tree without the hidden files.
+    /// The file tree without the hidden files, narrowed to the focus's
+    /// area until Show All Files (`docs/specs/redesign.md`, 6.2).
     pub fn tree(&self) -> Vec<daftar_core::TreeNode> {
         let index = self.index();
         let excluded = self.excluded.borrow();
+        let focus = self.focus.borrow();
+        if let Some(scope) = focus.1.as_ref().filter(|_| !self.all_files.get()) {
+            let (files, folders) = focus.0.tree_within(scope, &index.files, &index.empty_folders, &JobNotes::of(&index));
+            return excluded.tree(&files, &folders);
+        }
         if excluded.is_empty() {
             return index.tree().to_vec();
         }
         excluded.tree(&index.files, &index.empty_folders)
+    }
+
+    /// Whether the file tree shows every file under a focus.
+    pub fn all_files(&self) -> bool {
+        self.all_files.get()
+    }
+
+    /// Show All Files: the focus no longer narrows the tree, until it changes.
+    pub fn set_all_files(&self, all: bool) {
+        self.all_files.set(all);
+    }
+
+    /// Whether a note is in the focus, read for many paths at once: what
+    /// the search shows first. `None` with no focus.
+    pub fn in_focus(&self) -> Option<impl Fn(&str) -> bool + use<>> {
+        let focus = self.focus.borrow();
+        let scope = focus.1.clone()?;
+        let (areas, jobs) = (focus.0.clone(), JobNotes::of(&self.index()));
+        Some(move |path: &str| areas.holds(&scope, path, &jobs))
     }
 
     /// The tags as the sidebar shows them, without the hidden notes'.
@@ -136,10 +164,12 @@ impl VaultStore {
         self.focus.borrow().1.clone()
     }
 
-    /// Sets the focus; one on an area the vault does not have is none.
+    /// Sets the focus; one on an area the vault does not have is none. A
+    /// new focus narrows the tree again.
     pub fn set_focus(&self, scope: Option<Scope>) {
         let mut focus = self.focus.borrow_mut();
         focus.1 = scope.and_then(|scope| focus.0.kept(scope.id()));
+        self.all_files.set(false);
     }
 
     /// The name of the area in focus, if any.
@@ -811,5 +841,28 @@ mod tests {
         store.unlink_tasks(&at(4, "B"), &id).unwrap();
         assert!(!store.work().is_blocked(b));
         assert_eq!(store.add_task_id(&at(3, "A")).unwrap(), id);
+    }
+
+    /// docs/specs/redesign.md, 6.2: a focus narrows the file tree and the
+    /// search's notes; Show All Files lifts it until the focus changes.
+    #[test]
+    fn a_focus_narrows_the_tree_until_show_all_files() {
+        let (store, _root) = store_of(&[
+            (".daftar.toml", "[areas.acme]\nname = \"Acme\"\nfolders = [\"Clients/Acme\"]\n"),
+            ("Clients/Acme/Plan.md", "x"),
+            ("Notes/Loose.md", "x"),
+        ]);
+        let tops = |store: &VaultStore| store.tree().iter().map(|n| n.name.clone()).collect::<Vec<_>>();
+        assert_eq!(tops(&store), ["Clients", "Notes"]);
+        assert!(store.in_focus().is_none());
+        store.set_focus(Some(Scope::Area("acme".into())));
+        assert_eq!(tops(&store), ["Clients"]);
+        let holds = store.in_focus().unwrap();
+        assert!(holds("Clients/Acme/Plan.md") && !holds("Notes/Loose.md"));
+        store.set_all_files(true);
+        assert_eq!(tops(&store), ["Clients", "Notes"]);
+        store.set_focus(Some(Scope::NoArea));
+        assert!(!store.all_files());
+        assert_eq!(tops(&store), ["Notes"]);
     }
 }
