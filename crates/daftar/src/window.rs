@@ -1272,7 +1272,9 @@ impl Window {
         if let daftar_core::BoardDrop::Waiting(status, None) = drop {
             let (this, card, status) = (self.clone(), task.clone(), *status);
             task_edit::ask_waiting(&self.window, &task.task.text, task.task.waiting.as_deref(), move |who| {
-                this.move_task(&card, &daftar_core::BoardDrop::Waiting(status, Some(who)));
+                if let Some(who) = who {
+                    this.move_task(&card, &daftar_core::BoardDrop::Waiting(status, Some(who)));
+                }
             });
             return;
         }

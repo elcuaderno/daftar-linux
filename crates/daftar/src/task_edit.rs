@@ -99,9 +99,9 @@ pub fn holds(status: char) -> bool {
 }
 
 /// "Waiting for" (`docs/specs/work-items.md`, 4.3): who owes the next step,
-/// in one line that may be left empty. [done] gets it when it is set;
-/// Escape or "Back" changes nothing.
-pub fn ask_waiting(parent: &impl IsA<gtk::Widget>, text: &str, current: Option<&str>, done: impl Fn(String) + 'static) {
+/// in one line that may be left empty. [done] gets it when it is set, and
+/// None on Escape or "Back", which changes nothing.
+pub fn ask_waiting(parent: &impl IsA<gtk::Widget>, text: &str, current: Option<&str>, done: impl Fn(Option<String>) + 'static) {
     let dialog = adw::AlertDialog::builder()
         .heading("Waiting for")
         .body(format!(
@@ -119,9 +119,7 @@ pub fn ask_waiting(parent: &impl IsA<gtk::Widget>, text: &str, current: Option<&
     {
         let entry = entry.clone();
         dialog.connect_response(None, move |_, response| {
-            if response == "set" {
-                done(entry.text().to_string());
-            }
+            done((response == "set").then(|| entry.text().to_string()));
         });
     }
     dialog.present(Some(parent));
@@ -632,6 +630,9 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
         all.push(TaskStatuses::current().status(before.status));
     }
     let mut group: Option<gtk::ToggleButton> = None;
+    // Each status's pill, to go back to the one before when "Waiting for" is let go.
+    let pills: Rc<RefCell<Vec<(char, gtk::ToggleButton)>>> = Rc::default();
+    let going_back = Rc::new(std::cell::Cell::new(false));
     for status in all {
         let symbol = status.symbol;
         let pill = gtk::ToggleButton::builder()
@@ -642,17 +643,36 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
             .build();
         pill.set_group(group.as_ref());
         group.get_or_insert_with(|| pill.clone());
+        pills.borrow_mut().push((symbol, pill.clone()));
         let (fields, refresh, reason, waiting, from) = (fields.clone(), refresh.clone(), reason.clone(), waiting.clone(), before.status);
+        let (pills, going_back) = (pills.clone(), going_back.clone());
         pill.connect_toggled(move |pill| {
-            if pill.is_active() {
-                fields.borrow_mut().status = symbol;
-                refresh();
-                // Cancelling asks why, and holding asks for whom: that is the next thing to type.
-                if cancels(from, symbol) {
-                    reason.grab_focus();
-                } else if holds(symbol) {
-                    waiting.grab_focus();
-                }
+            if !pill.is_active() {
+                return;
+            }
+            let was = std::mem::replace(&mut fields.borrow_mut().status, symbol);
+            refresh();
+            // Cancelling asks why: that is the next thing to type.
+            if cancels(from, symbol) {
+                reason.grab_focus();
+            }
+            // Holding asks for whom first (`docs/specs/work-items.md`, 4.3); Back
+            // goes back to the status before, and changes nothing.
+            if holds(symbol) && !going_back.get() {
+                let text = fields.borrow().text.clone();
+                let (waiting, pills, going_back) = (waiting.clone(), pills.clone(), going_back.clone());
+                ask_waiting(pill, &text, Some(waiting.text().as_str()), move |who| {
+                    if let Some(who) = who {
+                        waiting.set_text(&who);
+                        return;
+                    }
+                    let back = pills.borrow().iter().find(|(s, _)| *s == was).map(|(_, pill)| pill.clone());
+                    if let Some(back) = back {
+                        going_back.set(true);
+                        back.set_active(true);
+                        going_back.set(false);
+                    }
+                });
             }
         });
         statuses.insert(&pill, -1);
@@ -978,6 +998,77 @@ fn date_row(name: &str, tint: &str, value: Option<String>, changed: impl Fn(Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [root] and every widget under it.
+    fn widgets(root: &gtk::Widget) -> Vec<gtk::Widget> {
+        let mut all = vec![root.clone()];
+        let mut child = root.first_child();
+        while let Some(widget) = child {
+            all.extend(widgets(&widget));
+            child = widget.next_sibling();
+        }
+        all
+    }
+
+    #[track_caller]
+    fn find<T: IsA<gtk::Widget>>(root: &impl IsA<gtk::Widget>, found: impl Fn(&T) -> bool) -> T {
+        widgets(root.upcast_ref()).into_iter().filter_map(|w| w.downcast::<T>().ok()).find(found).expect("the widget is there")
+    }
+
+    /// Choosing an `ON_HOLD` status in the form asks "Waiting for" first
+    /// (`docs/specs/work-items.md`, 4.3): Back goes back to the status
+    /// before, Set fills the form's Waiting for. Needs a display:
+    /// `xvfb-run -a cargo test -p daftar -- --ignored choosing_on_hold`, alone,
+    /// as GTK keeps to the thread that started it.
+    #[test]
+    #[ignore = "needs a display"]
+    fn choosing_on_hold_in_the_form_asks_who() {
+        use crate::vault_checks::tests::{on_a_loop_of_its_own, wait};
+        on_a_loop_of_its_own(|context| {
+            gtk::init().unwrap();
+            adw::init().unwrap();
+            let vault = tempfile::tempdir().unwrap();
+            let own = "[tasks.statuses.waiting]\nsymbol = \"w\"\nname = \"Waiting\"\nnext = \"x\"\ntype = \"ON_HOLD\"\n";
+            std::fs::write(vault.path().join(".daftar.toml"), own).unwrap();
+            std::fs::create_dir_all(vault.path().join("Tasks")).unwrap();
+            std::fs::write(vault.path().join("Tasks/T.md"), "- [ ] Ship [waiting:: Arian]\n").unwrap();
+            let index = Vault::index(vault.path(), None);
+            let store = Rc::new(VaultStore::new(vault.path().to_path_buf(), index, std::sync::Arc::new(daftar_core::SearchIndex::new())));
+            let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            let window = adw::Window::builder().default_width(900).default_height(700).content(&page).build();
+            window.present();
+            present(&page, store, "Tasks/T.md", 0, || {});
+            assert!(wait(context, || window.visible_dialog().is_some()), "the form is open");
+            let form = window.visible_dialog().unwrap();
+            let pill = |name: &str| find::<gtk::ToggleButton>(&form, |b| b.label().is_some_and(|l| l == name));
+            let entry = |placeholder: &str| find::<gtk::Entry>(&form, |e| e.placeholder_text().is_some_and(|p| p.starts_with(placeholder)));
+            let asked = || window.visible_dialog().and_then(|d| d.downcast::<adw::AlertDialog>().ok());
+            let button = |alert: &adw::AlertDialog, label: &str| find::<gtk::Button>(alert, |b| b.label().is_some_and(|l| l == label));
+
+            // Back: nothing changes, and the status before is chosen again.
+            pill("Waiting").set_active(true);
+            assert!(wait(context, || asked().is_some()), "Waiting for is asked");
+            let alert = asked().unwrap();
+            assert_eq!(alert.heading().as_deref(), Some("Waiting for"));
+            let who = alert.extra_child().and_then(|c| c.downcast::<gtk::Entry>().ok()).unwrap();
+            assert_eq!(who.text(), "Arian", "prefilled with the current value");
+            button(&alert, "Back").emit_clicked();
+            assert!(wait(context, || asked().is_none()));
+            assert!(pill("Todo").is_active() && !pill("Waiting").is_active());
+            assert_eq!(entry("Who owes").text(), "Arian");
+
+            // Set: the status is on hold, waiting for who was typed.
+            pill("Waiting").set_active(true);
+            assert!(wait(context, || asked().is_some()));
+            let alert = asked().unwrap();
+            alert.extra_child().and_then(|c| c.downcast::<gtk::Entry>().ok()).unwrap().set_text("Alireza");
+            button(&alert, "Set").emit_clicked();
+            assert!(wait(context, || asked().is_none()));
+            assert!(pill("Waiting").is_active());
+            assert_eq!(entry("Who owes").text(), "Alireza");
+            TaskStatuses::set_current(TaskStatuses::default());
+        });
+    }
 
     #[test]
     fn days_read_from_today() {
