@@ -118,9 +118,10 @@ fn main() -> glib::ExitCode {
     app.set_accels_for_action("win.today", &["<Ctrl>1"]);
     app.set_accels_for_action("win.board", &["<Ctrl>2"]);
     app.set_accels_for_action("win.periodic", &["<Ctrl>3"]);
-    app.set_accels_for_action("win.ready", &["<Ctrl>4"]);
-    app.set_accels_for_action("win.waiting", &["<Ctrl>5"]);
-    app.set_accels_for_action("win.epics", &["<Ctrl>6"]);
+    // Ctrl+4 is kept for the weekly review (docs/specs/weekly-review.md).
+    app.set_accels_for_action("win.ready", &["<Ctrl>5"]);
+    app.set_accels_for_action("win.waiting", &["<Ctrl>6"]);
+    app.set_accels_for_action("win.epics", &["<Ctrl>7"]);
     app.set_accels_for_action("win.scratchpad", &["<Ctrl><Alt>s"]);
     app.set_accels_for_action("win.show-hidden", &["<Ctrl><Shift>period", "<Ctrl>greater"]);
     app.set_accels_for_action("win.periodic-previous", &["<Ctrl><Alt>Left"]);

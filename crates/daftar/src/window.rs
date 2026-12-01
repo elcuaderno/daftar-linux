@@ -354,7 +354,7 @@ impl Window {
             gtk::Button::builder().icon_name("x-office-calendar-symbolic").tooltip_text("Today (Ctrl+1)").action_name("win.today").build();
         side_header.pack_end(&today_button);
         side_header.pack_end(
-            &gtk::Button::builder().icon_name("emoji-flags-symbolic").tooltip_text("Epics (Ctrl+6)").action_name("win.epics").build(),
+            &gtk::Button::builder().icon_name("emoji-flags-symbolic").tooltip_text("Epics (Ctrl+7)").action_name("win.epics").build(),
         );
         let side = adw::ToolbarView::new();
         side.add_top_bar(&side_header);
@@ -1828,9 +1828,9 @@ impl Window {
             command("Search the Notes", "Go", "win.search", "Ctrl+Shift+F"),
             command("Today", "Go", "win.today", "Ctrl+1"),
             command("Task Board", "Go", "win.board", "Ctrl+2"),
-            command("Ready", "Go", "win.ready", "Ctrl+4"),
-            command("Waiting", "Go", "win.waiting", "Ctrl+5"),
-            command("Epics", "Go", "win.epics", "Ctrl+6"),
+            command("Ready", "Go", "win.ready", "Ctrl+5"),
+            command("Waiting", "Go", "win.waiting", "Ctrl+6"),
+            command("Epics", "Go", "win.epics", "Ctrl+7"),
             command("Home", "Go", "win.home", "Ctrl+Shift+D"),
             command("Back", "Go", "win.back", "Ctrl+["),
             command("Forward", "Go", "win.forward", "Ctrl+]"),
