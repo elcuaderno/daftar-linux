@@ -40,6 +40,8 @@ const statuses = [
   ["X", "square-check-big", "--done-color"],
   ["-", "square-x", "--done-color"],
   ["/", "square-dot", "--accent"],
+  // In Review, as the vault names `[r]`: under way, as the editor draws it, and not the unknown status's dashed box.
+  ["r", "square-dot", "--purple"],
   [">", "square-arrow-right", "--blue"],
   ["<", "calendar-clock", "--blue"],
   ["!", "circle-alert", "--red"],
@@ -59,15 +61,27 @@ const statuses = [
   ["d", "thumbs-down", "--red"],
   ["c", "thumbs-down", "--red"],
 ];
-const icon = (name) => {
-  const svg = readFileSync(`node_modules/lucide-static/icons/${name}.svg`, "utf8").replace(/<!--.*?-->/s, "").replace(/\s+/g, " ").trim();
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
-};
+const svg = (name) => readFileSync(`node_modules/lucide-static/icons/${name}.svg`, "utf8").replace(/<!--.*?-->/s, "").replace(/\s+/g, " ").trim();
+const icon = (name) => `url("data:image/svg+xml,${encodeURIComponent(svg(name))}")`;
 const selector = (status) => `input.task-list-item-checkbox[data-status='${status === "'" ? "\\'" : status}']`;
 const css = [
   `input.task-list-item-checkbox { --task-icon: ${icon("square-dashed")}; --task-color: var(--list-marker); }`,
   ...statuses.map(([status, name, color]) => `${selector(status)} { --task-icon: ${icon(name)}; --task-color: var(${color}); }`),
 ];
+// A task's fields, each with the icon of its kind before its words: the
+// note's emoji are for its source, and a reader sees one quiet set.
+const chips = [
+  ["is-due", "calendar"],
+  ["is-late", "calendar-x"],
+  ["is-past", "calendar"],
+  ["is-scheduled", "hourglass"],
+  ["is-start", "plane-takeoff"],
+  ["is-done", "check"],
+  ["is-cancelled", "x"],
+  ["is-created", "plus"],
+  ["is-repeat", "repeat"],
+];
+css.push(...chips.map(([kind, name]) => `.query-date.${kind} { --chip-icon: ${icon(name)}; }`));
 writeFileSync(`${out}/tasks.css`, css.join("\n") + "\n");
 
 // Each callout kind's Lucide icon, as Obsidian draws them, with its aliases;
@@ -92,7 +106,7 @@ const calloutIcons = [
 const calloutCss = [
   `.callout { --callout-icon: ${icon("pencil")}; }`,
   ...calloutIcons.map(([kinds, name]) => `${kinds.map((kind) => `.callout[data-callout="${kind}"]`).join(", ")} { --callout-icon: ${icon(name)}; }`),
-  `:root { --icon-copy: ${icon("copy")}; --icon-copied: ${icon("check-check")}; --icon-search: ${icon("search")}; --icon-up: ${icon("chevron-up")}; --icon-down: ${icon("chevron-down")}; --icon-close: ${icon("x")}; }`,
+  `:root { --icon-copy: ${icon("copy")}; --icon-copied: ${icon("check-check")}; --icon-wrap: ${icon("wrap-text")}; --icon-search: ${icon("search")}; --icon-up: ${icon("chevron-up")}; --icon-down: ${icon("chevron-down")}; --icon-close: ${icon("x")}; }`,
 ];
 writeFileSync(`${out}/callouts.css`, calloutCss.join("\n") + "\n");
 

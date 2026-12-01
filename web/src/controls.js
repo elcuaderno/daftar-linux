@@ -5,12 +5,43 @@
 
 import { escapeHtml as escape } from "./render.js";
 
-/** A code block's header: its language and a Copy button. */
-export function codeHead(lang) {
+/**
+ * The language a code block names, as its corner says it: none for a block
+ * with no language and for `text`, which says nothing a reader needs.
+ */
+export function codeLabel(lang) {
+  const name = String(lang ?? "").trim();
+  return /^(text|txt|plain|plaintext)?$/i.test(name) ? "" : name;
+}
+
+/** A block of plain text, with or without the word, reads as prose: its long lines wrap unless the person says otherwise. */
+export function codeWraps(lang) {
+  return codeLabel(lang) === "";
+}
+
+/**
+ * What stands in a code block's corner: its language, when it says
+ * something, then a button that wraps its long lines or lets them scroll
+ * ([wrapped] is how they are now) and a Copy button.
+ */
+export function codeHead(lang, wrapped = codeWraps(lang)) {
+  const label = codeLabel(lang);
   return (
-    `<span class="code-lang">${escape(lang || "code")}</span>` +
+    (label ? `<span class="code-lang">${escape(label)}</span>` : "") +
+    `<button type="button" class="code-wrap" title="Wrap long lines" aria-label="Wrap long lines" aria-pressed="${wrapped ? "true" : "false"}"><span class="icon" aria-hidden="true"></span></button>` +
     `<button type="button" class="code-copy" title="Copy" aria-label="Copy code"><span class="icon" aria-hidden="true"></span><span class="label">Copy</span></button>`
   );
+}
+
+/**
+ * A code block's panel around its `<pre>`, opened: its classes and the
+ * language's colour and length, which `reader.css` keeps the corner's room
+ * by. Quick Look writes it on a string, the page sets the same on its element.
+ */
+export function codePanel(lang, color, wrapped = codeWraps(lang)) {
+  const label = codeLabel(lang);
+  const classes = ["code-block", label && "has-lang", wrapped && "is-wrapped"].filter(Boolean).join(" ");
+  return { classes, style: `--lang-color: var(${color}); --lang-chars: ${[...label].length}` };
 }
 
 /** The find bar: a search field, its count (said as it changes), and three buttons. */
@@ -52,12 +83,40 @@ export function foldHint(first, words, sections) {
 
 const DATE_WORDS = { "📅": "due", "⏳": "scheduled", "🛫": "starts", "✅": "done", "❌": "cancelled", "➕": "created" };
 const META_KIND = { "📅": "is-due", "⏳": "is-scheduled", "🛫": "is-start", "✅": "is-done", "❌": "is-cancelled", "➕": "is-created" };
-export const PRIORITY = { "🔺": ["highest", "⇈"], "⏫": ["high", "⇈"], "🔼": ["medium", "↑"], "🔽": ["low", "↓"], "⏬": ["lowest", "⇊"] };
+export const PRIORITY = { "🔺": ["highest", "⇈!"], "⏫": ["high", "⇈"], "🔼": ["medium", "↑"], "🔽": ["low", "↓"], "⏬": ["lowest", "⇊"] };
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const span = (days) => (days < 14 ? count(days, "day") : days < 70 ? count(Math.floor(days / 7), "week") : count(Math.floor(days / 30), "month"));
 
 /**
- * One of the Tasks plugin's fields as a chip in its colour: a date, a
- * repeat rule or a priority. A late due date is red to the eye and
- * "overdue" to a screen reader; an arrow is "high priority".
+ * A day as a reader says it, as the app's lists do (`RelativeDay` in
+ * TaskLists.swift): "today", "tomorrow", "Thu" in the coming week,
+ * "12 Dec" after it; "yesterday", then "5 days late" for a due day that
+ * passed and "5 days ago" for any other.
+ */
+export function relativeDay(day, today, due = false) {
+  const at = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
+  const days = Math.round((at(day) - at(today)) / 86400000);
+  if (Number.isNaN(days)) return day;
+  if (days === 0) return "today";
+  if (days === 1) return "tomorrow";
+  if (days === -1) return "yesterday";
+  if (days >= 2 && days <= 6) return WEEKDAYS[new Date(at(day)).getUTCDay()];
+  if (days >= 7) {
+    const text = `${+day.slice(8, 10)} ${MONTHS[+day.slice(5, 7) - 1]}`;
+    return day.slice(0, 4) === today.slice(0, 4) ? text : `${text} ${day.slice(0, 4)}`;
+  }
+  return `${span(-days)} ${due ? "late" : "ago"}`;
+}
+
+/**
+ * One of the Tasks plugin's fields as a chip: a date, a repeat rule or a
+ * priority. A date is said as a reader says it, with the day itself in
+ * its tooltip; its icon is its kind (`chips.css`), and only what needs
+ * the eye has a colour: a late due date, a day that is today, a
+ * scheduled day that slipped. A screen reader hears the kind and the day.
  */
 export function taskChip({ emoji, day, rule, priority, closed, today }) {
   if (priority) {
@@ -65,13 +124,16 @@ export function taskChip({ emoji, day, rule, priority, closed, today }) {
     return `<span class="task-priority is-${name}" title="${name} priority" role="img" aria-label="${name} priority">${arrow}</span>`;
   }
   // [rule] comes from text escaped already.
-  if (rule !== undefined) return `<span class="query-date is-repeat" role="img" aria-label="repeats ${rule.trim()}">🔁 ${rule.trim()}</span>`;
+  if (rule !== undefined) return `<span class="query-date is-repeat" role="img" aria-label="repeats ${rule.trim()}">${rule.trim()}</span>`;
   let kind = META_KIND[emoji];
   const late = kind === "is-due" && !closed && day < today;
+  const slipped = kind === "is-scheduled" && !closed && day < today;
+  const now = (kind === "is-due" || kind === "is-scheduled" || kind === "is-start") && !closed && day === today;
   if (late) kind = "is-late";
   if (kind === "is-due" && closed) kind = "is-past";
+  const classes = [kind, slipped && "is-slipped", now && "is-today"].filter(Boolean).join(" ");
   const words = `${DATE_WORDS[emoji]} ${day}${late ? ", overdue" : ""}`;
-  return `<span class="query-date ${kind}" role="img" aria-label="${words}">${emoji} ${day}</span>`;
+  return `<span class="query-date ${classes}" role="img" aria-label="${words}" title="${words}" data-day="${day}">${relativeDay(day, today, kind === "is-late")}</span>`;
 }
 
 /** A base's views as tabs: a tab list, the chosen tab selected and the only one in the Tab order. */
@@ -155,7 +217,91 @@ export function previewHead({ title, anchor = "", folder = "", missing = false }
   );
 }
 
+/** What a link that leaves the app is, in a word, by its scheme; a web link over https needs none. */
+const LINK_KINDS = { "http:": "not encrypted", "mailto:": "mail", "tel:": "phone", "sms:": "message", "geo:": "map" };
+
+/**
+ * Where a link that leaves the app goes, read as the browser reads it:
+ * `host` is the site (as the browser names it, so a host of look-alike
+ * letters is its `xn--` form), or the address of a mail and the number of a
+ * phone link; `kind` is the word for its scheme. An address that cannot be
+ * read is its own text.
+ */
+export function linkTarget(url) {
+  const text = String(url).trim();
+  let parsed;
+  try {
+    parsed = new URL(text);
+  } catch {
+    return { host: text.slice(0, 80), kind: "" };
+  }
+  const kind = LINK_KINDS[parsed.protocol] ?? (parsed.protocol === "https:" ? "" : parsed.protocol.slice(0, -1));
+  if (parsed.host) return { host: parsed.host, kind };
+  // `mailto:a@b.org?subject=x`: who it is to, not what it says.
+  const to = parsed.pathname.split(/[?;]/)[0];
+  return { host: plainAddress(to) || text.slice(0, 80), kind };
+}
+
+/** The head of a web link's card: where it goes, and what kind of link it is at the end side. */
+export function linkHead(url) {
+  const { host, kind } = linkTarget(url);
+  return `<span class="preview-title" dir="ltr">${escape(host)}</span>` + (kind ? `<span class="preview-path">${escape(kind)}</span>` : "");
+}
+
+/** Marks that change how text reads or shows nothing: an address with one is shown as it is written. */
+const UNSEEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+
+/** [text] with its percent codes read, when that hides nothing; else as it is. */
+function plainAddress(text) {
+  try {
+    const plain = decodeURI(text);
+    return UNSEEN.test(plain) ? text : plain;
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * The whole address of a link, as the card prints it: its percent codes
+ * read (`%20` is a space, a Persian path is Persian), and no more than
+ * [limit] characters, so the card never scrolls. It is only printed: the
+ * card asks no site for anything.
+ */
+export function linkAddress(url, limit = 300) {
+  const plain = plainAddress(String(url).trim());
+  return plain.length > limit ? plain.slice(0, limit) + "…" : plain;
+}
+
 /** What the footnote popover's head says for a reference drawn as `[1]`: "Footnote 1". */
 export function footnoteLabel(reference) {
   return `Footnote ${reference.replace(/[[\]]/g, "").trim()}`;
+}
+
+/** The letters of a link's hint: the home row first, so the first links of a page are under the fingers, then the rows above and below it. */
+export const HINT_LETTERS = "asdfghjklqwertyuiopzxcvbnm";
+
+/**
+ * The hints of [count] links, in the page's order: every hint as long as
+ * the others, and as short as the letters allow, so no hint starts another
+ * and the last letter typed always decides.
+ */
+export function hintLabels(count, letters = HINT_LETTERS) {
+  if (count <= 0) return [];
+  let length = 1;
+  while (letters.length ** length < count) length++;
+  return Array.from({ length: count }, (_, index) => {
+    let label = "";
+    for (let place = length - 1, rest = index; place >= 0; place--, rest = Math.floor(rest / letters.length)) label = letters[rest % letters.length] + label;
+    return label;
+  });
+}
+
+/**
+ * A link's hint as it is drawn over the link: the letters typed so far
+ * dimmed, the ones still to type after them. It is for the eyes and the
+ * keys: a screen reader has the links themselves.
+ */
+export function linkHint(label, typed = "") {
+  const done = label.startsWith(typed) ? typed.length : 0;
+  return `<span class="link-hint" aria-hidden="true">${done ? `<span class="is-typed">${escape(label.slice(0, done))}</span>` : ""}${escape(label.slice(done))}</span>`;
 }

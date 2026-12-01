@@ -124,32 +124,51 @@ export function plainText(source) {
 }
 
 const TASK_FIELDS = /[📅⏳🛫✅❌➕🔁🔺⏫🔼🔽⏬]/u;
-const REASON_KEY = /^reason[ \t]*::/i;
-/** Where a task's reason field was, until the inline rules have run. */
-const REASON_MARK = "\uE000";
+/** A task's inline fields, in the order they are written (docs/specs/work-items.md, 3.1). */
+const FIELD_KEYS = ["reason", "waiting", "epic"];
+const FIELD_KEY = /^(reason|waiting|epic)[ \t]*::/i;
+/** Where each of a task's fields was, until the inline rules have run: one mark for each key. */
+const FIELD_MARKS = { reason: "\uE000", waiting: "\uE001", epic: "\uE002" };
+const ANY_FIELD_MARK = /[\uE000-\uE002]/g;
+const FIELD_MARK = /[\uE000-\uE002]/;
 
 /**
- * The first `[reason:: …]` field in a task's text: where it starts and
- * ends, and its value, null when empty. The value ends at the `]` that
- * closes the field, so `[[links]]` in it stay whole. The app's rules
- * (`TaskReason` in TaskLine.swift).
+ * The first field of each of [keys] in a task's text, in the text's order:
+ * its key, where it starts and ends, and its value, null when empty. The
+ * key is read in any case, and the value ends at the `]` that closes the
+ * field, so `[[links]]` in it stay whole; a later field with a key already
+ * found is text. The app's rules (`InlineFields` in TaskLine.swift).
  */
-export function findReason(text) {
-  if (!text.includes("::")) return null;
-  for (let open = text.indexOf("["); open >= 0; open = text.indexOf("[", open + 1)) {
-    const key = REASON_KEY.exec(text.slice(open + 1));
-    if (!key) continue;
-    const from = open + 1 + key[0].length;
-    let depth = 1;
-    for (let at = from; at < text.length; at++) {
-      if (text[at] === "[") depth++;
-      else if (text[at] === "]" && --depth === 0) {
-        const value = text.slice(from, at).trim();
-        return { start: open, end: at + 1, value: value || null };
+export function findFields(text, keys = FIELD_KEYS) {
+  const found = [];
+  if (!text.includes("::")) return found;
+  let open = text.indexOf("[");
+  while (open >= 0) {
+    const key = FIELD_KEY.exec(text.slice(open + 1));
+    let next = open + 1;
+    if (key && keys.includes(key[1].toLowerCase())) {
+      const from = open + 1 + key[0].length;
+      let depth = 1;
+      for (let at = from; at < text.length; at++) {
+        if (text[at] === "[") depth++;
+        else if (text[at] === "]" && --depth === 0) {
+          const name = key[1].toLowerCase();
+          const value = text.slice(from, at).trim();
+          if (!found.some((field) => field.key === name)) found.push({ key: name, start: open, end: at + 1, value: value || null });
+          next = at + 1;
+          break;
+        }
       }
     }
+    open = text.indexOf("[", next);
   }
-  return null;
+  return found;
+}
+
+/** The first `[reason:: …]` field in a task's text: see `findFields`. */
+export function findReason(text) {
+  const field = findFields(text, ["reason"])[0];
+  return field ? { start: field.start, end: field.end, value: field.value } : null;
 }
 
 /** A task's first line before its signifiers: where the reason is looked for. */
@@ -165,9 +184,8 @@ function description(content) {
  * checkbox cannot show (in progress, cancelled).
  */
 export function taskLabel(source, status) {
-  let sentence = source.replaceAll(REASON_MARK, " ");
-  const field = findReason(description(sentence));
-  if (field) sentence = sentence.slice(0, field.start) + " " + sentence.slice(field.end);
+  let sentence = source.replace(ANY_FIELD_MARK, " ");
+  for (const field of findFields(description(sentence)).reverse()) sentence = sentence.slice(0, field.start) + " " + sentence.slice(field.end);
   const cut = sentence.search(TASK_FIELDS);
   const text = plainText(cut >= 0 ? sentence.slice(0, cut) : sentence);
   const words = taskStatusWords(status);
@@ -242,9 +260,14 @@ function wikilinks(md) {
       return `<div class="base-query" data-path="${escapeHtml(path)}" data-view="${escapeHtml(anchor ?? "")}"></div>`;
     }
     if (path && /\.md$/i.test(path)) {
+      // The title says where the text is from, the note and the heading as a
+      // link's card says them, and is a link to it: a click opens the note there.
+      const name = baseName(path);
+      const part = anchor ? `<span class="embed-anchor"> › ${escapeHtml(anchor.replace(/^\^/, ""))}</span>` : "";
       return (
         `<div class="embed" data-path="${escapeHtml(path)}" data-anchor="${escapeHtml(anchor ?? "")}">` +
-        `<div class="embed-title">${escapeHtml(target)}</div><div class="embed-body"></div></div>`
+        `<a class="internal-link embed-title" href="#" data-path="${escapeHtml(path)}" data-target="${escapeHtml(target)}" data-anchor="${escapeHtml(anchor ?? "")}" dir="auto">` +
+        `${escapeHtml(name)}${part}</a><div class="embed-body"></div></div>`
       );
     }
     if (path) {
@@ -497,7 +520,7 @@ function callouts(md) {
     const { callout, fold } = tokens[idx].meta;
     if (callout === "figure") {
       const id = tokens[idx].attrGet("id");
-      return `<figure class="figure" data-callout="figure" dir="auto"${id ? ` id="${escapeHtml(id)}"` : ""}>`;
+      return `<figure class="figure" data-callout="figure" dir="auto"${id ? ` id="${escapeHtml(id)}"` : ""}${lineAttribute(tokens[idx])}>`;
     }
     const tag = fold ? "details" : "div";
     const open = fold === "+" ? " open" : "";
@@ -519,7 +542,7 @@ function callouts(md) {
     const text = hasTitle ? self.renderInline(tokens[idx].children, options, env) : escapeHtml(title[0].toUpperCase() + title.slice(1));
     // The icon is the callout's kind, which a custom title does not say.
     const kind = (callout ?? title ?? "").replace(/^./, (c) => c.toUpperCase());
-    return `<${tag} class="callout-title"><span class="callout-icon" role="img" aria-label="${escapeHtml(kind)}"></span><span class="callout-title-inner">${text}</span></${tag}>\n`;
+    return `<${tag} class="callout-title"${lineAttribute(tokens[idx])}><span class="callout-icon" role="img" aria-label="${escapeHtml(kind)}"></span><span class="callout-title-inner">${text}</span></${tag}>\n`;
   };
   md.renderer.rules.callout_body_open = () => `<div class="callout-content">\n`;
   md.renderer.rules.callout_body_close = () => `</div>\n`;
@@ -530,52 +553,64 @@ function callouts(md) {
  * click can ask the app to tick exactly that line.
  */
 function tasks(md) {
-  // The reason field leaves the text before it is parsed, a mark in its
-  // place; after, the mark becomes the reason, muted, after a balloon.
+  // The fields (reason, waiting, epic) leave the text before it is parsed,
+  // a mark in the place of each; after, each mark becomes its field, muted:
+  // the reason after a balloon, who it waits for after a person, the epic
+  // as a chip (docs/specs/work-items.md, 4.1).
   md.core.ruler.before("inline", "task_reason", (state) => {
     const tokens = state.tokens;
     for (let i = 2; i < tokens.length; i++) {
       const inline = tokens[i];
       if (inline.type !== "inline" || tokens[i - 1].type !== "paragraph_open" || tokens[i - 2].type !== "list_item_open") continue;
       if (!TASK.test(inline.content)) continue;
-      const field = findReason(description(inline.content));
-      if (!field) continue;
-      inline.content = inline.content.slice(0, field.start) + REASON_MARK + inline.content.slice(field.end);
-      inline.meta = { ...inline.meta, reason: field.value };
+      const fields = findFields(description(inline.content));
+      if (fields.length === 0) continue;
+      for (const field of [...fields].reverse()) {
+        inline.content = inline.content.slice(0, field.start) + FIELD_MARKS[field.key] + inline.content.slice(field.end);
+      }
+      inline.meta = { ...inline.meta, fields: Object.fromEntries(fields.map((field) => [field.key, field.value])) };
     }
   });
   md.core.ruler.after("inline", "task_reason_show", (state) => {
     for (const inline of state.tokens) {
-      if (inline.type !== "inline" || inline.meta?.reason === undefined) continue;
+      if (inline.type !== "inline" || inline.meta?.fields === undefined) continue;
       const children = [];
       for (const child of inline.children) {
-        const at = child.content.indexOf(REASON_MARK);
-        if (at < 0) {
+        if (!FIELD_MARK.test(child.content)) {
           children.push(child);
           continue;
         }
         if (child.type !== "text") {
-          child.content = child.content.replaceAll(REASON_MARK, "");
+          child.content = child.content.replace(ANY_FIELD_MARK, "");
           children.push(child);
           continue;
         }
-        const before = new state.Token("text", "", 0);
-        before.content = child.content.slice(0, at);
-        const after = new state.Token("text", "", 0);
-        after.content = child.content.slice(at + 1).replaceAll(REASON_MARK, "");
-        children.push(before);
-        if (inline.meta.reason) {
-          const reason = new state.Token("task_reason", "", 0);
-          reason.meta = { reason: inline.meta.reason };
-          children.push(reason);
+        let from = 0;
+        for (const mark of child.content.matchAll(ANY_FIELD_MARK)) {
+          const text = new state.Token("text", "", 0);
+          text.content = child.content.slice(from, mark.index);
+          children.push(text);
+          const key = FIELD_KEYS.find((name) => FIELD_MARKS[name] === mark[0]);
+          const value = inline.meta.fields[key];
+          if (value) {
+            const field = new state.Token("task_field", "", 0);
+            field.meta = { key, value };
+            children.push(field);
+          }
+          from = mark.index + 1;
         }
-        children.push(after);
+        const rest = new state.Token("text", "", 0);
+        rest.content = child.content.slice(from);
+        children.push(rest);
       }
       inline.children = children;
     }
   });
-  md.renderer.rules.task_reason = (tokens, idx, options, env) =>
-    `<span class="task-reason"><span class="task-reason-mark" aria-hidden="true">💬</span> ${md.renderInline(tokens[idx].meta.reason, env)}</span>`;
+  // A field is drawn with the note's links, but not its footnotes: a
+  // second parse with them runs the footnotes' tail again, and put a copy of
+  // the note's footnotes (their ids too) inside the task's line.
+  md.renderer.rules.task_field = (tokens, idx, options, env) =>
+    taskField(tokens[idx].meta.key, md.renderInline(tokens[idx].meta.value, { ...env, footnotes: undefined }));
   md.core.ruler.after("inline", "task", (state) => {
     const tokens = state.tokens;
     const offset = state.env.lineOffset ?? 0;
@@ -591,12 +626,27 @@ function tasks(md) {
       first.content = first.content.slice(match[0].length);
       const box = new state.Token("task_checkbox", "", 0);
       box.meta = { status, line: tokens[i - 2].map[0] + offset, label: taskLabel(inline.content.replace(TASK, ""), status) };
-      inline.children.unshift(box);
+      // The task's own line in a span: a strike or a colour on it does not reach the tasks under it.
+      const open = new state.Token("task_line_open", "", 0);
+      const close = new state.Token("task_line_close", "", 0);
+      inline.children.unshift(box, open);
+      inline.children.push(close);
+      // What blocks it, as the app worked it out: after its fields, else at the end of its line.
+      const blocked = state.env.blocked?.[box.meta.line];
+      if (blocked) {
+        const mark = new state.Token("task_blocked", "", 0);
+        mark.meta = { text: blocked, line: box.meta.line };
+        const last = inline.children.findLastIndex((child) => child.type === "task_field");
+        inline.children.splice(last >= 0 ? last + 1 : inline.children.length - 1, 0, mark);
+      }
       tokens[i - 2].attrJoin("class", "task-list-item");
       tokens[i - 2].attrSet("data-task", status);
       if (isClosed(status)) tokens[i - 2].attrJoin("class", "is-checked");
     }
   });
+  md.renderer.rules.task_line_open = () => '<span class="task-line">';
+  md.renderer.rules.task_line_close = () => "</span>";
+  md.renderer.rules.task_blocked = (tokens, idx) => taskBlocked(tokens[idx].meta.text, { line: tokens[idx].meta.line });
   md.renderer.rules.task_checkbox = (tokens, idx) => {
     const { status, line, label } = tokens[idx].meta;
     return `<input type="checkbox" class="task-list-item-checkbox" data-line="${line}" data-status="${escapeHtml(status)}"${isClosed(status) ? " checked" : ""} aria-label="${escapeHtml(label)}">`;
@@ -790,17 +840,48 @@ function pictureAlone(env, inline) {
 
 /** Source lines on blocks, so the reader can scroll to a line. */
 function sourceLines(md) {
+  // Blocks with no children of their own that the reading cursor stops on.
+  const leaves = new Set(["fence", "code_block", "math_block"]);
+  const lists = new Set(["bullet_list_open", "ordered_list_open"]);
   md.core.ruler.push("source_lines", (state) => {
     const offset = state.env.lineOffset ?? 0;
-    for (const token of state.tokens) {
-      // Top-level blocks, and every list item: the reading cursor steps
-      // through a list one item at a time.
-      const block = token.level === 0 || token.type === "list_item_open";
-      if (token.map && token.nesting === 1 && block && !token.attrGet("data-line")) {
-        token.attrSet("data-line", String(token.map[0] + offset));
+    const mark = (token, line) => {
+      if (!token.attrGet("data-line")) token.attrSet("data-line", String(line + offset));
+    };
+    // The containers the walk is in: a callout, a quote or a figure, each
+    // with its level. Every block right inside a callout or a quote is a
+    // stop of the reading cursor, as a list item is: its title, each
+    // paragraph, code block or table. A figure is one stop as a whole.
+    const open = [];
+    state.tokens.forEach((token, i) => {
+      if (token.type === "callout_close" || token.type === "blockquote_close") {
+        open.pop();
+        return;
       }
-    }
+      const inside = open.at(-1);
+      const top = token.level === 0;
+      const child = inside && inside.kind !== "figure" && token.level === inside.level + 1 && !lists.has(token.type);
+      const opens = token.nesting === 1 || leaves.has(token.type);
+      if (token.map && opens && (top || child || token.type === "list_item_open") && !(inside?.kind === "figure")) {
+        mark(token, token.map[0]);
+      }
+      if (token.type === "callout_open") {
+        const figure = token.meta?.callout === "figure";
+        open.push({ kind: figure ? "figure" : "callout", level: token.level });
+        // The title is the callout's first line.
+        const title = state.tokens[i + 1];
+        if (!figure && token.map && title?.type === "callout_title") mark(title, token.map[0]);
+      } else if (token.type === "blockquote_open") {
+        open.push({ kind: "quote", level: token.level });
+      }
+    });
   });
+}
+
+/** ` data-line="…"` for a block drawn by hand, when it has a source line. */
+function lineAttribute(token) {
+  const line = token.attrGet("data-line");
+  return line == null ? "" : ` data-line="${escapeHtml(line)}"`;
 }
 
 function fences(md) {
@@ -821,20 +902,20 @@ function fences(md) {
     const token = tokens[idx];
     const lang = token.info.trim().split(/\s+/)[0].toLowerCase();
     const wide = token.meta?.wide ? " data-wide" : "";
-    if (lang === "mermaid") return `<pre class="mermaid"${wide}>${escapeHtml(token.content)}</pre>\n`;
+    if (lang === "mermaid") return `<pre class="mermaid"${wide}${lineAttribute(token)}>${escapeHtml(token.content)}</pre>\n`;
     // The app runs the query on its index; the page fills the result in.
     if (lang === "tasks") return `<div class="tasks-query" data-source="${escapeHtml(token.content)}"></div>\n`;
     if (lang === "base") return `<div class="base-query" data-source="${escapeHtml(token.content)}"></div>\n`;
     if (lang === "math" || lang === "latex") {
-      return `<div class="math math-block"${wide}>${tex(token.content, true)}</div>\n`;
+      return `<div class="math math-block"${wide}${lineAttribute(token)}>${tex(token.content, true)}</div>\n`;
     }
-    // A `^id` line under the block names it: the id goes on its outer tag.
+    // A `^id` line under the block names it, and the reading cursor finds
+    // it by its line: both go on its outer tag, not on the code inside.
     const id = token.attrGet("id");
-    if (id) {
-      token.attrs = token.attrs.filter(([name]) => name !== "id");
-      return base(tokens, idx, options, env, self).replace(/^<(\w+)/, `<$1 id="${escapeHtml(id)}"${wide}`);
-    }
-    return wide ? base(tokens, idx, options, env, self).replace(/^<pre/, "<pre data-wide") : base(tokens, idx, options, env, self);
+    const line = lineAttribute(token);
+    token.attrs = token.attrs?.filter(([name]) => name !== "id" && name !== "data-line") ?? null;
+    const outer = `${id ? ` id="${escapeHtml(id)}"` : ""}${wide}${line}`;
+    return outer ? base(tokens, idx, options, env, self).replace(/^<(\w+)/, `<$1${outer}`) : base(tokens, idx, options, env, self);
   };
 }
 
@@ -872,6 +953,28 @@ export function createRenderer() {
 
 const shared = createRenderer();
 
+/**
+ * A task's field after its text, as HTML: the reason after a balloon, who
+ * it waits for after a person, both muted, and the epic as a small chip.
+ * [html] is the value, rendered.
+ */
+export function taskField(key, html) {
+  if (key === "epic") return ` <span class="task-epic" aria-label="Epic">${html}</span>`;
+  const mark = key === "waiting" ? "👤" : "💬";
+  const label = key === "waiting" ? ' aria-label="Waiting for"' : "";
+  return `<span class="task-${key}"${label}><span class="task-${key}-mark" aria-hidden="true">${mark}</span> ${html}</span>`;
+}
+
+/**
+ * What blocks a task (docs/specs/work-items.md, 4.1): a lock and its first
+ * open blocker's text, which the app gives, as a button that opens the
+ * blocker. [where] names the blocked task: its line, and its note when it
+ * is not the note on screen.
+ */
+export function taskBlocked(text, { line, path = "" }) {
+  return ` <button type="button" class="task-blocked" data-blocked-line="${line}"${path ? ` data-blocked-path="${escapeHtml(path)}"` : ""} aria-label="Blocked by ${escapeHtml(text)}"><span aria-hidden="true">🔒</span> ${escapeHtml(text)}</button>`;
+}
+
 /** One line of markdown -- a task's text in a query result -- as inline HTML. */
 export function renderInline(text, { path = "", links = {} } = {}) {
   return shared.renderInline(text, { path, links, lineOffset: 0 });
@@ -880,12 +983,13 @@ export function renderInline(text, { path = "", links = {} } = {}) {
 /**
  * The note's body as HTML. [links] maps each wikilink target written in the
  * note to the vault path it resolves to; one that is missing is drawn as a
- * broken link.
+ * broken link. [blocked] maps the line of each blocked task to the text of
+ * what blocks it, as the app worked it out.
  */
-export function render(text, { path = "", links = {}, direction = "auto" } = {}) {
+export function render(text, { path = "", links = {}, direction = "auto", blocked = {} } = {}) {
   const lineOffset = frontMatterLines(text);
   const body = text.split("\n").slice(lineOffset).join("\n");
-  return shared.render(stripComments(body), { path, links, lineOffset, direction });
+  return shared.render(stripComments(body), { path, links, lineOffset, direction, blocked });
 }
 
 let remoteImages = true;

@@ -25,26 +25,38 @@ test("a note embed is a placeholder the page fills", () => {
   assert.match(render("![[Other#Part]]", { links }), /class="embed" data-path="Other.md" data-anchor="Part"/);
 });
 
+test("an embed's title is a link to the note and the heading it is from", () => {
+  const html = render("![[Other#Part]]", { links });
+  // The same data a wikilink has, so a click, ⌘-click and ⌥-click open it as they open a link.
+  assert.match(html, /<a class="internal-link embed-title" href="#" data-path="Other.md" data-target="Other" data-anchor="Part" dir="auto">Other<span class="embed-anchor"> › Part<\/span><\/a><div class="embed-body"><\/div>/);
+  // The note's name, not its folder; a block's `^` is not shown; no heading, no mark.
+  const nested = render("![[Deep/Other#^abc123]]", { links: { "Deep/Other": "Deep/Other.md" } });
+  assert.match(nested, /data-target="Deep\/Other" data-anchor="\^abc123" dir="auto">Other<span class="embed-anchor"> › abc123<\/span>/);
+  assert.match(render("![[Other]]", { links }), /data-anchor="" dir="auto">Other<\/a>/);
+  // What the note wrote is text, never markup.
+  assert.match(render('![[Other#<b>x"]]', { links }), /data-anchor="&lt;b&gt;x&quot;" dir="auto">Other<span class="embed-anchor"> › &lt;b&gt;x&quot;<\/span>/);
+});
+
 test("a task knows the file line it is on, front matter counted", () => {
   const text = "---\ntags: [a]\n---\n# Title\n\n- [ ] first\n- [x] second\n";
   assert.equal(frontMatterLines(text), 3);
   const html = render(text);
-  assert.match(html, /data-line="5" data-status=" " aria-label="first">first/);
-  assert.match(html, /data-line="6" data-status="x" checked aria-label="second">second/);
-  assert.match(render("- [/] half"), /data-status="\/" aria-label="half, in progress">half/);
+  assert.match(html, /data-line="5" data-status=" " aria-label="first"><span class="task-line">first<\/span>/);
+  assert.match(html, /data-line="6" data-status="x" checked aria-label="second"><span class="task-line">second<\/span>/);
+  assert.match(render("- [/] half"), /data-status="\/" aria-label="half, in progress"><span class="task-line">half<\/span>/);
 });
 
 test("a callout has a title and a body, and a fold marker makes it a details", () => {
   const html = render("> [!warning]- Careful now\n> The body.\n");
   assert.match(html, /<details class="callout" data-callout="warning" dir="auto">/);
-  assert.match(html, /<summary class="callout-title">.*Careful now/);
+  assert.match(html, /<summary class="callout-title" data-line="0">.*Careful now/);
   assert.match(html, /<div class="callout-content">\n<p dir="ltr"[^>]*>The body.<\/p>/);
 });
 
 test("a figure callout is a numbered figure with its caption", () => {
   const env = { links: { "beach.png": "pictures/beach.png" } };
   const html = render("> [!figure]\n>\n> ![[beach.png|The beach at noon]]\n", env);
-  assert.match(html, /^<figure class="figure" data-callout="figure" dir="auto">/);
+  assert.match(html, /^<figure class="figure" data-callout="figure" dir="auto" data-line="0">/);
   assert.doesNotMatch(html, /callout-title/);
   assert.match(html, /<img src="vault:\/\/\/pictures\/beach.png"[^>]*>[\s\S]*<figcaption><span class="figure-number">Figure 1.<\/span> The beach at noon<\/figcaption>\n<\/figure>/);
 });
@@ -116,13 +128,30 @@ test("a block id on its own line names the table, quote or code above it", () =>
   assert.match(table, /<p[^>]*>After<\/p>/);
   assert.match(render("> A quote\n\n^q1"), /<blockquote id="\^q1"/);
   assert.match(render("> [!tip] Title\n> Body\n\n^c1"), /<div class="callout"[^>]*id="\^c1"/);
-  assert.match(render("```js\nx\n```\n\n^code1"), /<pre id="\^code1" data-wide><code class="language-js">/);
+  assert.match(render("```js\nx\n```\n\n^code1"), /<pre id="\^code1" data-wide data-line="0"><code class="language-js">/);
   // After a paragraph it is a paragraph of its own, as Obsidian shows it.
   assert.match(render("Text\n\n^p1"), /<p[^>]*>\^p1<\/p>/);
 });
 
+test("every block in a callout or a quote is a stop of the reading cursor, and a figure is one", () => {
+  const html = render("> [!warning] Title\n>\n> First.\n>\n> ```sh\n> ls\n> ```\n>\n> - item\n\n> Quoted.\n\n> [!figure]\n>\n> Picture text.\n");
+  assert.match(html, /<div class="callout-title" data-line="0">/);
+  assert.match(html, /<p dir="ltr" data-line="2">First.<\/p>/);
+  assert.match(html, /<pre data-line="4"><code class="language-sh">/);
+  assert.match(html, /<li dir="ltr" data-line="8">item<\/li>/);
+  assert.doesNotMatch(html, /<ul[^>]*data-line/);
+  assert.match(html, /<blockquote dir="ltr" data-line="10">\n<p dir="ltr" data-line="10">Quoted.<\/p>/);
+  assert.match(html, /<figure class="figure" data-callout="figure" dir="auto" data-line="12">/);
+  assert.match(html, /<p dir="ltr">Picture text.<\/p>/);
+  
+});
+
+test("a code block at the top of a note is a stop of the reading cursor, on its fence's line", () => {
+  assert.match(render("Text\n\n```text\nx\n```"), /<pre data-wide data-line="2"><code class="language-text">/);
+});
+
 test("mermaid is left for the page to draw", () => {
-  assert.match(render("```mermaid\ngraph TD; A-->B\n```"), /<pre class="mermaid" data-wide>graph TD; A--&gt;B/);
+  assert.match(render("```mermaid\ngraph TD; A-->B\n```"), /<pre class="mermaid" data-wide data-line="0">graph TD; A--&gt;B/);
 });
 
 test("whichBlocksAreWide -- a table, a fence, math and a picture alone at the top, not in a sentence or a quote", () => {
@@ -351,7 +380,7 @@ test("math KaTeX cannot draw is shown as its source, and the note is drawn", () 
     assert.match(html, /<code class="math-error">\{\{/);
     assert.match(html, /after/);
   }
-  assert.match(render("```math\n\\frac{1}{2}\n```"), /class="math math-block" data-wide><span class="katex-display">/);
+  assert.match(render("```math\n\\frac{1}{2}\n```"), /class="math math-block" data-wide data-line="0"><span class="katex-display">/);
 });
 
 test("a box with nothing after it is a task, and a box glued to its text is not", () => {
@@ -359,4 +388,13 @@ test("a box with nothing after it is a task, and a box glued to its text is not"
   assert.match(render("- [x]\n"), /<li class="task-list-item is-checked" data-task="x"/);
   assert.doesNotMatch(render("- [x]done\n"), /task-list-item/);
   assert.doesNotMatch(render("- [x]**done**\n"), /task-list-item/);
+});
+
+test("a cancelled task's reason draws no second footnotes section", () => {
+  const html = render("- [-] X [reason:: why] ❌ 2026-11-20\n\nSee[^1].\n\n[^1]: Note.\n", { path: "a.md", links: {} });
+  const line = html.match(/<span class="task-line">[\s\S]*?<\/li>/)?.[0] ?? "";
+  assert.ok(line.includes("why") && !line.includes("footnotes"), html);
+  assert.equal(html.match(/class="footnotes"/g)?.length, 1, html);
+  assert.equal(html.match(/id="fn1"/g)?.length, 1, html);
+  assert.match(html, /task-reason-mark[\s\S]*why/);
 });
