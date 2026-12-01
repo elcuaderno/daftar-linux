@@ -16,7 +16,7 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 
 use daftar_core::text::{direction, slugs};
-use daftar_core::{BoardDrop, Column, Day, Grouping, TaskBoard, Vault, VaultTask};
+use daftar_core::{BoardDrop, Column, Day, Grouping, TaskBoard, TaskStatuses, Vault, VaultTask, WorkItems};
 
 use crate::store::VaultStore;
 use crate::today::{plain, priority};
@@ -38,6 +38,10 @@ pub struct Handlers {
     pub toggle: Toggle,
     pub edit: AtLine,
     pub moved: Move,
+    /// Copy ID, or Add ID when the task has none.
+    pub id: AtLine,
+    /// Blocked by…: the task that must be closed first, picked.
+    pub block: AtLine,
 }
 
 pub struct Board {
@@ -53,6 +57,8 @@ pub struct Board {
     file_paths: RefCell<Vec<String>>,
     query: RefCell<String>,
     store: RefCell<Option<Rc<VaultStore>>>,
+    /// The vault's work items as the board was drawn: what holds each card.
+    work: RefCell<Option<Rc<WorkItems>>>,
     handlers: Handlers,
     /// The cards on screen, column by column, with their tasks.
     grid: RefCell<Vec<Vec<(gtk::Box, VaultTask)>>>,
@@ -189,6 +195,7 @@ impl Board {
             file_paths: RefCell::new(Vec::new()),
             query: RefCell::new(String::new()),
             store: RefCell::new(None),
+            work: RefCell::new(None),
             handlers,
             grid: RefCell::new(Vec::new()),
             drops: RefCell::new(Vec::new()),
@@ -345,7 +352,10 @@ impl Board {
         let open = tasks.iter().filter(|t| t.task.is_open()).count();
         self.count.set_label(&format!("{open} open {}", if open == 1 { "task" } else { "tasks" }));
         let within = (!self.all_closed.is_active()).then_some(CLOSED_WITHIN);
-        let columns = TaskBoard::columns(&tasks, self.grouping.get(), Day::today(), within);
+        // A Waiting column in a vault with an `ON_HOLD` status.
+        let statuses = TaskStatuses::current();
+        let columns = TaskBoard::columns_in(&statuses, &tasks, self.grouping.get(), Day::today(), within);
+        *self.work.borrow_mut() = Some(Rc::new(store.work()));
         // A focused card is focused again after the draw: the same task, else the same place.
         let had_focus = self.columns.focus_child().is_some();
         if had_focus
@@ -373,8 +383,10 @@ impl Board {
             return;
         }
         self.stack.set_visible_child_name("columns");
-        let targets: Vec<(String, BoardDrop)> =
-            TaskBoard::columns(&[], self.grouping.get(), Day::today(), None).into_iter().filter_map(|c| Some((c.title, c.drop?))).collect();
+        let targets: Vec<(String, BoardDrop)> = TaskBoard::columns_in(&statuses, &[], self.grouping.get(), Day::today(), None)
+            .into_iter()
+            .filter_map(|c| Some((c.title, c.drop?)))
+            .collect();
         let tasks = Rc::new(tasks);
         for (at, column) in columns.iter().enumerate() {
             self.grid.borrow_mut().push(Vec::new());
@@ -537,6 +549,11 @@ impl Board {
         if let Some(reason) = &t.reason {
             card.append(&crate::task_edit::reason_label(reason, rtl));
         }
+        if let Some(work) = self.work.borrow().as_ref()
+            && let Some(marks) = crate::task_rows::work_marks(work, task, true, &self.open(), rtl)
+        {
+            card.append(&marks);
+        }
         let meta = gtk::Box::builder().spacing(5).css_classes(["caption"]).build();
         if let Some(badge) = crate::task_edit::status_badge(t.status) {
             meta.append(&badge);
@@ -608,12 +625,18 @@ impl Board {
         // thousands of menus.
         let right = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
         {
-            let (open, edit, moved) = (self.open(), self.edit(), self.moved());
+            let actions = CardActions {
+                open: self.open(),
+                edit: self.edit(),
+                moved: self.moved(),
+                id: self.handlers.id.clone(),
+                block: self.handlers.block.clone(),
+            };
             let (task, targets, weak) = (task.clone(), targets.to_vec(), card.downgrade());
             right.connect_pressed(move |gesture, _, x, y| {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 let Some(card) = weak.upgrade() else { return };
-                let popover = card_menu(&card, &task, &targets, open.clone(), edit.clone(), moved.clone());
+                let popover = card_menu(&card, &task, &targets, &actions);
                 popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
                 popover.popup();
             });
@@ -639,9 +662,18 @@ impl Board {
     }
 }
 
-/// A card's right-click menu: open, edit, move to a column, postpone. It is
-/// let go when it closes.
-fn card_menu(card: &gtk::Box, task: &VaultTask, targets: &[(String, BoardDrop)], open: AtLine, edit: AtLine, moved: Move) -> gtk::Popover {
+/// What a card's menu does.
+struct CardActions {
+    open: AtLine,
+    edit: AtLine,
+    moved: Move,
+    id: AtLine,
+    block: AtLine,
+}
+
+/// A card's right-click menu: open, edit, its ID, what blocks it, move to a
+/// column, postpone. It is let go when it closes.
+fn card_menu(card: &gtk::Box, task: &VaultTask, targets: &[(String, BoardDrop)], actions: &CardActions) -> gtk::Popover {
     let menu = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     let popover = gtk::Popover::builder().child(&menu).has_arrow(false).build();
     popover.set_parent(card);
@@ -659,10 +691,15 @@ fn card_menu(card: &gtk::Box, task: &VaultTask, targets: &[(String, BoardDrop)],
         });
         menu.append(&button);
     };
-    let (path, line) = (task.path.clone(), task.task.line);
-    item("Open Note", Box::new(move || open(&path, line)));
-    let (path, line) = (task.path.clone(), task.task.line);
-    item("Edit Task…", Box::new(move || edit(&path, line)));
+    let at_line = |run: &AtLine| {
+        let (run, path, line) = (run.clone(), task.path.clone(), task.task.line);
+        Box::new(move || run(&path, line)) as Box<dyn Fn()>
+    };
+    item("Open Note", at_line(&actions.open));
+    item("Edit Task…", at_line(&actions.edit));
+    item(if task.task.id.is_some() { "Copy ID" } else { "Add ID" }, at_line(&actions.id));
+    item("Blocked by…", at_line(&actions.block));
+    let moved = &actions.moved;
     for (title, drop) in targets {
         let (moved, task, drop) = (moved.clone(), task.clone(), drop.clone());
         item(&format!("Move to {title}"), Box::new(move || moved(&task, &drop)));
@@ -686,8 +723,15 @@ pub fn shown(tasks: Vec<VaultTask>, file: Option<&str>, query: &str) -> Vec<Vaul
         .filter(|t| file.is_none_or(|f| t.path == f))
         .filter(|t| {
             needle.is_empty()
-                || slugs::fold(&format!("{} {} {} {}", t.task.text, t.task.reason.as_deref().unwrap_or(""), t.task.section, t.path))
-                    .contains(&needle)
+                || slugs::fold(&format!(
+                    "{} {} {} {} {}",
+                    t.task.text,
+                    t.task.reason.as_deref().unwrap_or(""),
+                    t.task.waiting.as_deref().unwrap_or(""),
+                    t.task.section,
+                    t.path
+                ))
+                .contains(&needle)
         })
         .collect()
 }
@@ -705,6 +749,7 @@ pub fn tint(column: &Column) -> String {
     let name = match column.id.as_str() {
         "todo" | "today" => "accent",
         "doing" | "week" => "blue",
+        "waiting" => "yellow",
         "done" => "green",
         "overdue" => "red",
         "tomorrow" => "yellow",

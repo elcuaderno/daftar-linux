@@ -19,8 +19,8 @@ use webkit6::prelude::*;
 use webkit6::{NavigationPolicyDecision, PolicyDecisionType, URISchemeRequest, URISchemeResponse, WebView};
 
 use daftar_core::{
-    Base, BaseCell, BaseEngine, BaseImage, BaseLayout, Canvas, Day, Detected, LinkPreview, NoteParser, QueryTask, TaskStatuses, TasksQuery,
-    Vault, VaultIndex,
+    Base, BaseCell, BaseEngine, BaseImage, BaseLayout, Canvas, Day, Detected, LinkPreview, NoteParser, TaskStatuses, TasksQuery, Vault,
+    VaultIndex,
 };
 
 use crate::settings::AppSettings;
@@ -955,13 +955,16 @@ fn preview(store: &VaultStore, path: &str, anchor: &str) -> Value {
 }
 
 /// A query's result as the page draws it: each task with the groups it is
-/// under, its note, its line, and the links its text needs.
+/// under, its note, its line, and the links its text needs. A task is seen
+/// with what holds it (`is blocked`, `group by epic`), and carries who it
+/// waits for, its first open blocker and its epic for its row.
 fn run_query(store: &VaultStore, source: &str, path: Option<&str>) -> Value {
     let index = store.index();
+    let work = store.work();
     let query = TasksQuery::parse(source, path);
     let mut tasks = index.tasks();
     tasks.sort_by(|a, b| (&a.path, a.task.line).cmp(&(&b.path, b.task.line)));
-    let found = query.run(tasks, Day::today(), |t| QueryTask::from(t));
+    let found = query.run(tasks, Day::today(), |t| work.query_view(t));
     let mut links = serde_json::Map::new();
     let rows: Vec<Value> = found
         .iter()
@@ -977,12 +980,16 @@ fn run_query(store: &VaultStore, source: &str, path: Option<&str>) -> Value {
             // The status by its name when the vault's settings add it, and
             // whether it is closed, which the page cannot tell from its symbol.
             let status = TaskStatuses::current().status(task.task.status);
+            let at = work.find(&task.path, task.task.line);
             json!({
                 "path": task.path, "line": task.task.line, "status": task.task.status.to_string(),
-                "text": task.task.text, "title": Vault::title(&task.path), "groups": query.groups(&QueryTask::from(task)),
+                "text": task.task.text, "title": Vault::title(&task.path), "groups": query.groups(&work.query_view(task)),
                 "due": task.task.due, "scheduled": task.task.scheduled, "done": task.task.done,
                 "reason": task.task.reason, "closed": status.kind.is_closed(),
                 "statusName": (!status.is_default()).then_some(status.name),
+                "waiting": task.task.waiting.as_deref().map(daftar_core::WorkItems::waiting_name),
+                "blocked": at.and_then(|i| work.blocked_mark(i)),
+                "epic": at.and_then(|i| work.epic(i)).map(|epic| epic.name.clone()),
             })
         })
         .collect();
@@ -1273,6 +1280,27 @@ mod tests {
         }
         let index = Vault::index(root.path(), None);
         (VaultStore::new(root.path().to_path_buf(), index, std::sync::Arc::new(daftar_core::SearchIndex::new())), root)
+    }
+
+    #[test]
+    fn queries_for_the_new_fields() {
+        let (store, _root) = store_of(&[
+            ("E1.md", "---\ntype: epic\n---\n"),
+            ("Tasks/T.md", "## [[E1]]\n\n- [ ] A 🆔 a1\n- [ ] B [waiting:: [[People/Arian|Arian]]] ⛔ a1\n\n## Other\n\n- [ ] C\n"),
+        ]);
+        let texts = |result: &Value| -> Vec<String> {
+            result["tasks"].as_array().unwrap().iter().map(|t| t["text"].as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(texts(&run_query(&store, "is blocked", None)), ["B"]);
+        assert_eq!(texts(&run_query(&store, "has id", None)), ["A"]);
+        assert_eq!(texts(&run_query(&store, "waiting includes arian", None)), ["B"]);
+        assert_eq!(texts(&run_query(&store, "epic includes E1", None)), ["A", "B"]);
+        let grouped = run_query(&store, "group by epic", None);
+        let groups: Vec<&Value> = grouped["tasks"].as_array().unwrap().iter().map(|t| &t["groups"]).collect();
+        assert_eq!(groups, [&json!(["E1"]), &json!(["E1"]), &json!(["No epic"])]);
+        // A row carries who it waits for, what blocks it and its epic.
+        let b = &run_query(&store, "is blocked", None)["tasks"][0];
+        assert_eq!((&b["waiting"], &b["blocked"], &b["epic"]), (&json!("Arian"), &json!("🔒 A"), &json!("E1")));
     }
 
     #[test]

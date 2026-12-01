@@ -11,9 +11,9 @@ use std::time::UNIX_EPOCH;
 
 use daftar_core::properties::{PropertyEdit, PropertySheet};
 use daftar_core::{
-    BoardDrop, Bookmarks, CalendarDay, CalendarWeek, Clock, DailyNotes, Day, ExcludedFiles, Failure, Iconic, PeriodicNotes, QuickCapture,
-    ReplaceMatch, ReplacePattern, SearchIndex, Sections, TagRename, TaskFields, TaskLine, TaskSorter, Templates, Vault, VaultEdits,
-    VaultIndex, VaultReplace, VaultTask,
+    BoardDrop, Bookmarks, CalendarDay, CalendarWeek, Clock, DailyNotes, Day, Epic, ExcludedFiles, Failure, Iconic, PeriodicNotes,
+    QuickCapture, RandomNote, ReplaceMatch, ReplacePattern, SearchIndex, Sections, TagRename, TaskAt, TaskFields, TaskLine, TaskSorter,
+    TaskStatuses, Templates, Vault, VaultEdits, VaultIndex, VaultReplace, VaultTask, WorkItems, WorkSettings,
 };
 
 use crate::places::PlaceBook;
@@ -91,6 +91,67 @@ impl VaultStore {
     pub fn listed_tasks(&self) -> Vec<VaultTask> {
         let excluded = self.excluded.borrow();
         self.index().tasks().into_iter().filter(|task| !excluded.contains(&task.path)).collect()
+    }
+
+    /// The vault's work items (`docs/specs/work-items.md`) over the notes
+    /// the lists show: epics, dependencies, who each task waits for.
+    pub fn work(&self) -> WorkItems {
+        let excluded = self.excluded.borrow();
+        let settings = WorkSettings::of(daftar_core::Settings::read(&self.root).file());
+        WorkItems::new(&self.index(), &TaskStatuses::current(), &settings, |path| !excluded.contains(path))
+    }
+
+    /// Gives [task] an ID, drawn for its note, or keeps its own; the ID.
+    pub fn add_task_id(&self, task: &TaskAt) -> Result<String, Failure> {
+        let id = VaultEdits::add_task_id(&self.root, task, || WorkItems::new_id(&self.index(), &task.path, RandomNote::number))?;
+        self.wrote_notes(std::slice::from_ref(&task.path));
+        Ok(id)
+    }
+
+    /// Makes [blocked] wait on [blocker], which gets an ID when it has none.
+    pub fn link_tasks(&self, blocked: &TaskAt, blocker: &TaskAt) -> Result<String, Failure> {
+        let id =
+            VaultEdits::link_tasks(&self.root, blocked, blocker, || WorkItems::new_id(&self.index(), &blocker.path, RandomNote::number))?;
+        self.wrote_notes(&[blocked.path.clone(), blocker.path.clone()]);
+        Ok(id)
+    }
+
+    /// Takes [id] out of [blocked]'s `⛔`.
+    pub fn unlink_tasks(&self, blocked: &TaskAt, id: &str) -> Result<(), Failure> {
+        VaultEdits::unlink_tasks(&self.root, blocked, id)?;
+        self.wrote_notes(std::slice::from_ref(&blocked.path));
+        Ok(())
+    }
+
+    /// An epic card moved on the Epics board: the note's `status` set to
+    /// [to], refused when it is no longer [from] on disk.
+    pub fn move_epic(&self, path: &str, from: &str, to: &str) -> Result<(), String> {
+        let settings = WorkSettings::of(daftar_core::Settings::read(&self.root).file());
+        let mut why = None;
+        let written = self.write(path, |text| match Epic::moved(text, from, to, &settings) {
+            Ok(new) => Ok(new),
+            Err(reason) => {
+                why = Some(reason);
+                Ok(text.to_string())
+            }
+        });
+        if let Some(why) = why {
+            return Err(why);
+        }
+        written.map_err(|e| e.to_string())
+    }
+
+    /// After the core wrote [paths]: the index reads them again, the app's
+    /// own change does not make them "updated since you read", and the sync
+    /// hears of it.
+    fn wrote_notes(&self, paths: &[String]) {
+        self.refresh(paths);
+        for path in paths {
+            if self.places.last_read(path).is_some() {
+                self.places.mark_read(path);
+            }
+        }
+        self.wrote();
     }
 
     /// The periodic note of the period [day] falls in, made from the Daily
@@ -444,5 +505,51 @@ mod tests {
         assert!(file_in("/etc/passwd", &root).is_none());
         assert!(file_in("Notes/out/secret.md", &root).is_none());
         fs::remove_dir_all(&outside).unwrap();
+    }
+
+    /// A store on a vault of [notes], each a path and its text.
+    fn store_of(notes: &[(&str, &str)]) -> (VaultStore, tempfile::TempDir) {
+        let root = tempfile::tempdir().unwrap();
+        for (path, text) in notes {
+            let file = root.path().join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        let index = Vault::index(root.path(), None);
+        (VaultStore::new(root.path().to_path_buf(), index, Arc::new(SearchIndex::new())), root)
+    }
+
+    #[test]
+    fn a_move_writes_only_the_status_line() {
+        let note = "---\ntype: epic\nstatus: \"active\"\n---\n# E\nstatus: active\n";
+        let (store, root) = store_of(&[("E.md", note), ("New.md", "---\ntype: epic\n---\n")]);
+        store.move_epic("E.md", "active", "done").unwrap();
+        assert_eq!(fs::read_to_string(root.path().join("E.md")).unwrap(), "---\ntype: epic\nstatus: \"done\"\n---\n# E\nstatus: active\n");
+        // The card showed active: the note on disk says done now, so nothing is written.
+        assert!(store.move_epic("E.md", "active", "planned").is_err());
+        assert_eq!(store.work().epics()["E.md"].status, "done");
+        store.move_epic("New.md", "backlog", "planned").unwrap();
+        assert_eq!(fs::read_to_string(root.path().join("New.md")).unwrap(), "---\ntype: epic\nstatus: planned\n---\n");
+    }
+
+    #[test]
+    fn adding_a_dependency_gives_the_blocker_an_id() {
+        let (store, root) = store_of(&[("T.md", "---\nprefix: hu\n---\n- [ ] A ⏳ 2026-12-02\n- [ ] B ⛔ x9 📅 2026-12-05\n")]);
+        let at = |line: usize, text: &str| TaskAt { path: "T.md".into(), line, text: text.into() };
+        let id = store.link_tasks(&at(4, "B"), &at(3, "A")).unwrap();
+        assert!(id.starts_with("hu-") && id.len() == 7, "{id}");
+        let text = fs::read_to_string(root.path().join("T.md")).unwrap();
+        assert_eq!(text, format!("---\nprefix: hu\n---\n- [ ] A 🆔 {id} ⏳ 2026-12-02\n- [ ] B ⛔ x9,{id} 📅 2026-12-05\n"));
+        // The index read the note again: B is blocked by A.
+        let work = store.work();
+        let b = work.find("T.md", 4).unwrap();
+        assert_eq!(work.blocked_mark(b).as_deref(), Some("🔒 A"));
+        // Again changes nothing, a task cannot block itself, and the ID stays when the link goes.
+        assert_eq!(store.link_tasks(&at(4, "B"), &at(3, "A")).unwrap(), id);
+        assert_eq!(fs::read_to_string(root.path().join("T.md")).unwrap(), text);
+        assert_eq!(store.link_tasks(&at(3, "A"), &at(3, "A")), Err(Failure::BlocksItself));
+        store.unlink_tasks(&at(4, "B"), &id).unwrap();
+        assert!(!store.work().is_blocked(b));
+        assert_eq!(store.add_task_id(&at(3, "A")).unwrap(), id);
     }
 }

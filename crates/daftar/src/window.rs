@@ -14,6 +14,8 @@ use daftar_core::{SearchIndex, Value, Vault};
 
 use crate::board::{self, Board};
 use crate::editor::Editor;
+use crate::epic_panel::EpicPanel;
+use crate::epics::Epics;
 use crate::home::{self, HomePage};
 use crate::inspector::Inspector;
 use crate::notifier::{Notifier, Wanted};
@@ -25,10 +27,12 @@ use crate::sidebar::Sidebar;
 use crate::store::VaultStore;
 use crate::sync::{GitSync, Run};
 use crate::task_edit;
+use crate::task_rows::RowActions;
 use crate::terminal::TerminalPane;
 use crate::today::Today;
 use crate::vault_checks::VaultChecks;
 use crate::watcher::FileWatcher;
+use crate::work_lists::{List, WorkList};
 
 mod crumbs;
 mod extras;
@@ -349,6 +353,9 @@ impl Window {
         let today_button =
             gtk::Button::builder().icon_name("x-office-calendar-symbolic").tooltip_text("Today (Ctrl+1)").action_name("win.today").build();
         side_header.pack_end(&today_button);
+        side_header.pack_end(
+            &gtk::Button::builder().icon_name("emoji-flags-symbolic").tooltip_text("Epics (Ctrl+6)").action_name("win.epics").build(),
+        );
         let side = adw::ToolbarView::new();
         side.add_top_bar(&side_header);
         side.set_content(Some(&sidebar.widget));
@@ -511,8 +518,24 @@ impl Window {
                     toggle: Rc::new(move |path, line, status| toggle.toggle_task(path, line, status)),
                     edit: Rc::new(move |path, line| edit.edit_task(path, line)),
                     moved: Rc::new(move |task, drop| moved.move_task(task, drop)),
+                    id: {
+                        let this = self.clone();
+                        Rc::new(move |path, line| this.task_id(path, line))
+                    },
+                    block: {
+                        let this = self.clone();
+                        Rc::new(move |path, line| this.block_task(path, line))
+                    },
                 })
             };
+            let rows = self.row_actions();
+            let epics = {
+                let (open, moved) = (self.clone(), self.clone());
+                Epics::new(Rc::new(move |path| open.open(path, None)), Rc::new(move |path, from, to| moved.move_epic(path, from, to)))
+            };
+            let ready = WorkList::new(List::Ready, rows.clone());
+            let waiting = WorkList::new(List::Waiting, rows.clone());
+            let epic_panel = EpicPanel::new(rows);
             let home = {
                 let (open, search) = (self.clone(), self.clone());
                 HomePage::new(home::Handlers {
@@ -542,10 +565,14 @@ impl Window {
             let concept_line = adw::Banner::new("");
             let reading = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
             reading.append(&concept_line);
+            reading.append(&epic_panel.widget);
             reading.append(&reader.page);
             stack.add_named(&reading, Some("reader"));
             stack.add_named(&today.widget, Some("today"));
+            stack.add_named(&ready.widget, Some(List::Ready.page()));
+            stack.add_named(&waiting.widget, Some(List::Waiting.page()));
             stack.add_named(&board.widget, Some("board"));
+            stack.add_named(&epics.widget, Some("epics"));
             stack.add_named(&editor.widget, Some("editor"));
             stack.add_named(&self.choose_page(), Some("choose"));
             Tab {
@@ -553,9 +580,13 @@ impl Window {
                 reader,
                 concept_line,
                 replaced_by: RefCell::new(None),
+                epic_panel,
                 editor,
                 today,
                 board,
+                epics,
+                ready,
+                waiting,
                 home,
                 back: RefCell::new(Vec::new()),
                 forward: RefCell::new(Vec::new()),
@@ -904,11 +935,21 @@ impl Window {
                 tab.pending.borrow_mut().take();
                 tab.replaced_by.borrow_mut().take();
                 tab.concept_line.set_revealed(false);
+                tab.epic_panel.hide();
                 // The voice read a note of the vault before.
                 crate::read_aloud::left(&tab.reader.view, None);
                 this.show_home(&tab);
             }
             this.refresh_inspector();
+            // `daftar://open?path=epics` opens the Epics board.
+            let open = match open.as_deref().map(launched) {
+                Some(Launch::Epics) => {
+                    this.show_epics();
+                    return;
+                }
+                Some(Launch::Note(path)) => Some(path),
+                None => None,
+            };
             // A path in the vault, or a name as a link names it: `Inbox`.
             let open = open.and_then(|p| {
                 let index = store.index();
@@ -1125,6 +1166,96 @@ impl Window {
         self.split.set_show_content(true);
     }
 
+    /// The Ready or the Waiting list, drawn from the index as it is now.
+    fn show_work_list(&self, list: List) {
+        let Some(store) = self.store.borrow().clone() else { return };
+        if !self.leave_editor() {
+            return;
+        }
+        let tab = self.tab();
+        match list {
+            List::Ready => tab.ready.show(&store),
+            List::Waiting => tab.waiting.show(&store),
+        }
+        *tab.crumb.borrow_mut() = None;
+        self.set_titles(&tab, list.title(), "");
+        tab.stack.set_visible_child_name(list.page());
+        self.split.set_show_content(true);
+    }
+
+    /// The Epics board, drawn from the index as it is now.
+    fn show_epics(&self) {
+        let Some(store) = self.store.borrow().clone() else { return };
+        if !self.leave_editor() {
+            return;
+        }
+        let tab = self.tab();
+        tab.epics.show(store);
+        *tab.crumb.borrow_mut() = None;
+        self.set_titles(&tab, "Epics", "");
+        tab.stack.set_visible_child_name("epics");
+        self.split.set_show_content(true);
+    }
+
+    /// What a task's row does on Ready, Waiting and an epic's panel.
+    fn row_actions(&self) -> RowActions {
+        let (open, toggle, edit) = (self.clone(), self.clone(), self.clone());
+        RowActions {
+            open: Rc::new(move |path, line| open.open_line(path, line)),
+            toggle: Rc::new(move |path, line, status| toggle.toggle_task(path, line, status)),
+            edit: Rc::new(move |path, line| edit.edit_task(path, line)),
+        }
+    }
+
+    /// An epic card moved to another column: the editors save first, and
+    /// the note's `status` is written only while it is still [from].
+    fn move_epic(&self, path: &str, from: &str, to: &str) {
+        let Some(store) = self.store.borrow().clone() else { return };
+        self.save_editors();
+        if let Err(why) = store.move_epic(path, from, to) {
+            self.toasts.add_toast(crate::toast(&format!("{} was not moved: {why}.", Vault::title(path))));
+        }
+        self.redraw_page();
+    }
+
+    /// The task at [line] of [path], as its note has it now.
+    fn task_at(&self, store: &VaultStore, path: &str, line: usize) -> Option<daftar_core::TaskAt> {
+        let text = store.text(path)?;
+        let raw = text.split('\n').nth(line)?.trim_end_matches('\r');
+        let task = daftar_core::TaskLine::parse(raw, line, "")?;
+        Some(daftar_core::TaskAt { path: path.to_string(), line, text: task.text })
+    }
+
+    /// Copy ID, or Add ID to a task that has none.
+    fn task_id(&self, path: &str, line: usize) {
+        let Some(store) = self.store.borrow().clone() else { return };
+        let Some(task) = self.task_at(&store, path, line) else { return };
+        let had =
+            store.index().notes.get(path).and_then(|note| note.parsed.tasks.iter().find(|t| t.line == line).and_then(|t| t.id.clone()));
+        match had.map_or_else(|| store.add_task_id(&task), Ok) {
+            Ok(id) => {
+                self.window.clipboard().set_text(&id);
+                self.toasts.add_toast(crate::toast(&format!("Copied the ID {id}.")));
+            }
+            Err(failure) => self.toasts.add_toast(crate::toast(&format!("No ID was added: {failure}."))),
+        }
+        self.redraw_page();
+    }
+
+    /// Blocked by…: picks the task that must be closed before the one at
+    /// [line] of [path], and writes the dependency.
+    fn block_task(&self, path: &str, line: usize) {
+        let Some(store) = self.store.borrow().clone() else { return };
+        let Some(blocked) = self.task_at(&store, path, line) else { return };
+        let (this, writer) = (self.clone(), store.clone());
+        task_edit::pick_task(&self.window, &store, &blocked.clone(), move |blocker| {
+            if let Err(failure) = writer.link_tasks(&blocked, &blocker) {
+                this.toasts.add_toast(crate::toast(&format!("Nothing was written: {failure}.")));
+            }
+            this.redraw_page();
+        });
+    }
+
     /// Ticks a task from a page drawn by the window, not the reader.
     fn toggle_task(&self, path: &str, line: usize, status: char) {
         let Some(store) = self.store.borrow().clone() else { return };
@@ -1137,6 +1268,14 @@ impl Window {
     /// A card dropped on a board column, or moved from its menu. Dropped on
     /// Cancelled, the task is cancelled once the reason is asked for.
     fn move_task(&self, task: &daftar_core::VaultTask, drop: &daftar_core::BoardDrop) {
+        // Dropped on Waiting, the task is put on hold once it says for whom.
+        if let daftar_core::BoardDrop::Waiting(status, None) = drop {
+            let (this, card, status) = (self.clone(), task.clone(), *status);
+            task_edit::ask_waiting(&self.window, &task.task.text, task.task.waiting.as_deref(), move |who| {
+                this.move_task(&card, &daftar_core::BoardDrop::Waiting(status, Some(who)));
+            });
+            return;
+        }
         if let daftar_core::BoardDrop::Status(status, None) = drop
             && task_edit::cancels(task.task.status, *status)
         {
@@ -1168,7 +1307,15 @@ impl Window {
         match tab.showing().as_deref() {
             Some("today") => self.show_today(),
             Some("board") => self.show_board(),
-            Some("reader") => tab.reader.reload(),
+            Some("epics") => self.show_epics(),
+            Some("ready") => self.show_work_list(List::Ready),
+            Some("waiting") => self.show_work_list(List::Waiting),
+            Some("reader") => {
+                tab.reader.reload();
+                if let Some(store) = self.store.borrow().clone() {
+                    tab.epic_panel.show(&store, tab.reader.shown().map(|shown| shown.path).as_deref());
+                }
+            }
             _ => {}
         }
     }
@@ -1225,6 +1372,7 @@ impl Window {
         }
         tab.stack.set_visible_child_name("reader");
         self.show_concept_line(tab, &store, path);
+        tab.epic_panel.show(&store, Some(path));
         self.split.set_show_content(true);
         // A note opens where it was being read, unless a link names a place in it.
         let line = line.or_else(|| anchor.is_none().then(|| self.place(path)).flatten());
@@ -1625,6 +1773,9 @@ impl Window {
         match tab.showing().as_deref() {
             Some("today") => tab.today.show(store, &self.scratchpad_folder()),
             Some("board") => tab.board.show(store.clone()),
+            Some("epics") => tab.epics.show(store.clone()),
+            Some("ready") => tab.ready.show(store),
+            Some("waiting") => tab.waiting.show(store),
             Some("empty") => self.show_home(tab),
             Some("editor") => {
                 if tab.editor.path().is_some_and(|path| changed.contains(&path)) {
@@ -1655,6 +1806,10 @@ impl Window {
                 let touched =
                     changed.contains(&shown.path) || index.resolved_links(&shown.path).values().any(|target| changed.contains(target));
                 drop(index);
+                // An epic's tasks are in any note: its panel follows every change.
+                if touched || tab.epic_panel.widget.is_visible() {
+                    tab.epic_panel.show(store, Some(&shown.path));
+                }
                 if touched {
                     tab.reader.reload();
                     // The line above a concept follows its front matter.
@@ -1673,6 +1828,9 @@ impl Window {
             command("Search the Notes", "Go", "win.search", "Ctrl+Shift+F"),
             command("Today", "Go", "win.today", "Ctrl+1"),
             command("Task Board", "Go", "win.board", "Ctrl+2"),
+            command("Ready", "Go", "win.ready", "Ctrl+4"),
+            command("Waiting", "Go", "win.waiting", "Ctrl+5"),
+            command("Epics", "Go", "win.epics", "Ctrl+6"),
             command("Home", "Go", "win.home", "Ctrl+Shift+D"),
             command("Back", "Go", "win.back", "Ctrl+["),
             command("Forward", "Go", "win.forward", "Ctrl+]"),
@@ -1934,6 +2092,16 @@ impl Window {
             glib::idle_add_local_once(move || board.focus_cards());
         });
         self.window.add_action(&board);
+        let epics = gio::SimpleAction::new("epics", None);
+        let this = self.clone();
+        epics.connect_activate(move |_, _| this.show_epics());
+        self.window.add_action(&epics);
+        for list in [List::Ready, List::Waiting] {
+            let action = gio::SimpleAction::new(list.page(), None);
+            let this = self.clone();
+            action.connect_activate(move |_, _| this.show_work_list(list));
+            self.window.add_action(&action);
+        }
         let today = gio::SimpleAction::new("today", None);
         let this = self.clone();
         today.connect_activate(move |_, _| this.show_today());
@@ -2084,9 +2252,37 @@ fn latin_shortcut_key(key: gtk::gdk::Key, keycode: u32, state: gtk::gdk::Modifie
     crate::neovim_session::latin_key(key, keycode)
 }
 
+/// What a launch's argument opens.
+#[derive(Debug, PartialEq, Eq)]
+enum Launch {
+    Epics,
+    /// A path in the vault, or a note's name.
+    Note(String),
+}
+
+/// What [argument] opens: a note by its path or name, or the Mac's
+/// `daftar://open?path=…` link, whose `epics` is the Epics board.
+fn launched(argument: &str) -> Launch {
+    let Some(query) = argument.strip_prefix("daftar://open?") else { return Launch::Note(argument.to_string()) };
+    let path = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("path="))
+        .and_then(|value| glib::Uri::unescape_string(&value.replace('+', " "), None::<&str>))
+        .map_or_else(String::new, String::from);
+    if path == "epics" { Launch::Epics } else { Launch::Note(path) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_launch_opens_a_note_or_the_epics_board() {
+        assert_eq!(launched("daftar://open?path=epics"), Launch::Epics);
+        assert_eq!(launched("daftar://open?path=Notes%2FIn%20box.md"), Launch::Note("Notes/In box.md".into()));
+        assert_eq!(launched("Notes/Inbox.md"), Launch::Note("Notes/Inbox.md".into()));
+        assert_eq!(launched("epics"), Launch::Note("epics".into()));
+    }
 
     #[test]
     fn words_leave_the_properties_and_marks_out() {

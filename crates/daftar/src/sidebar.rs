@@ -93,7 +93,7 @@ thread_local! {
 const LOGO_SIZE: i32 = 32;
 
 /// The picture of the logo at [file], or `None` when it does not read.
-fn logo(file: &Path) -> Option<gdk::Texture> {
+pub fn logo(file: &Path) -> Option<gdk::Texture> {
     let modified = std::fs::metadata(file).and_then(|m| m.modified()).ok();
     if let Some((at, texture)) = LOGOS.with(|logos| logos.borrow().get(file).cloned())
         && at == modified

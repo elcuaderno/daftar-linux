@@ -11,7 +11,10 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
-use daftar_core::{BoardDrop, Day, Postpone, Recurrence, TaskFields, TaskLine, TaskStatus, TaskStatuses, TaskType, Vault, VaultTask};
+use daftar_core::text::slugs;
+use daftar_core::{
+    BoardDrop, Day, Failure, Postpone, Recurrence, TaskAt, TaskFields, TaskLine, TaskStatus, TaskStatuses, TaskType, Vault, VaultTask,
+};
 
 use crate::store::VaultStore;
 
@@ -88,6 +91,288 @@ pub fn ask_reason(parent: &impl IsA<gtk::Widget>, text: &str, current: Option<&s
     gtk::glib::idle_add_local_once(move || {
         entry.grab_focus();
     });
+}
+
+/// Whether [status] puts a task on hold, which asks who it waits for first.
+pub fn holds(status: char) -> bool {
+    TaskStatuses::current().kind(status) == TaskType::OnHold
+}
+
+/// "Waiting for" (`docs/specs/work-items.md`, 4.3): who owes the next step,
+/// in one line that may be left empty. [done] gets it when it is set;
+/// Escape or "Back" changes nothing.
+pub fn ask_waiting(parent: &impl IsA<gtk::Widget>, text: &str, current: Option<&str>, done: impl Fn(String) + 'static) {
+    let dialog = adw::AlertDialog::builder()
+        .heading("Waiting for")
+        .body(format!(
+            "Who does “{}” wait for? It is kept on the task with its status, and it may be left empty.",
+            crate::today::plain(text)
+        ))
+        .close_response("back")
+        .default_response("set")
+        .build();
+    dialog.add_responses(&[("back", "Back"), ("set", "Set")]);
+    dialog.set_response_appearance("set", adw::ResponseAppearance::Suggested);
+    let entry =
+        gtk::Entry::builder().placeholder_text("A person, a team or a company").text(current.unwrap_or("")).activates_default(true).build();
+    dialog.set_extra_child(Some(&entry));
+    {
+        let entry = entry.clone();
+        dialog.connect_response(None, move |_, response| {
+            if response == "set" {
+                done(entry.text().to_string());
+            }
+        });
+    }
+    dialog.present(Some(parent));
+    // The dialog focuses its buttons as it opens: who is what is typed.
+    gtk::glib::idle_add_local_once(move || {
+        entry.grab_focus();
+    });
+}
+
+/// "Blocked by…": a search over the vault's open tasks by their words and
+/// their note's name; [done] gets the task picked. [except] is the task
+/// that waits, which cannot block itself.
+pub fn pick_task(parent: &impl IsA<gtk::Widget>, store: &VaultStore, except: &TaskAt, done: impl Fn(TaskAt) + 'static) {
+    let work = store.work();
+    let open: Rc<Vec<(TaskAt, String, String)>> = Rc::new(
+        (0..work.tasks().len())
+            .filter(|&i| work.is_open(i))
+            .map(|i| &work.tasks()[i])
+            .filter(|t| !(t.path == except.path && t.task.line == except.line))
+            .map(|t| {
+                let at = TaskAt { path: t.path.clone(), line: t.task.line, text: t.task.text.clone() };
+                let words = slugs::fold(&format!("{} {}", t.task.text, Vault::title(&t.path)));
+                (at, crate::today::plain(&t.task.text), words)
+            })
+            .collect(),
+    );
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(18)
+        .margin_bottom(18)
+        .margin_start(18)
+        .margin_end(18)
+        .build();
+    let search = gtk::SearchEntry::builder().placeholder_text("The task that must be closed first").build();
+    content.append(&search);
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Browse).css_classes(["boxed-list"]).build();
+    content.append(
+        &gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .min_content_height(320)
+            .vexpand(true)
+            .child(&list)
+            .build(),
+    );
+    let dialog = adw::Dialog::builder().title("Blocked by").content_width(560).content_height(480).child(&content).build();
+    let shown: Rc<RefCell<Vec<TaskAt>>> = Rc::new(RefCell::new(Vec::new()));
+    let fill = {
+        let (list, shown) = (list.clone(), shown.clone());
+        move |query: &str| {
+            list.remove_all();
+            let needle = slugs::fold(query.trim());
+            let found: Vec<&(TaskAt, String, String)> = open.iter().filter(|(_, _, words)| words.contains(&needle)).take(PICKED).collect();
+            *shown.borrow_mut() = found.iter().map(|(at, _, _)| at.clone()).collect();
+            for (at, text, _) in found {
+                let row = gtk::Box::builder()
+                    .orientation(gtk::Orientation::Vertical)
+                    .spacing(2)
+                    .margin_top(6)
+                    .margin_bottom(6)
+                    .margin_start(10)
+                    .margin_end(10)
+                    .build();
+                row.append(&gtk::Label::builder().label(text).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build());
+                row.append(
+                    &gtk::Label::builder().label(Vault::title(&at.path)).xalign(0.0).css_classes(["caption", "daftar-note"]).build(),
+                );
+                list.append(&row);
+            }
+            if let Some(first) = list.row_at_index(0) {
+                list.select_row(Some(&first));
+            }
+        }
+    };
+    fill("");
+    let done = Rc::new(done);
+    let pick = {
+        let dialog = dialog.clone();
+        move |at: usize| {
+            let Some(task) = shown.borrow().get(at).cloned() else { return };
+            dialog.close();
+            done(task);
+        }
+    };
+    {
+        let pick = pick.clone();
+        list.connect_row_activated(move |_, row| pick(usize::try_from(row.index()).unwrap_or(usize::MAX)));
+    }
+    {
+        search.connect_activate(move |_| {
+            if let Some(row) = list.selected_row() {
+                pick(usize::try_from(row.index()).unwrap_or(usize::MAX));
+            }
+        });
+    }
+    search.connect_search_changed(move |entry| fill(&entry.text()));
+    dialog.present(Some(parent));
+    search.grab_focus();
+}
+
+/// Tasks the Blocked by picker lists at most; typing narrows them.
+const PICKED: usize = 200;
+
+/// The Epic row: the field, and a menu of the vault's open epics that
+/// writes a link to the one picked. [changed] gets every new value.
+fn epic_field(store: &VaultStore, current: Option<&str>, changed: impl Fn(&str) + 'static) -> gtk::Box {
+    let field = gtk::Box::builder().spacing(6).hexpand(true).build();
+    let entry = gtk::Entry::builder().text(current.unwrap_or("")).placeholder_text("[[The epic's note]]").hexpand(true).build();
+    entry.connect_changed(move |entry| changed(&entry.text()));
+    field.append(&entry);
+    let work = store.work();
+    let epics: Vec<String> = work
+        .epics()
+        .values()
+        .filter(|epic| !epic.closed)
+        .map(|epic| {
+            // The shortest link that names this note: its name, else its path.
+            if store.index().resolve(&epic.name, "").as_deref() == Some(epic.path.as_str()) {
+                format!("[[{}]]", epic.name)
+            } else {
+                format!("[[{}|{}]]", epic.path.trim_end_matches(".md"), epic.name)
+            }
+        })
+        .collect();
+    if epics.is_empty() {
+        return field;
+    }
+    let menu = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+    let choices = gtk::Popover::builder()
+        .child(&gtk::ScrolledWindow::builder().propagate_natural_height(true).max_content_height(360).child(&menu).build())
+        .build();
+    for link in epics {
+        let item = gtk::Button::builder()
+            .child(&gtk::Label::builder().label(crate::today::plain(&link)).xalign(0.0).build())
+            .css_classes(["flat"])
+            .build();
+        let (entry, choices) = (entry.clone(), choices.clone());
+        item.connect_clicked(move |_| {
+            entry.set_text(&link);
+            choices.popdown();
+        });
+        menu.append(&item);
+    }
+    field.append(
+        &gtk::MenuButton::builder().icon_name("view-list-symbolic").popover(&choices).tooltip_text("The vault's open epics").build(),
+    );
+    field
+}
+
+/// The form's ID and Blocked by rows (`docs/specs/work-items.md`, 4.2).
+/// They write at once, each line read again first, and then the form takes
+/// the line as it is on disk, so its own save keeps what they wrote.
+struct WorkRows {
+    store: Rc<VaultStore>,
+    /// The task, as it is on disk.
+    at: TaskAt,
+    fields: Rc<RefCell<TaskFields>>,
+    on_disk: Rc<RefCell<TaskFields>>,
+    refresh: Rc<dyn Fn()>,
+    saved: Rc<dyn Fn(&str)>,
+    error: gtk::Label,
+    id_box: gtk::Box,
+    blocked_box: gtk::Box,
+}
+
+impl WorkRows {
+    fn new(rows: WorkRows) -> Rc<WorkRows> {
+        let rows = Rc::new(rows);
+        rows.draw();
+        rows
+    }
+
+    fn draw(self: &Rc<Self>) {
+        for holder in [&self.id_box, &self.blocked_box] {
+            while let Some(child) = holder.first_child() {
+                holder.remove(&child);
+            }
+        }
+        let now = self.on_disk.borrow().clone();
+        if let Some(id) = now.id() {
+            self.id_box
+                .append(&gtk::Label::builder().label(id).selectable(true).valign(gtk::Align::Center).css_classes(["monospace"]).build());
+            let copy = gtk::Button::builder().label("Copy").valign(gtk::Align::Center).build();
+            let id = id.to_string();
+            copy.connect_clicked(move |button| button.clipboard().set_text(&id));
+            self.id_box.append(&copy);
+        } else {
+            self.id_box.append(&gtk::Label::builder().label("None").valign(gtk::Align::Center).css_classes(["daftar-muted"]).build());
+            let add = gtk::Button::builder().label("Add ID").valign(gtk::Align::Center).build();
+            let this = self.clone();
+            add.connect_clicked(move |_| {
+                let written = this.store.add_task_id(&this.at).map(|_| ());
+                this.wrote(written);
+            });
+            self.id_box.append(&add);
+        }
+        let work = self.store.work();
+        for id in now.depends_on() {
+            let line = gtk::Box::builder().spacing(8).build();
+            line.append(&gtk::Label::builder().label(&id).css_classes(["monospace", "daftar-muted"]).build());
+            let blocker = work.with_id(&id).first().map(|&i| (work.tasks()[i].task.text.clone(), work.is_open(i)));
+            let words = match &blocker {
+                Some((text, _)) => crate::today::plain(text),
+                None => "No task has this ID".to_string(),
+            };
+            let label = gtk::Label::builder().label(&words).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            if !blocker.as_ref().is_some_and(|(_, open)| *open) {
+                label.add_css_class("daftar-muted");
+            }
+            line.append(&label);
+            let remove = gtk::Button::builder()
+                .icon_name("list-remove-symbolic")
+                .css_classes(["flat", "circular"])
+                .tooltip_text("Not blocked by it")
+                .build();
+            let this = self.clone();
+            remove.connect_clicked(move |_| {
+                let written = this.store.unlink_tasks(&this.at, &id);
+                this.wrote(written);
+            });
+            line.append(&remove);
+            self.blocked_box.append(&line);
+        }
+        let add = gtk::Button::builder().label("Add…").halign(gtk::Align::Start).valign(gtk::Align::Center).build();
+        let this = self.clone();
+        add.connect_clicked(move |button| {
+            let picked = this.clone();
+            pick_task(button, &this.store, &this.at, move |blocker| {
+                let written = picked.store.link_tasks(&picked.at, &blocker).map(|_| ());
+                picked.wrote(written);
+            });
+        });
+        self.blocked_box.append(&add);
+    }
+
+    /// After a write: the line read again, its signifiers taken into the
+    /// form, the page under the form drawn again; or why nothing changed.
+    fn wrote(self: &Rc<Self>, written: Result<(), Failure>) {
+        if let Err(failure) = written {
+            self.error.set_label(&format!("Nothing was written: {failure}."));
+            self.error.set_visible(true);
+            return;
+        }
+        if let Ok(now) = read(&self.store, &self.at.path, self.at.line) {
+            self.fields.borrow_mut().other.clone_from(&now.other);
+            *self.on_disk.borrow_mut() = now;
+        }
+        (self.refresh)();
+        (self.saved)(&self.at.path);
+        self.draw();
+    }
 }
 
 const PRIORITIES: [(Option<&str>, &str, &str); 6] = [
@@ -204,7 +489,10 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
     head.append(&titles);
     content.append(&head);
 
-    let dialog = adw::Dialog::builder().title(title).content_width(680).child(&content).build();
+    // A form taller than the window scrolls.
+    let scroller =
+        gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).child(&content).build();
+    let dialog = adw::Dialog::builder().title(title).content_width(680).child(&scroller).build();
     let error = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["t-red", "tint"]).visible(false).build();
     // A new task: ➕ today, and ⏳ `tasks.default_scheduled` days on (docs/specs/more-vault-settings.md).
     let read_now = if new {
@@ -229,6 +517,9 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
         }
     };
     let fields = Rc::new(RefCell::new(before.clone()));
+    // The line as it is on disk now: the form's own writes (an ID, a
+    // dependency) change it while the form is open.
+    let on_disk = Rc::new(RefCell::new(before.clone()));
     let postponable =
         !new && !TaskLine::is_closed(before.status) && (before.due.is_some() || before.scheduled.is_some() || before.start.is_some());
     let save = gtk::Button::builder().label(if new { "Add Task" } else { "Save" }).css_classes(["suggested-action", "pill"]).build();
@@ -238,8 +529,8 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
         Mode::New { path, heading } => (Some(path.clone()).filter(|p| notes.contains(p)), *heading),
         Mode::Edit { .. } => (None, None),
     }));
-    let refresh = {
-        let (fields, before, save, target, subtitle) = (fields.clone(), before.clone(), save.clone(), target.clone(), subtitle);
+    let refresh: Rc<dyn Fn()> = {
+        let (fields, on_disk, save, target, subtitle) = (fields.clone(), on_disk.clone(), save.clone(), target.clone(), subtitle);
         Rc::new(move || {
             let now = fields.borrow();
             let filled = !now.text.trim().is_empty();
@@ -250,7 +541,7 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
                 );
                 save.set_sensitive(filled && note.is_some());
             } else {
-                save.set_sensitive(filled && *now != before);
+                save.set_sensitive(filled && *now != *on_disk.borrow());
             }
         })
     };
@@ -324,6 +615,11 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
         .placeholder_text("Why it is cancelled, or what it waits for")
         .hexpand(true)
         .build();
+    let waiting = gtk::Entry::builder()
+        .text(before.waiting.as_deref().unwrap_or(""))
+        .placeholder_text("Who owes the next step: a person, a team, a company")
+        .hexpand(true)
+        .build();
     let statuses = gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .column_spacing(6)
@@ -346,14 +642,16 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
             .build();
         pill.set_group(group.as_ref());
         group.get_or_insert_with(|| pill.clone());
-        let (fields, refresh, reason, from) = (fields.clone(), refresh.clone(), reason.clone(), before.status);
+        let (fields, refresh, reason, waiting, from) = (fields.clone(), refresh.clone(), reason.clone(), waiting.clone(), before.status);
         pill.connect_toggled(move |pill| {
             if pill.is_active() {
                 fields.borrow_mut().status = symbol;
                 refresh();
-                // Cancelling asks why: the reason is the next thing to type.
+                // Cancelling asks why, and holding asks for whom: that is the next thing to type.
                 if cancels(from, symbol) {
                     reason.grab_focus();
+                } else if holds(symbol) {
+                    waiting.grab_focus();
                 }
             }
         });
@@ -369,6 +667,41 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
         });
     }
     content.append(&row("Reason", &reason));
+    {
+        let (fields, refresh) = (fields.clone(), refresh.clone());
+        waiting.connect_changed(move |entry| {
+            let text = entry.text().trim().to_string();
+            fields.borrow_mut().waiting = Some(text).filter(|t| !t.is_empty());
+            refresh();
+        });
+    }
+    content.append(&row("Waiting for", &waiting));
+    content.append(&row(
+        "Epic",
+        &epic_field(&store, before.epic.as_deref(), {
+            let (fields, refresh) = (fields.clone(), refresh.clone());
+            move |text: &str| {
+                fields.borrow_mut().epic = Some(text.trim().to_string()).filter(|t| !t.is_empty());
+                refresh();
+            }
+        }),
+    ));
+    if !new {
+        let at = TaskAt { path: path.to_string(), line, text: before.text.clone() };
+        let rows = WorkRows::new(WorkRows {
+            store: store.clone(),
+            at,
+            fields: fields.clone(),
+            on_disk: on_disk.clone(),
+            refresh: refresh.clone(),
+            saved: saved.clone(),
+            error: error.clone(),
+            id_box: gtk::Box::builder().spacing(8).build(),
+            blocked_box: gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).hexpand(true).build(),
+        });
+        content.append(&row("ID", &rows.id_box));
+        content.append(&row("Blocked by", &rows.blocked_box));
+    }
 
     let priorities = gtk::Box::builder().spacing(6).build();
     let mut group: Option<gtk::ToggleButton> = None;
@@ -480,7 +813,7 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
                 }
                 return;
             }
-            if store.edit_task(&path, line, &before, &now) == Ok(()) {
+            if store.edit_task(&path, line, &on_disk.borrow(), &now) == Ok(()) {
                 dialog.close();
                 saved(&path);
             } else {

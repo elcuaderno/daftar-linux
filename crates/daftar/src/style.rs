@@ -106,6 +106,7 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-picker-day.holiday .daftar-picker-dot { color: @daftar_red; }\n\
          .daftar-picker-day.selected .daftar-picker-dot { color: @daftar_on_accent; }\n\
          .daftar-task { padding: 2px 0; }\n\
+         button.daftar-blocked { padding: 0 4px; min-height: 0; font-weight: bold; }\n\
          .daftar-task button.flat { padding: 2px 4px; }\n\
          .daftar-meeting { padding: 3px 0; }\n\
          .daftar-meeting .meeting-bar { border-radius: 2px; min-height: 18px; }\n\

@@ -10,10 +10,10 @@ use chrono::{DateTime, Local, Utc};
 
 use adw::prelude::*;
 
-use daftar_core::text::direction;
 use daftar_core::{CalendarWeek, Day, JobKeys, JobSearch, Meeting, Vault, VaultTask};
 
 use crate::store::VaultStore;
+use crate::task_rows::{self, RowActions};
 
 /// Open tasks by the day they belong to: due, else scheduled.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -52,16 +52,10 @@ impl TaskGroups {
     }
 }
 
-type Open = dyn Fn(&str, usize);
-type Toggle = dyn Fn(&str, usize, char);
-type Edit = dyn Fn(&str, usize);
-
 pub struct Today {
     pub widget: gtk::ScrolledWindow,
     content: gtk::Box,
-    open: Box<Open>,
-    toggle: Box<Toggle>,
-    edit: Box<Edit>,
+    actions: RowActions,
 }
 
 impl Today {
@@ -83,7 +77,8 @@ impl Today {
         let clamp = adw::Clamp::builder().maximum_size(760).child(&content).build();
         let widget =
             gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).css_classes(["daftar-page"]).build();
-        Rc::new(Today { widget, content, open: Box::new(open), toggle: Box::new(toggle), edit: Box::new(edit) })
+        let actions = RowActions { open: Rc::new(open), toggle: Rc::new(toggle), edit: Rc::new(edit) };
+        Rc::new(Today { widget, content, actions })
     }
 
     /// Draws the page again from the index; [scratchpad] is the folder of
@@ -94,6 +89,7 @@ impl Today {
         }
         let today = Day::today();
         let groups = TaskGroups::new(store.listed_tasks(), today, 7);
+        let work = Rc::new(store.work());
         // The day before too: a meeting over midnight is listed on its first day.
         let days = store.calendar_days(today.adding_days(-1), 3);
         let day = days.iter().find(|d| d.day == today);
@@ -131,6 +127,19 @@ impl Today {
         if !groups.upcoming.is_empty() {
             chip(format!("{} this week", groups.upcoming.len()), "x-office-calendar-symbolic", "t-aqua");
         }
+        // The Ready and Waiting lists, beside Today, a click away.
+        let ready: usize = work.ready(today).iter().map(|group| group.tasks.len()).sum();
+        let waiting: usize = work.waiting().iter().map(|group| group.tasks.len()).sum();
+        for (text, icon, tint, action) in [
+            (format!("{ready} ready"), "media-playback-start-symbolic", "t-green", "win.ready"),
+            (format!("{waiting} waiting"), "avatar-default-symbolic", "t-yellow", "win.waiting"),
+        ] {
+            let row = gtk::Box::builder().spacing(6).build();
+            row.append(&gtk::Image::from_icon_name(icon));
+            row.append(&gtk::Label::new(Some(&text)));
+            let button = gtk::Button::builder().child(&row).css_classes(["daftar-chip", tint]).action_name(action).build();
+            chips.insert(&button, -1);
+        }
         head.append(&chips);
         self.content.append(&head);
         if let Some(card) = self.timeline(&days, day.is_some(), store, today) {
@@ -152,7 +161,7 @@ impl Today {
                             .tooltip_text(format!("{company}: {path}"))
                             .build();
                         let this = self.clone();
-                        button.connect_clicked(move |_| (this.open)(&path, 0));
+                        button.connect_clicked(move |_| (this.actions.open)(&path, 0));
                         button
                     });
                     meetings_card.append(&meeting_row(meeting, now, prep.as_ref()));
@@ -186,7 +195,7 @@ impl Today {
             any = true;
             let card = card(title, icon, tint, Some(tasks.len()));
             for task in tasks.iter().take(SHOWN) {
-                card.append(&self.task_row(task, tint));
+                card.append(&task_rows::row(&self.actions, &work, task, tint, true));
             }
             // A long list shows its first tasks; the rest on asking.
             if tasks.len() > SHOWN {
@@ -196,12 +205,12 @@ impl Today {
                     .css_classes(["flat", "caption"])
                     .halign(gtk::Align::Start)
                     .build();
-                let (this, card_box, tint) = (self.clone(), card.downgrade(), tint.to_string());
+                let (actions, work, card_box, tint) = (self.actions.clone(), work.clone(), card.downgrade(), tint.to_string());
                 more.connect_clicked(move |button| {
                     let Some(card_box) = card_box.upgrade() else { return };
                     card_box.remove(button);
                     for task in &rest {
-                        card_box.append(&this.task_row(task, &tint));
+                        card_box.append(&task_rows::row(&actions, &work, task, &tint, true));
                     }
                 });
                 card.append(&more);
@@ -233,16 +242,7 @@ impl Today {
             return None;
         }
         let card = card("Timeline", "preferences-system-time-symbolic", "t-blue", None);
-        let actions = crate::timeline_view::Actions {
-            open: {
-                let this = self.clone();
-                Rc::new(move |path: &str, line: usize| (this.open)(path, line))
-            },
-            toggle: {
-                let this = self.clone();
-                Rc::new(move |path: &str, line: usize, status: char| (this.toggle)(path, line, status))
-            },
-        };
+        let actions = crate::timeline_view::Actions { open: self.actions.open.clone(), toggle: self.actions.toggle.clone() };
         card.append(&crate::timeline_view::view(&timeline, &actions));
         Some(card)
     }
@@ -279,7 +279,7 @@ impl Today {
                 Some(path) => {
                     let button = gtk::Button::builder().child(&row).css_classes(["flat"]).tooltip_text(&path).build();
                     let this = self.clone();
-                    button.connect_clicked(move |_| (this.open)(&path, 0));
+                    button.connect_clicked(move |_| (this.actions.open)(&path, 0));
                     card.append(&button);
                 }
                 None => card.append(&row),
@@ -341,129 +341,11 @@ impl Today {
                 );
                 let button = gtk::Button::builder().child(&row).css_classes(["flat"]).build();
                 let (this, path) = (self.clone(), path.clone());
-                button.connect_clicked(move |_| (this.open)(&path, 0));
+                button.connect_clicked(move |_| (this.actions.open)(&path, 0));
                 review.append(&button);
             }
         }
         review
-    }
-
-    fn task_row(self: &Rc<Self>, task: &VaultTask, tint: &str) -> gtk::Box {
-        let t = &task.task;
-        let row = gtk::Box::builder().spacing(8).css_classes(["daftar-task", tint]).build();
-        let check = gtk::CheckButton::builder().valign(gtk::Align::Start).tooltip_text("Complete").build();
-        // The phone's squares: open, and in progress half filled.
-        check.set_inconsistent(daftar_core::TaskState::new(t.status) == daftar_core::TaskType::InProgress);
-        {
-            let (this, path, line, status) = (self.clone(), task.path.clone(), t.line, t.status);
-            check.connect_toggled(move |_| (this.toggle)(&path, line, status));
-        }
-        row.append(&check);
-
-        let text = plain(&t.text);
-        let rtl = direction::starts_rtl(&text);
-        let lines = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-        lines.append(
-            &gtk::Label::builder()
-                .label(&text)
-                .wrap(true)
-                .lines(2)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .xalign(if rtl { 1.0 } else { 0.0 })
-                .build(),
-        );
-        if let Some(reason) = &t.reason {
-            lines.append(&crate::task_edit::reason_label(reason, rtl));
-        }
-        // A Persian task's note and dates stand under it, on the right.
-        let meta =
-            gtk::Box::builder().spacing(6).css_classes(["caption"]).halign(if rtl { gtk::Align::End } else { gtk::Align::Start }).build();
-        if let Some(badge) = crate::task_edit::status_badge(t.status) {
-            meta.append(&badge);
-        }
-        meta.append(&gtk::Label::builder().label(Vault::title(&task.path)).css_classes(["daftar-note"]).build());
-        if !t.section.is_empty() {
-            meta.append(
-                &gtk::Label::builder()
-                    .label(format!("› {}", t.section))
-                    .ellipsize(gtk::pango::EllipsizeMode::End)
-                    .css_classes(["daftar-muted"])
-                    .build(),
-            );
-        }
-        if let Some(day) = t.day() {
-            let mark = if t.due.is_some() { "📅" } else { "⏳" };
-            meta.append(&gtk::Label::builder().label(format!("{mark} {day}")).css_classes(["daftar-day", tint]).build());
-        }
-        if let Some((mark, tint)) = t.priority.as_deref().and_then(priority) {
-            meta.append(&gtk::Label::builder().label(mark).css_classes([tint, "tint"]).build());
-        }
-        lines.append(&meta);
-        let button = gtk::Button::builder().child(&lines).css_classes(["flat"]).hexpand(true).build();
-        {
-            let (this, path, line) = (self.clone(), task.path.clone(), t.line);
-            button.connect_clicked(move |_| (this.open)(&path, line));
-        }
-        row.append(&button);
-        // The Tasks plugin's Postpone, one click away, as on the Mac.
-        if daftar_core::TaskLine::can_postpone(t) {
-            let button = gtk::MenuButton::builder()
-                .icon_name("alarm-symbolic")
-                .valign(gtk::Align::Center)
-                .css_classes(["flat", "circular"])
-                .tooltip_text("Postpone")
-                .build();
-            // The menu is made when it first opens.
-            let (path, line) = (task.path.clone(), t.line);
-            button.set_create_popup_func(move |button| {
-                if button.menu_model().is_some() {
-                    return;
-                }
-                let amounts = gtk::gio::Menu::new();
-                for amount in daftar_core::Postpone::ALL {
-                    let item = gtk::gio::MenuItem::new(Some(&format!("Postpone by {}", amount.title())), None);
-                    let target = format!("{path}\t{line}\t{}", amount.name());
-                    item.set_action_and_target_value(Some("win.postpone"), Some(&target.to_variant()));
-                    amounts.append_item(&item);
-                }
-                button.set_menu_model(Some(&amounts));
-            });
-            row.append(&button);
-        }
-        let menu = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
-        {
-            let (this, path, line) = (self.clone(), task.path.clone(), t.line);
-            menu.connect_pressed(move |gesture, _, _, _| {
-                gesture.set_state(gtk::EventSequenceState::Claimed);
-                (this.edit)(&path, line);
-            });
-        }
-        row.add_controller(menu);
-        // From the keyboard, on a focused task: x ticks it, p postpones it a day.
-        let keys = gtk::EventControllerKey::new();
-        {
-            let (this, path, line, status, postponable) =
-                (self.clone(), task.path.clone(), t.line, t.status, daftar_core::TaskLine::can_postpone(t));
-            keys.connect_key_pressed(move |controller, key, _, state| {
-                if !state.is_empty() && state != gtk::gdk::ModifierType::SHIFT_MASK {
-                    return gtk::glib::Propagation::Proceed;
-                }
-                match key {
-                    gtk::gdk::Key::x => (this.toggle)(&path, line, status),
-                    gtk::gdk::Key::p if postponable => {
-                        let target = format!("{path}\t{line}\t{}", daftar_core::Postpone::Day.name());
-                        if let Some(widget) = controller.widget() {
-                            let _ = widget.activate_action("win.postpone", Some(&target.to_variant()));
-                        }
-                    }
-                    _ => return gtk::glib::Propagation::Proceed,
-                }
-                gtk::glib::Propagation::Stop
-            });
-        }
-        row.add_controller(keys);
-        row.set_tooltip_text(Some("x ticks it, p postpones it a day"));
-        row
     }
 }
 
@@ -473,7 +355,7 @@ const SHOWN: usize = 50;
 /// How far ahead the holidays card looks.
 const HOLIDAY_DAYS: i64 = 45;
 
-fn muted(text: &str) -> gtk::Label {
+pub fn muted(text: &str) -> gtk::Label {
     gtk::Label::builder().label(text).xalign(0.0).wrap(true).css_classes(["daftar-muted"]).build()
 }
 
@@ -588,7 +470,7 @@ fn joinable(url: &str) -> bool {
 }
 
 /// A rounded group in its own color: a tinted icon, the title and a count.
-fn card(title: &str, icon: &str, tint: &str, count: Option<usize>) -> gtk::Box {
+pub fn card(title: &str, icon: &str, tint: &str, count: Option<usize>) -> gtk::Box {
     let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).css_classes(["daftar-card", tint]).build();
     let head = gtk::Box::builder().spacing(10).build();
     head.append(&gtk::Image::builder().icon_name(icon).css_classes(["card-icon"]).build());

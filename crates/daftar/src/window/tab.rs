@@ -1,8 +1,9 @@
 //! One tab of a window, as each of the Mac's window tabs has: one note
 //! pane, or two side by side after Split Right (the Mac's `NotePane`s).
-//! Each pane has its own reader, editor, Today, board and home page, its
-//! history and its title; the commands act on the tab's focused pane. The
-//! sidebar, git, the inspector and the terminal are the window's.
+//! Each pane has its own reader, editor, Today, Ready, Waiting, board, Epics
+//! board and home page, its history and its title; the commands act on the
+//! tab's focused pane. The sidebar, git, the inspector and the terminal are
+//! the window's.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -11,9 +12,12 @@ use gtk::prelude::*;
 
 use crate::board::Board;
 use crate::editor::Editor;
+use crate::epic_panel::EpicPanel;
+use crate::epics::Epics;
 use crate::home::HomePage;
 use crate::reader::Reader;
 use crate::today::Today;
+use crate::work_lists::WorkList;
 
 /// A tab of the bar: its panes side by side in [paned], the bar's page
 /// child, and the one the commands act on.
@@ -51,7 +55,7 @@ impl Group {
 /// A note pane: one side of a tab.
 pub(crate) struct Tab {
     /// The pane's pages: `empty` (home), `loading`, `reader`, `today`,
-    /// `board`, `editor` and `choose`.
+    /// `ready`, `waiting`, `board`, `epics`, `editor` and `choose`.
     pub stack: gtk::Stack,
     pub reader: Reader,
     /// The one line above a deprecated or stale concept's text, and
@@ -59,17 +63,22 @@ pub(crate) struct Tab {
     pub concept_line: adw::Banner,
     /// The note a deprecated concept was replaced by, which the line opens.
     pub replaced_by: RefCell<Option<String>>,
+    /// An epic's status, progress and open tasks, above its note.
+    pub epic_panel: EpicPanel,
     pub editor: Rc<Editor>,
     pub today: Rc<Today>,
     pub board: Rc<Board>,
+    pub epics: Rc<Epics>,
+    pub ready: Rc<WorkList>,
+    pub waiting: Rc<WorkList>,
     pub home: Rc<HomePage>,
     /// Where Back and Forward go, the nearest last.
     pub back: RefCell<Vec<String>>,
     pub forward: RefCell<Vec<String>>,
     /// The title and the subtitle the header shows while the pane has the focus.
     pub title: RefCell<(String, String)>,
-    /// The note the title's breadcrumb is the path of; none on home, Today
-    /// and the board.
+    /// The note the title's breadcrumb is the path of; none on home, Today,
+    /// the lists and the boards.
     pub crumb: RefCell<Option<String>>,
     /// The tab the pane is in.
     pub group: Rc<Group>,
@@ -106,7 +115,7 @@ impl Tab {
     }
 
     /// The note the side panels and the graph are about: the one on screen;
-    /// Today and the board keep the note read before them; home has none.
+    /// Today, the lists and the boards keep the note read before them; home has none.
     pub fn note_in_view(&self) -> Option<String> {
         self.current()
             .or_else(|| (self.showing().as_deref() != Some("empty")).then(|| self.reader.shown().map(|shown| shown.path)).flatten())
