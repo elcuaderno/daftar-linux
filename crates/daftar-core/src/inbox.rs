@@ -34,9 +34,46 @@ pub struct InboxItem {
     pub text: String,
 }
 
+impl InboxItem {
+    /// Its words as the Inbox page shows them on one line: every line
+    /// trimmed and without its list mark, `Call the bank about the card`.
+    pub fn shown(&self) -> String {
+        let unmarked = |line: &str| -> String {
+            let line = line.trim();
+            for mark in ["- ", "* ", "+ "] {
+                if let Some(rest) = line.strip_prefix(mark) {
+                    return rest.trim().to_string();
+                }
+            }
+            let digits = line.chars().take_while(char::is_ascii_digit).count();
+            match line[digits..].strip_prefix(". ").or_else(|| line[digits..].strip_prefix(") ")) {
+                Some(rest) if digits > 0 => rest.trim().to_string(),
+                _ => line.to_string(),
+            }
+        };
+        self.lines.iter().map(|line| unmarked(line)).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
+    }
+}
+
 pub struct Inbox;
 
 impl Inbox {
+    /// The items of [text] as the Inbox page lists them
+    /// (`docs/specs/redesign.md`, section 3.4): by the heading they are
+    /// under, the last heading of the note first, and in the note's order
+    /// under each.
+    pub fn grouped(text: &str) -> Vec<(Option<String>, Vec<InboxItem>)> {
+        let mut groups: Vec<(Option<String>, Vec<InboxItem>)> = Vec::new();
+        for item in Self::items(text) {
+            match groups.last_mut() {
+                Some((heading, items)) if *heading == item.heading => items.push(item),
+                _ => groups.push((item.heading.clone(), vec![item])),
+            }
+        }
+        groups.reverse();
+        groups
+    }
+
     /// The inbox note when the settings name none (`scratchpad.note`).
     pub const NOTE: &'static str = "Scratchpad.md";
 
@@ -407,5 +444,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// docs/specs/redesign.md, case 14: the page lists the items under their
+    /// heading, and each opens the note at its first line.
+    #[test]
+    fn the_inbox_lists_its_items_and_opens_the_note() {
+        let text = "## 2026-11-30\n\n- Call the bank\n    - about the card\n- Book the dentist\n\nA loose paragraph.\n\n## 2026-12-01\n";
+        let groups = Inbox::grouped(text);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].0.as_deref(), Some("2026-11-30"));
+        let texts: Vec<String> = groups[0].1.iter().map(InboxItem::shown).collect();
+        assert_eq!(texts, ["Call the bank about the card", "Book the dentist", "A loose paragraph."]);
+        assert_eq!(groups[0].1[1].line, 4);
+        let two = Inbox::grouped("## A\n\n- one\n\n## B\n\n- two\n");
+        assert_eq!(two.iter().map(|(h, _)| h.clone().unwrap()).collect::<Vec<_>>(), ["B", "A"]);
     }
 }
