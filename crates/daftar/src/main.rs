@@ -64,6 +64,23 @@ pub fn toast(text: &str) -> adw::Toast {
     adw::Toast::builder().title(text).use_markup(false).build()
 }
 
+/// Runs [action] of the Daftar already running, and answers whether one was:
+/// [app] is then remote, and this process has nothing more to do.
+fn hand_over(
+    app: &(impl IsA<gtk::gio::Application> + IsA<gtk::gio::ActionGroup>),
+    action: &str,
+    parameter: Option<&glib::Variant>,
+) -> bool {
+    if app.register(gtk::gio::Cancellable::NONE).is_err() || !app.is_remote() {
+        return false;
+    }
+    app.activate_action(action, parameter);
+    if let Some(connection) = app.dbus_connection() {
+        let _ = connection.flush_sync(gtk::gio::Cancellable::NONE);
+    }
+    true
+}
+
 fn main() -> glib::ExitCode {
     // `daftar Notes/Inbox.md`, or `daftar Inbox`, opens that note, as
     // `daftar://open?path=` does on the Mac: for a keybinding in the
@@ -77,23 +94,33 @@ fn main() -> glib::ExitCode {
     let open = open.filter(|_| !capture);
     let app = adw::Application::builder().application_id(APP_ID).build();
     let capture_first = std::cell::Cell::new(capture);
+    // The launch's note or link is the first window's only: a later launch
+    // hands its own over through `app.launch`.
+    let first_open = std::cell::RefCell::new(open.clone());
     app.connect_activate(move |app| {
         if capture_first.replace(false) {
             style::install();
             capture::toggle(app);
             return;
         }
-        window::Window::present(app, open.clone());
+        window::Window::present(app, first_open.take());
     });
     let capture_action = gtk::gio::SimpleAction::new("capture", None);
     let handle = app.clone();
     capture_action.connect_activate(move |_, _| capture::toggle(&handle));
     app.add_action(&capture_action);
-    if capture && app.register(gtk::gio::Cancellable::NONE).is_ok() && app.is_remote() {
-        app.activate_action("capture", None);
-        if let Some(connection) = app.dbus_connection() {
-            let _ = connection.flush_sync(gtk::gio::Cancellable::NONE);
-        }
+    // `daftar 'daftar://open?path=epics'` or `daftar Inbox` while Daftar
+    // runs: the running app opens it, as a launch with no Daftar running would.
+    let launch = gtk::gio::SimpleAction::new("launch", Some(glib::VariantTy::STRING));
+    let handle = app.clone();
+    launch.connect_activate(move |_, target| window::Window::present(&handle, target.and_then(glib::Variant::get::<String>)));
+    app.add_action(&launch);
+    let handed = if capture {
+        hand_over(&app, "capture", None)
+    } else {
+        open.as_ref().is_some_and(|open| hand_over(&app, "launch", Some(&open.to_variant())))
+    };
+    if handed {
         return glib::ExitCode::SUCCESS;
     }
     app.set_accels_for_action("win.history", &["<Ctrl><Alt>y"]);
@@ -193,4 +220,55 @@ fn main() -> glib::ExitCode {
     app.add_action(&new_window);
     app.set_accels_for_action("app.new-window", &["<Ctrl><Alt>n"]);
     app.run_with_args(&[program])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    const TEST_ID: &str = "me.parham1995.notes.HandOverTest";
+
+    /// A second launch hands its argument to the Daftar that runs, which
+    /// opens it: a keybinding's `daftar 'daftar://open?path=epics'` works
+    /// at any time. Needs a session bus: `dbus-run-session -- cargo test -p
+    /// daftar -- --ignored --exact tests::a_launch_is_handed_to_the_running_app`.
+    #[test]
+    #[ignore = "needs a session bus"]
+    fn a_launch_is_handed_to_the_running_app() {
+        let app = gtk::gio::Application::new(Some(TEST_ID), gtk::gio::ApplicationFlags::empty());
+        if let Ok(argument) = std::env::var("DAFTAR_HAND_OVER") {
+            // The second launch, in a process of its own.
+            assert!(hand_over(&app, "launch", Some(&argument.to_variant())));
+            return;
+        }
+        let got: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let launch = gtk::gio::SimpleAction::new("launch", Some(glib::VariantTy::STRING));
+        let seen = got.clone();
+        launch.connect_activate(move |_, target| *seen.borrow_mut() = target.and_then(glib::Variant::get::<String>));
+        app.add_action(&launch);
+        // The first launch has no one to hand over to.
+        assert!(!hand_over(&app, "launch", None));
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "tests::a_launch_is_handed_to_the_running_app"])
+            .env("DAFTAR_HAND_OVER", "daftar://open?path=epics")
+            .spawn()
+            .unwrap();
+        let context = glib::MainContext::default();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut status = None;
+        while (got.borrow().is_none() || status.is_none()) && Instant::now() < deadline {
+            context.iteration(false);
+            status = status.or_else(|| child.try_wait().unwrap());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if status.is_none() {
+            let _ = child.kill();
+        }
+        let status = child.wait().unwrap();
+        assert!(status.success(), "{status:?}");
+        assert_eq!(got.borrow().as_deref(), Some("daftar://open?path=epics"));
+    }
 }
