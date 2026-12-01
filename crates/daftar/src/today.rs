@@ -144,7 +144,13 @@ impl Today {
                 TodaySection::InProgress => {
                     Some(self.list_card("In progress", "content-loading-symbolic", &groups.in_progress, "t-purple", &work).upcast())
                 }
-                TodaySection::Slipped => Some(self.list_card("Slipped", "edit-undo-symbolic", &groups.slipped, "t-yellow", &work).upcast()),
+                TodaySection::Slipped => {
+                    let card = card("Slipped", "edit-undo-symbolic", "t-yellow", Some(groups.slipped.len()));
+                    let rows =
+                        groups.slipped.iter().map(|task| task_rows::slipped_row(&self.actions, &work, task, "t-yellow").upcast()).collect();
+                    append_some(&card, rows, SHOWN);
+                    Some(card.upcast())
+                }
                 TodaySection::Waiting => {
                     let waiting: Vec<VaultTask> = groups.waiting.iter().flat_map(|(_, tasks)| tasks.iter().cloned()).collect();
                     Some(self.list_card("Waiting", "avatar-default-symbolic", &waiting, "t-yellow", &work).upcast())
@@ -369,7 +375,7 @@ impl Today {
             let slipped = gtk::Expander::builder().label(format!("Slipped · {}", groups.slipped.len())).expanded(true).build();
             let rows = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
             let list: Vec<gtk::Widget> =
-                groups.slipped.iter().map(|task| task_rows::row(&self.actions, work, task, "t-yellow", true).upcast()).collect();
+                groups.slipped.iter().map(|task| task_rows::slipped_row(&self.actions, work, task, "t-yellow").upcast()).collect();
             append_some(&rows, list, GROUP_SHOWN);
             slipped.set_child(Some(&rows));
             card.append(&slipped);

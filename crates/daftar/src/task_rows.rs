@@ -2,7 +2,8 @@
 //! its box, its text with the reason and what holds it (who it waits for,
 //! the task that blocks it, its epic), its note, section and day, and its
 //! Postpone menu. A box ticks it, its text opens its note at its line, a
-//! right click edits it; on a focused row `x` ticks and `p` postpones a day.
+//! right click edits it; on a focused row `x` ticks and `p` postpones a day,
+//! and on a slipped row of Today `t` moves it to today.
 
 use adw::prelude::*;
 
@@ -76,6 +77,21 @@ pub fn work_marks(work: &WorkItems, task: &VaultTask, show_epic: bool, open: &At
 /// A task's row: [tint] colors its box and its day; [show_epic] adds its
 /// epic's chip.
 pub fn row(actions: &RowActions, work: &WorkItems, task: &VaultTask, tint: &str, show_epic: bool) -> gtk::Box {
+    row_with(actions, work, task, tint, show_epic, false)
+}
+
+/// A slipped task's row on Today: its menu and the key `t` also offer
+/// Move to Today, which sets its `⏳` to today (`docs/specs/redesign.md`, 7.3).
+pub fn slipped_row(actions: &RowActions, work: &WorkItems, task: &VaultTask, tint: &str) -> gtk::Box {
+    row_with(actions, work, task, tint, true, true)
+}
+
+/// The target of `win.move-to-today`: the task's note, a tab and its line.
+pub fn today_target(path: &str, line: usize) -> String {
+    format!("{path}\t{line}")
+}
+
+fn row_with(actions: &RowActions, work: &WorkItems, task: &VaultTask, tint: &str, show_epic: bool, slipped: bool) -> gtk::Box {
     let t = &task.task;
     let row = gtk::Box::builder().spacing(8).css_classes(["daftar-task", tint]).build();
     let check = gtk::CheckButton::builder().valign(gtk::Align::Start).tooltip_text("Complete").build();
@@ -155,6 +171,11 @@ pub fn row(actions: &RowActions, work: &WorkItems, task: &VaultTask, tint: &str,
                 return;
             }
             let amounts = gtk::gio::Menu::new();
+            if slipped {
+                let item = gtk::gio::MenuItem::new(Some("Move to Today"), None);
+                item.set_action_and_target_value(Some("win.move-to-today"), Some(&today_target(&path, line).to_variant()));
+                amounts.append_item(&item);
+            }
             for amount in daftar_core::Postpone::ALL {
                 let item = gtk::gio::MenuItem::new(Some(&format!("Postpone by {}", amount.title())), None);
                 let target = format!("{path}\t{line}\t{}", amount.name());
@@ -191,12 +212,21 @@ pub fn row(actions: &RowActions, work: &WorkItems, task: &VaultTask, tint: &str,
                         let _ = widget.activate_action("win.postpone", Some(&target.to_variant()));
                     }
                 }
+                gtk::gdk::Key::t | gtk::gdk::Key::T if slipped => {
+                    if let Some(widget) = controller.widget() {
+                        let _ = widget.activate_action("win.move-to-today", Some(&today_target(&path, line).to_variant()));
+                    }
+                }
                 _ => return gtk::glib::Propagation::Proceed,
             }
             gtk::glib::Propagation::Stop
         });
     }
     row.add_controller(keys);
-    row.set_tooltip_text(Some("x ticks it, p postpones it a day"));
+    row.set_tooltip_text(Some(if slipped {
+        "x ticks it, p postpones it a day, t moves it to today"
+    } else {
+        "x ticks it, p postpones it a day"
+    }));
     row
 }

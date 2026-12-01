@@ -143,10 +143,14 @@ impl EditUndo {
         }
         if let What::Drop(drop) = what {
             match drop {
-                Drop::Postpone(_) => {
-                    let day = now
-                        .and_then(|f| f.due.clone().or_else(|| f.scheduled.clone()).or_else(|| f.start.clone()))
-                        .and_then(|d| Day::parse(&d));
+                Drop::Postpone(_) | Drop::Scheduled(_) => {
+                    // Move to Today names the day it set; a postpone, the day the task has now.
+                    let day = match drop {
+                        Drop::Scheduled(day) => Day::parse(day),
+                        _ => now
+                            .and_then(|f| f.due.clone().or_else(|| f.scheduled.clone()).or_else(|| f.start.clone()))
+                            .and_then(|d| Day::parse(&d)),
+                    };
                     let verb =
                         day.map_or_else(|| "Postponed".to_string(), |day| format!("Postponed to {}", relative_label(day, today, false)));
                     return (said(&verb), "Postpone Task".into());
@@ -558,6 +562,8 @@ mod tests {
         let drop = Drop::Status('/', None);
         assert_eq!(label(What::Drop(drop.clone()), moved(drop), &defaults), pair("In Progress: Book the train", "Change Status"));
         let drop = Drop::Postpone(Postpone::TwoDays);
+        assert_eq!(label(What::Drop(drop.clone()), moved(drop), &defaults), pair("Postponed to Wed: Book the train", "Postpone Task"));
+        let drop = Drop::Scheduled("2026-10-28".into());
         assert_eq!(label(What::Drop(drop.clone()), moved(drop), &defaults), pair("Postponed to Wed: Book the train", "Postpone Task"));
         let drop = Drop::Due(Some("2026-10-27".into()));
         assert_eq!(label(What::Drop(drop.clone()), moved(drop), &defaults), pair("Moved to tomorrow: Book the train", "Move Task"));

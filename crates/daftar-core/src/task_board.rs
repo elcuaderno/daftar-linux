@@ -44,6 +44,9 @@ pub enum Drop {
     Due(Option<String>),
     /// The Tasks plugin's Postpone: see `TaskLine::postponed`.
     Postpone(Postpone),
+    /// The scheduled day `⏳`, as Move to Today sets it on a slipped task
+    /// (`docs/specs/redesign.md`, 7.3).
+    Scheduled(String),
 }
 
 /// How far the Tasks plugin's Postpone menu moves a task.
@@ -263,6 +266,12 @@ impl TaskBoard {
                 fields.due.clone_from(day);
             }
             Drop::Postpone(amount) => fields = TaskLine::postponed(&fields, *amount, today)?,
+            Drop::Scheduled(day) => {
+                if fields.scheduled.as_ref() == Some(day) || TaskLine::is_closed(fields.status) {
+                    return None;
+                }
+                fields.scheduled = Some(day.clone());
+            }
         }
         TaskLine::edited(raw, &fields).map(|line| vec![line])
     }
@@ -481,5 +490,17 @@ mod tests {
         assert_eq!(postponed("- [x] Done 📅 2026-10-30 ✅ 2026-10-25", Postpone::Day), None);
         assert_eq!(postponed("- [-] Dropped 📅 2026-10-30", Postpone::Day), None);
         assert_eq!(postponed("- [ ] Bad date 📅 2026-13-40", Postpone::Day), None);
+    }
+
+    /// docs/specs/redesign.md, 7.3: Move to Today sets a slipped task's
+    /// `⏳` to today and leaves the rest of its line as it was.
+    #[test]
+    fn move_to_today_sets_the_scheduled_day() {
+        let today = Day::new(2026, 10, 26).unwrap();
+        let moved = |raw: &str| TaskBoard::moved(raw, &Drop::Scheduled(today.to_string()), today).and_then(|l| l.into_iter().next());
+        assert_eq!(moved("- [ ] Plan ⏳ 2026-10-20 #work").as_deref(), Some("- [ ] Plan #work ⏳ 2026-10-26"));
+        assert_eq!(moved("- [ ] No date").as_deref(), Some("- [ ] No date ⏳ 2026-10-26"));
+        assert_eq!(moved("- [ ] Already ⏳ 2026-10-26"), None);
+        assert_eq!(moved("- [x] Done ⏳ 2026-10-20 ✅ 2026-10-25"), None);
     }
 }

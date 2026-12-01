@@ -117,7 +117,7 @@ pub struct Window {
 
 /// The actions that write a file of the vault, which a read-only vault
 /// turns off.
-const WRITING_ACTIONS: [&str; 26] = [
+const WRITING_ACTIONS: [&str; 27] = [
     "mark-verified",
     "edit",
     "save",
@@ -139,6 +139,7 @@ const WRITING_ACTIONS: [&str; 26] = [
     "replace-in-folder",
     "replace-in-vault",
     "postpone",
+    "move-to-today",
     "extract",
     "neovide",
     "bookmark",

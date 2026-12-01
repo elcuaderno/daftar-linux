@@ -107,6 +107,16 @@ impl Window {
             }
         });
         self.window.add_action(&postpone);
+        // `path`, a tab and the line from 0: a slipped task's Move to Today.
+        let to_today = gio::SimpleAction::new("move-to-today", Some(glib::VariantTy::STRING));
+        let this = self.clone();
+        to_today.connect_activate(move |_, target| {
+            let Some(target) = target.and_then(glib::Variant::get::<String>) else { return };
+            if let Some((path, Some(line))) = target.split_once('\t').map(|(path, line)| (path, line.parse::<usize>().ok())) {
+                this.move_to_today(path, line);
+            }
+        });
+        self.window.add_action(&to_today);
         // A path, or "" for every note in the list.
         let mark_read = gio::SimpleAction::new("mark-read", Some(glib::VariantTy::STRING));
         let this = self.clone();
@@ -329,6 +339,17 @@ impl Window {
         let task = store.index().tasks().into_iter().find(|t| t.path == path && t.task.line == line);
         match task {
             Some(task) => self.move_task(&task, &BoardDrop::Postpone(amount)),
+            None => self.toasts.add_toast(crate::toast("The task is not on that line any more.")),
+        }
+    }
+
+    /// The task on [line] of [path] scheduled for today (Move to Today,
+    /// `docs/specs/redesign.md`, 7.3); refused when its line changed.
+    fn move_to_today(&self, path: &str, line: usize) {
+        let Some(store) = self.store.borrow().clone() else { return };
+        let task = store.index().tasks().into_iter().find(|t| t.path == path && t.task.line == line);
+        match task {
+            Some(task) => self.move_task(&task, &BoardDrop::Scheduled(Day::today().to_string())),
             None => self.toasts.add_toast(crate::toast("The task is not on that line any more.")),
         }
     }
