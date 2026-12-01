@@ -270,7 +270,7 @@ impl TaskBoard {
 
 /// The order of open tasks: by day, the ones with none last, then by
 /// priority, then where they are.
-fn open(a: &VaultTask, b: &VaultTask) -> Ordering {
+pub(crate) fn open(a: &VaultTask, b: &VaultTask) -> Ordering {
     let (da, db) = (a.task.day().unwrap_or("9999"), b.task.day().unwrap_or("9999"));
     da.cmp(db)
         .then_with(|| rank(a.task.priority.as_deref()).cmp(&rank(b.task.priority.as_deref())))
