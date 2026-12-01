@@ -72,8 +72,28 @@ fn css(palette: &[(&str, &str)]) -> String {
              .daftar-pill.t-{tint}:checked {{ background-color: @daftar_{tint}; color: @daftar_background; font-weight: bold; }}\n"
         ));
     }
+    // An area's colour (redesign.md, 2.1): its dot and the focus's name.
+    for (area, color) in [
+        ("red", "@daftar_red"),
+        ("orange", "mix(@daftar_red, @daftar_yellow, 0.5)"),
+        ("yellow", "@daftar_yellow"),
+        ("green", "@daftar_green"),
+        ("aqua", "@daftar_aqua"),
+        ("blue", "@daftar_blue"),
+        ("purple", "@daftar_purple"),
+        ("pink", "@daftar_pink"),
+        ("grey", "@daftar_muted"),
+    ] {
+        out.push_str(&format!(
+            ".daftar-area-dot.t-{area} {{ background-color: {color}; }}\n.daftar-focus-name.t-{area} {{ color: {color}; }}\n"
+        ));
+    }
     out.push_str(
         "vte-terminal { padding: 6px 12px; }\n\
+         .daftar-area-dot { border-radius: 999px; min-width: 10px; min-height: 10px; }\n\
+         .daftar-focus-chip { padding: 0 2px 0 10px; }\n\
+         .daftar-focus-chip button { min-width: 20px; min-height: 20px; padding: 0; }\n\
+         .navigation-sidebar row.daftar-focused { font-weight: bold; box-shadow: inset 3px 0 @daftar_accent; }\n\
          .daftar-split > stack { border-top: 2px solid transparent; }\n\
          .daftar-split > stack.daftar-pane-focused { border-top-color: @daftar_accent; }\n\
          .daftar-page, .daftar-page > viewport, .daftar-editor { background-color: @daftar_background; }\n\
