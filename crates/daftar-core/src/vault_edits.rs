@@ -23,6 +23,9 @@ pub enum Failure {
     ReadOnly,
     /// A dependency of a task on itself.
     BlocksItself,
+    /// The task's `🆔` holds this, which is no ID: it is mended by hand,
+    /// never written over.
+    NotAnId(String),
 }
 
 impl fmt::Display for Failure {
@@ -34,6 +37,7 @@ impl fmt::Display for Failure {
             Failure::Unwritable(why) => write!(f, "the note could not be written: {why}"),
             Failure::ReadOnly => write!(f, "{}", VaultEdits::READ_ONLY),
             Failure::BlocksItself => write!(f, "a task cannot block itself"),
+            Failure::NotAnId(value) => write!(f, "its 🆔 is “{value}”, which is not an ID (letters, digits, - and _): mend it by hand"),
         }
     }
 }
@@ -167,8 +171,25 @@ impl VaultEdits {
             return Ok(id);
         }
         let id = new_id();
-        Self::apply(&task.path, root, |text| Self::edit_line(text, task.line, &task.text, |raw| TaskLine::with_id(raw, &id)))?;
+        Self::apply(&task.path, root, |text| Self::give_id(text, task, &id))?;
         Ok(id)
+    }
+
+    /// [text] with [task]'s line given the ID [id]; refused when the line
+    /// has a `🆔` already, as one that is no ID, which is never written over.
+    fn give_id(text: &str, task: &TaskAt, id: &str) -> Result<String, Failure> {
+        let mut kept = None;
+        let given = Self::edit_line(text, task.line, &task.text, |raw| {
+            let given = TaskLine::with_id(raw, id);
+            if given.is_none() {
+                kept = TaskLine::fields(raw).and_then(|f| f.other.into_iter().find(|m| m.emoji == "🆔")).map(|m| m.value);
+            }
+            given
+        })?;
+        match kept {
+            Some(value) => Err(Failure::NotAnId(value)),
+            None => Ok(given),
+        }
     }
 
     /// Makes [blocked] wait on [blocker]: the blocker gets an ID drawn by
@@ -183,11 +204,7 @@ impl VaultEdits {
         Self::task_now(root, blocked)?;
         let id = has.clone().unwrap_or_else(new_id);
         let give = |text: &str| {
-            if has.is_some() {
-                Ok(text.to_string())
-            } else {
-                Self::edit_line(text, blocker.line, &blocker.text, |raw| TaskLine::with_id(raw, &id))
-            }
+            if has.is_some() { Ok(text.to_string()) } else { Self::give_id(text, blocker, &id) }
         };
         let wait = |text: &str| Self::edit_line(text, blocked.line, &blocked.text, |raw| TaskLine::with_dependency(raw, &id));
         if blocked.path == blocker.path {
@@ -466,6 +483,14 @@ mod tests {
         assert!(
             fs::read_to_string(root.path().join("T.md")).unwrap().contains(&format!("- [ ] A 🆔 {id} ⏳ 2026-12-02\n- [ ] B ⛔ x9 📅"))
         );
+        // A 🆔 that is no ID is never written over, and nothing is made to wait on it.
+        fs::write(root.path().join("V.md"), "- [ ] D 🆔 a.b\n- [ ] E\n").unwrap();
+        assert_eq!(VaultEdits::add_task_id(root.path(), &at("V.md", 0, "D"), || "d1".into()), Err(Failure::NotAnId("a.b".into())));
+        assert_eq!(
+            VaultEdits::link_tasks(root.path(), &at("V.md", 1, "E"), &at("V.md", 0, "D"), || "d1".into()),
+            Err(Failure::NotAnId("a.b".into()))
+        );
+        assert_eq!(fs::read_to_string(root.path().join("V.md")).unwrap(), "- [ ] D 🆔 a.b\n- [ ] E\n");
         // An ID is added once, and kept.
         assert_eq!(VaultEdits::add_task_id(root.path(), &at("U.md", 0, "C"), || "c1".into()).unwrap(), "c1");
         assert_eq!(VaultEdits::add_task_id(root.path(), &at("U.md", 0, "C"), || unreachable!()).unwrap(), "c1");
