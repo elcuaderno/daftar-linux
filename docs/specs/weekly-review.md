@@ -11,7 +11,7 @@ Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and
 
 ## 2. The command
 
-**Weekly Review**: macOS Go › Weekly Review (⌘4, beside Today ⌘1, Board ⌘2 and the periodic note ⌘3) and the command palette; Linux the `win.weekly-review` action (Ctrl+4) and the palette; Android the overflow menu of Today.
+**Weekly Review**: macOS Go › Open Weekly Review, with no key (⌘4 is Tasks), the command palette and, from wave 2 of [the redesign](redesign.md), the Review page (its section 3.5); Linux the `win.weekly-review` action, with no key (Ctrl+4 is Tasks), and the palette, once it is built; Android the overflow menu of Today.
 
 - When this week's review is in the vault, it opens like any note.
 - When it is not (Saturday before CI ran, CI failed, a vault without CI), the app runs `daftar-cli --vault <root> review --day <the last Saturday>` off the UI thread and shows its Markdown **in the reader** as a preview page: drawn exactly as the note would be (links resolve from `Reviews/`), titled "Weekly Review" with "A preview of Reviews/… , not in the vault yet". While it runs, "Writing the review…".

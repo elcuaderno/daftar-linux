@@ -55,13 +55,13 @@ SuperMemo's SM-2 with four ratings: **Again** (quality 2), **Hard** (3), **Good*
 
 ## 4. The review page (apps)
 
-- **Opening**: macOS Go › Review Cards (⇧⌘R), the command palette, `daftar://open?path=drill`; Linux and Android choose theirs. It shows in the note pane, as Today does. The deck is read off the main thread; the page says it is reading until then.
+- **Opening**: macOS Go › Show Review Cards, with no key (⇧⌘R is Open Random Note), the command palette, `daftar://open?path=review-cards` (`drill` is still read) and, from wave 2 of [the redesign](redesign.md), the Review page and its sidebar row; Linux and Android choose theirs. It shows in the note pane, as Today does. The deck is read off the main thread; the page says it is reading until then.
 - **A card**: the context (title › headings), then the question, its inline Markdown drawn; both read right to left when the question's first strong letter is (Persian). A progress bar and "n of m": the cards rated of the session's cards. A card asked again says so.
 - **The answer** is hidden until Space, Return or the Show Answer button. It is drawn by the reader's own renderer from the answer's Markdown, with the note's links and pictures and each block's own direction; it ticks no task and keeps no folds, since its lines are not the file's. It is laid out before it is shown, so the flip only paints, and it is not read by a screen reader while hidden.
 - **Rating**: `1`–`4` (by key position, so any keyboard layout works) or four buttons, Again, Hard, Good, Easy, each naming the interval it would give (`1 day`, `6 days`, `3 wk`, `4 mo`, `1.5 yr`); a card asked again names none. Rating goes to the next card at once; the file is written in the background, in order.
 - `e` or Open Note opens the card's note at its heading. Escape leaves the page. Keys typed in a text field, a terminal or a sheet, and keys with ⌘, Ctrl or Alt, are not the page's.
 - **Done**: how many were rated and forgotten, when the next cards are due (today, tomorrow, or the day and how far), and a button (Return) for another session while new cards remain. With nothing due, "No cards are due".
-- **Counts**: Today shows "n cards due" (a link to the page) and the sidebar a Review Cards row with the count, only when n > 0. The state is read again when the app comes to the front, so a rating made on the command line counts.
+- **Counts**: Today shows "n cards due" (a link to the page) and the sidebar a Review Cards row with the count, only when n > 0; from wave 2 of [the redesign](redesign.md) the sidebar's Review row is always there and shows the count when it is above 0 (its section 3.2). The state is read again when the app comes to the front, so a rating made on the command line counts.
 - Motion follows Reduce Motion; every control has a name a screen reader says.
 
 ## 5. Tests every app must have

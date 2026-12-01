@@ -158,7 +158,7 @@ A new view, **Epics**: the epics as cards in columns by `status`, one column for
 - **A card** shows the epic's name, the context it lives in (its folder's name), the target day (red when it has passed and the epic is open), a progress bar with `done/total`, and the counts of `blocked` and `waiting` when they are above 0. A folder's logo, as the Job Board draws it, leads the card when the epic's folder (or a parent folder) has one.
 - **Order in a column:** the soonest target first, epics without a target after them, then by name, then by path.
 - **A click** opens the epic note. **Dropping a card** on another column (or **Move to**) sets the note's `status` property by the properties writer, with the same rules as a Job Board move (§3 of the job board spec): one line changes, nothing else is written, the editors save first, and the write is refused when the status on disk is no longer the one the card showed. A note with no `status` line gets one added at the end of its front matter.
-- Opening: macOS Go › Epics (⇧⌘E), Linux the sidebar and the command palette "Epics", Android the navigation drawer "Epics"; all three the command palette entry "Epics" where they have a palette, and `daftar://open?path=epics`.
+- Opening: macOS Go › Show Epics (⌘9, was ⇧⌘E), Linux Ctrl+9 (was Ctrl+7) and, from wave 2 of [the redesign](redesign.md), the sidebar's Tasks › Epics row, Android the navigation drawer "Epics" and, from wave 2, the Tasks segments; the command palette entry "Show Epics" where there is a palette ([the command table](redesign.md#8-the-command-table-wave-1), `go.epics`), and `daftar://open?path=epics`.
 
 ### 5.5 The epic's panel in the reader
 
