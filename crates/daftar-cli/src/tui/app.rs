@@ -14,9 +14,8 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use daftar_core::{
-    Beautitab, Bookmarks, Candidate, Day, ExcludedFiles, Git, GitStatus, NoteParser, QueryTask, QuickSwitcher, Quote, ReadingPlaces,
-    SearchIndex, Sections, SyncFailure, TagNode, TaskLine, TasksQuery, TreeNode, Vault, VaultEdits, VaultIndex, VaultTask, home,
-    reading_places,
+    Beautitab, Bookmarks, Candidate, Day, ExcludedFiles, Git, GitStatus, NoteParser, QuickSwitcher, Quote, ReadingPlaces, SearchIndex,
+    Sections, SyncFailure, TagNode, TaskLine, TasksQuery, TreeNode, Vault, VaultEdits, VaultIndex, VaultTask, home, reading_places,
 };
 
 use daftar_core::{Drill, DrillState};
@@ -919,6 +918,8 @@ impl App {
         let mut items = Vec::new();
         let queries = self.note.as_ref().map(|n| (n.path.clone(), crate::query_blocks(&n.text))).filter(|(_, q)| !q.is_empty());
         let title = if let Some((path, sources)) = queries {
+            // A query sees what holds a task: `is blocked`, `group by epic`.
+            let work = crate::work::items(&self.root, &self.index, &self.hidden);
             for (n, source) in sources.iter().enumerate() {
                 let query = TasksQuery::parse(source, Some(&path));
                 items.push(heading(&format!("Query {}", n + 1), 0, &theme));
@@ -932,8 +933,8 @@ impl App {
                     });
                 }
                 let mut open: Vec<String> = Vec::new();
-                for task in query.run(tasks.clone(), today, |t| QueryTask::from(t)) {
-                    for (level, name) in query.groups(&QueryTask::from(&task)).into_iter().enumerate() {
+                for task in query.run(tasks.clone(), today, |t| work.query_view(t)) {
+                    for (level, name) in query.groups(&work.query_view(&task)).into_iter().enumerate() {
                         if open.get(level) == Some(&name) {
                             continue;
                         }

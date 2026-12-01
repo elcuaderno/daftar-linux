@@ -338,6 +338,22 @@ mod tests {
     }
 
     #[test]
+    fn a_notes_query_sees_what_blocks_a_task() {
+        let dir = vault();
+        fs::write(
+            dir.path().join("Plan.md"),
+            "```tasks\nis blocked\ngroup by epic\n```\n\n- [ ] Lay the base 🆔 b1\n- [ ] Build the walls ⛔ b1\n",
+        )
+        .unwrap();
+        let mut app = app(&dir);
+        app.open("Plan.md", None, true);
+        press(&mut app, KeyCode::Char('t'));
+        let shown = screen(&mut app);
+        assert!(shown.contains("Build the walls") && shown.contains("No epic"), "{shown}");
+        assert!(!shown.contains("Lay the base"), "{shown}");
+    }
+
+    #[test]
     fn every_open_task_by_day_without_a_query() {
         let dir = vault();
         let mut app = app(&dir);
