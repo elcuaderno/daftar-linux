@@ -53,13 +53,26 @@ pub enum Action {
     },
 }
 
-/// The narrowing of `tasks` by work items.
-#[derive(Default)]
+/// The narrowing of `tasks` by work items: options of their own, so clap
+/// builds them in a function of their own, as a debug build's test that
+/// builds every command ran out of stack with them inline.
+#[derive(Default, clap::Args)]
 pub struct Filters {
+    /// Only the ones to do now: open, not on hold, not blocked, and not
+    /// starting or scheduled after today.
+    #[arg(long)]
     pub ready: bool,
+    /// Only the ones waiting on someone: on hold, or with `[waiting:: …]`.
+    #[arg(long)]
     pub waiting: bool,
+    /// Only the ones blocked: open, and waiting (⛔) on an open task.
+    #[arg(long)]
     pub blocked: bool,
+    /// Only the tasks of this epic note (`type: epic`).
+    #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::note_candidates))]
     pub epic: Option<String>,
+    /// Only the task with this ID (🆔).
+    #[arg(long)]
     pub id: Option<String>,
 }
 

@@ -184,22 +184,8 @@ enum Command {
         /// Closed tasks too.
         #[arg(long)]
         all: bool,
-        /// Only the ones to do now: open, not on hold, not blocked, and not
-        /// starting or scheduled after today.
-        #[arg(long)]
-        ready: bool,
-        /// Only the ones waiting on someone: on hold, or with `[waiting:: …]`.
-        #[arg(long)]
-        waiting: bool,
-        /// Only the ones blocked: open, and waiting (⛔) on an open task.
-        #[arg(long)]
-        blocked: bool,
-        /// Only the tasks of this epic note (`type: epic`).
-        #[arg(long, add = ArgValueCandidates::new(note_candidates))]
-        epic: Option<String>,
-        /// Only the task with this ID (🆔).
-        #[arg(long)]
-        id: Option<String>,
+        #[command(flatten)]
+        filters: work::Filters,
         /// One JSON array, each task with its path, line, status, dates and
         /// text (what `toggle --expect` takes), its ID, the IDs it depends
         /// on, whether it is blocked, who it waits for and its epic.
@@ -1235,7 +1221,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 out!("{line}");
             }
         }
-        Command::Tasks { action: None, due, path, all, ready, waiting, blocked, epic, id, json } => {
+        Command::Tasks { action: None, due, path, all, filters, json } => {
             let index = Vault::index(&root, None);
             let by = due.as_deref().map(|text| day_argument(Some(text))).transpose()?.map(|day| day.to_string());
             let tasks: Vec<_> = hidden
@@ -1246,7 +1232,6 @@ fn run(cli: Cli) -> Result<(), String> {
                 .filter(|t| by.as_deref().is_none_or(|by| t.task.due.as_deref().or(t.task.scheduled.as_deref()).is_some_and(|d| d <= by)))
                 .collect();
             let work = work::items(&root, &index, &hidden);
-            let filters = work::Filters { ready, waiting, blocked, epic, id };
             let mut tasks = filters.apply(&index, &work, tasks, Day::today())?;
             // Due first, the earliest on top; then by note and line.
             tasks.sort_by(|a, b| {
