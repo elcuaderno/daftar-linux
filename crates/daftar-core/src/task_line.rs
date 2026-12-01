@@ -667,12 +667,23 @@ impl TaskIds {
         value.split(',').map(trim).filter(|id| !id.is_empty()).map(String::from).collect()
     }
 
+    /// The longest prefix a new ID takes: the ID, `-` and its characters
+    /// stay within the 32 a signifier's value is read up to, with room for
+    /// the longer draws of a crowded prefix.
+    pub const PREFIX_MAX: usize = 24;
+
     /// The prefix of a new ID in a note with [properties]: its `prefix`,
-    /// in small letters, with only `a–z` and `0–9` kept; `None` when
-    /// nothing is left.
+    /// in small letters, with only `a–z` and `0–9` kept, cut to
+    /// `PREFIX_MAX` characters; `None` when nothing is left.
     pub fn prefix(properties: &[(String, Vec<String>)]) -> Option<String> {
         let (_, values) = properties.iter().find(|(key, _)| key.trim().eq_ignore_ascii_case("prefix"))?;
-        let prefix: String = values.first()?.to_lowercase().chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).collect();
+        let prefix: String = values
+            .first()?
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            .take(Self::PREFIX_MAX)
+            .collect();
         (!prefix.is_empty()).then_some(prefix)
     }
 
@@ -1331,6 +1342,22 @@ mod tests {
             toggled("- [ ] Pay [waiting:: Bank] [epic:: E] 🔁 every month 📅 2026-12-01", "2026-12-01"),
             ["- [ ] Pay [epic:: E] 🔁 every month 📅 2027-01-01", "- [x] Pay [epic:: E] 🔁 every month 📅 2026-12-01 ✅ 2026-12-01",]
         );
+    }
+
+    #[test]
+    fn a_long_prefix_still_gives_an_id() {
+        let properties = |value: &str| vec![("prefix".to_string(), vec![value.to_string()])];
+        // A long prefix is cut, so the ID it gives is still read as one, and
+        // the signifiers written before it stay signifiers.
+        let long = TaskIds::prefix(&properties("Hatchup Pathinnova Staff Panel Release")).unwrap();
+        assert_eq!(long, "hatchuppathinnovastaffpa");
+        let drawn = TaskIds::draw(Some(&long), |_| false, crate::RandomNote::number);
+        let raw = "- [ ] Pay ⏫ 🔁 every month ⏳ 2026-12-01";
+        let mut fields = TaskLine::fields(raw).unwrap();
+        fields.other.push(Meta::new("🆔", &drawn));
+        let task = TaskLine::parse(&TaskLine::edited(raw, &fields).unwrap(), 0, "").unwrap();
+        assert_eq!(task.id.as_deref(), Some(drawn.as_str()));
+        assert_eq!((task.text.as_str(), task.priority.as_deref(), task.recurring.as_deref()), ("Pay", Some("⏫"), Some("every month")));
     }
 
     #[test]
