@@ -227,7 +227,7 @@
     {"id": "help.shortcuts", "title": "Show Keyboard Shortcuts", "group": "Help", "mac": ["⌘/"], "linux": ["<Ctrl>question"], "android": null, "aliases": ["keys", "cheat sheet", "hotkeys"]},
     {"id": "app.main-menu", "title": "Open Main Menu", "group": "App", "builtin": ["linux"], "mac": null, "linux": ["F10"], "android": null, "aliases": ["primary menu", "hamburger"]},
     {"id": "app.settings", "title": "Open Settings", "group": "App", "mac": ["⌘,"], "linux": ["<Ctrl>comma"], "android": ["home", "drawer"], "aliases": ["preferences", "options"]},
-    {"id": "app.about", "title": "About Daftar", "group": "App", "builtin": ["mac"], "mac": [], "linux": [], "android": ["settings"], "later": ["linux"], "aliases": ["version"]},
+    {"id": "app.about", "title": "About Daftar", "group": "App", "builtin": ["mac"], "mac": [], "linux": [], "android": ["settings"], "aliases": ["version"]},
     {"id": "help.github", "title": "Open Daftar on GitHub", "group": "Help", "mac": [], "linux": [], "android": ["settings"], "aliases": ["readme", "issues", "website"]},
     {"id": "app.quit", "title": "Quit Daftar", "group": "App", "builtin": ["mac"], "mac": ["⌘Q"], "linux": ["<Ctrl>q"], "android": null, "aliases": ["exit"]}
   ]

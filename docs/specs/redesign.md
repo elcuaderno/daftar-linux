@@ -659,7 +659,7 @@ The whole table, as `commands.json` version 1 holds it, generated from the file 
 | `help.shortcuts` | Show Keyboard Shortcuts | `⌘/` | `Ctrl+?` | — | keys, cheat sheet, hotkeys |
 | `app.main-menu` | Open Main Menu | — | `F10` (built in) | — | primary menu, hamburger |
 | `app.settings` | Open Settings | `⌘,` | `Ctrl+,` | home, drawer | preferences, options |
-| `app.about` | About Daftar | no key (built in) | no key (later) | settings | version |
+| `app.about` | About Daftar | no key (built in) | no key | settings | version |
 | `help.github` | Open Daftar on GitHub | no key | no key | settings | readme, issues, website |
 | `app.quit` | Quit Daftar | `⌘Q` (built in) | `Ctrl+Q` | — | exit |
 
