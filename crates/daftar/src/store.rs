@@ -87,6 +87,12 @@ impl VaultStore {
         self.excluded.borrow().tag_tree(&self.index())
     }
 
+    /// Whether the vault is a read-only clone (`daftar.readonly`), as git
+    /// says it now: an empty state leaves out an action that writes.
+    pub fn read_only(&self) -> bool {
+        daftar_core::Git::read_only(&self.root)
+    }
+
     /// The open tasks' notes' tasks, without the hidden notes', for Today and the board.
     pub fn listed_tasks(&self) -> Vec<VaultTask> {
         let excluded = self.excluded.borrow();

@@ -1,4 +1,4 @@
-//! Ctrl+2: the vault's tasks on a board, as on the Mac. Columns by status,
+//! Ctrl+8: the vault's tasks on a board, as on the Mac. Columns by status,
 //! by day or by file; a card dragged to a status or a day column changes its
 //! line in the note as the Tasks plugin would write it, and only while the
 //! line still holds the task the card showed. A click opens the task's note
@@ -18,6 +18,10 @@ use gtk::{gdk, glib};
 use daftar_core::text::{direction, slugs};
 use daftar_core::{BoardDrop, Column, Day, Grouping, TaskBoard, TaskStatuses, Vault, VaultTask, WorkItems};
 
+use daftar_core::{BoardFacts, EmptyAction, EmptyStates};
+
+use crate::empty_state::{PageAction, empty_state};
+use crate::page_header::PageHeader;
 use crate::store::VaultStore;
 use crate::today::{plain, priority};
 
@@ -46,12 +50,14 @@ pub struct Handlers {
 
 pub struct Board {
     pub widget: gtk::Box,
-    count: gtk::Label,
+    pub header: PageHeader,
     columns: gtk::Box,
-    empty: adw::StatusPage,
+    /// The empty state, in place of the columns when no card shows.
+    empty: adw::Bin,
     stack: gtk::Stack,
     files: gtk::DropDown,
     all_closed: gtk::ToggleButton,
+    filter: gtk::SearchEntry,
     grouping: Cell<Grouping>,
     /// The notes in the file filter, after "All Notes".
     file_paths: RefCell<Vec<String>>,
@@ -71,6 +77,18 @@ pub struct Board {
     refocus: RefCell<Option<(String, usize, usize)>>,
     /// The board itself, for a column's next page.
     this: RefCell<std::rc::Weak<Board>>,
+}
+
+/// The board's views, in the switch's order.
+const GROUPINGS: [(Grouping, &str); 3] = [(Grouping::Status, "Status"), (Grouping::Day, "Day"), (Grouping::File, "File")];
+
+/// A view's name in the switch.
+fn grouping_name(grouping: Grouping) -> &'static str {
+    match grouping {
+        Grouping::Status => "status",
+        Grouping::Day => "day",
+        Grouping::File => "file",
+    }
 }
 
 /// Cards drawn at a time in a column.
@@ -133,37 +151,26 @@ pub fn step(lengths: &[usize], at: (usize, usize), step: (isize, isize)) -> Opti
 impl Board {
     pub fn new(handlers: Handlers) -> Rc<Board> {
         let widget = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["daftar-page"]).build();
-        let head = gtk::Box::builder().spacing(10).css_classes(["daftar-board-head"]).build();
-        head.append(&gtk::Image::builder().icon_name("view-dual-symbolic").css_classes(["daftar-board-icon"]).build());
-        let titles = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
-        titles.append(&gtk::Label::builder().label("Board").xalign(0.0).css_classes(["heading"]).build());
-        let count = gtk::Label::builder().xalign(0.0).css_classes(["caption", "dim-label"]).build();
-        titles.append(&count);
-        head.append(&titles);
-        head.append(&gtk::Box::builder().hexpand(true).build());
-
-        let groupings = gtk::Box::builder().css_classes(["linked"]).build();
-        let mut first: Option<gtk::ToggleButton> = None;
-        let mut buttons = Vec::new();
-        for (grouping, label) in [(Grouping::Status, "Status"), (Grouping::Day, "Day"), (Grouping::File, "File")] {
-            let button = gtk::ToggleButton::builder().label(label).active(grouping == Grouping::Status).build();
-            button.set_group(first.as_ref());
-            first.get_or_insert_with(|| button.clone());
-            groupings.append(&button);
-            buttons.push((grouping, button));
+        let header = PageHeader::new("Board", None);
+        // The view switch first, then the filters (redesign.md 12.1).
+        let groupings = adw::ToggleGroup::builder().css_classes(["round"]).build();
+        for (grouping, label) in GROUPINGS {
+            groupings.add(adw::Toggle::builder().name(grouping_name(grouping)).label(label).build());
         }
-        head.append(&groupings);
+        groupings.set_active_name(Some(grouping_name(Grouping::Status)));
+        header.add(&groupings);
         let files = gtk::DropDown::from_strings(&["All Notes"]);
         files.set_tooltip_text(Some("Only the tasks of one note"));
-        head.append(&files);
+        header.add(&files);
         let all_closed = gtk::ToggleButton::builder()
-            .icon_name("folder-documents-symbolic")
+            .label("Closed")
             .tooltip_text("Every done and cancelled task, not only the last two weeks'")
             .build();
-        head.append(&all_closed);
+        header.add(&all_closed);
         let filter = gtk::SearchEntry::builder().placeholder_text("Filter").width_chars(16).build();
-        head.append(&filter);
-        widget.append(&head);
+        header.add(&filter);
+        header.widget.add_css_class("full-width");
+        widget.append(&header.widget);
 
         let columns = gtk::Box::builder().spacing(14).margin_start(16).margin_end(16).margin_bottom(16).vexpand(true).build();
         let scroller = gtk::ScrolledWindow::builder()
@@ -173,11 +180,7 @@ impl Board {
             .css_classes(["daftar-page"])
             .build();
         follow_focus(&scroller);
-        let empty = adw::StatusPage::builder()
-            .icon_name("checkbox-checked-symbolic")
-            .title("No tasks")
-            .description("A task is a line like <tt>- [ ] Call Sara 📅 2026-11-02</tt> in any note.")
-            .build();
+        let empty = adw::Bin::new();
         let stack = gtk::Stack::new();
         stack.add_named(&scroller, Some("columns"));
         stack.add_named(&empty, Some("empty"));
@@ -185,12 +188,13 @@ impl Board {
 
         let board = Rc::new(Board {
             widget,
-            count,
+            header,
             columns,
             empty,
             stack,
             files,
             all_closed,
+            filter: filter.clone(),
             grouping: Cell::new(Grouping::Status),
             file_paths: RefCell::new(Vec::new()),
             query: RefCell::new(String::new()),
@@ -218,16 +222,17 @@ impl Board {
             });
             board.columns.add_controller(keys);
         }
-        for (grouping, button) in buttons {
+        {
             let this = Rc::downgrade(&board);
-            button.connect_toggled(move |button| {
-                if let Some(this) = this.upgrade()
-                    && button.is_active()
-                {
-                    this.grouping.set(grouping);
-                    this.all_closed.set_visible(grouping == Grouping::Status);
-                    this.draw();
-                }
+            groupings.connect_active_name_notify(move |group| {
+                let Some(this) = this.upgrade() else { return };
+                let Some(grouping) = group.active_name().and_then(|name| GROUPINGS.into_iter().find(|(g, _)| grouping_name(*g) == name))
+                else {
+                    return;
+                };
+                this.grouping.set(grouping.0);
+                this.all_closed.set_visible(grouping.0 == Grouping::Status);
+                this.draw();
             });
         }
         {
@@ -350,7 +355,6 @@ impl Board {
         let Some(store) = self.store.borrow().clone() else { return };
         let tasks = shown(store.listed_tasks(), self.chosen_file().as_deref(), &self.query.borrow());
         let open = tasks.iter().filter(|t| t.task.is_open()).count();
-        self.count.set_label(&format!("{open} open {}", if open == 1 { "task" } else { "tasks" }));
         let within = (!self.all_closed.is_active()).then_some(CLOSED_WITHIN);
         // A Waiting column in a vault with an `ON_HOLD` status.
         let statuses = TaskStatuses::current();
@@ -372,13 +376,34 @@ impl Board {
         while let Some(child) = self.columns.first_child() {
             self.columns.remove(&child);
         }
+        let closed = columns.iter().flat_map(|c| c.tasks.iter()).filter(|t| !t.task.is_open()).count();
+        let note = self.chosen_file().map(|path| Vault::title(&path));
+        self.header.set_summary(&daftar_core::PageHeader::summary(&daftar_core::PageFacts::Board {
+            open,
+            closed,
+            all_closed: self.all_closed.is_active(),
+            note: note.clone(),
+        }));
         if columns.iter().all(|c| c.tasks.is_empty()) {
-            let query = self.query.borrow();
-            self.empty.set_title(&if query.trim().is_empty() {
-                "No tasks".to_string()
-            } else {
-                format!("No task matches “{}”", query.trim())
+            let listed = store.listed_tasks();
+            let query = self.query.borrow().clone();
+            let state = EmptyStates::board(&BoardFacts {
+                query: &query,
+                note: note.as_deref(),
+                any_task: !listed.is_empty(),
+                any_open: listed.iter().any(|t| t.task.is_open()),
+                ..BoardFacts::default()
             });
+            let this = self.this.borrow().clone();
+            let page: PageAction = Rc::new(move |action| {
+                let Some(this) = this.upgrade() else { return };
+                match action {
+                    EmptyAction::ShowAllNotes => this.files.set_selected(0),
+                    EmptyAction::ClearFilter => this.filter.set_text(""),
+                    _ => {}
+                }
+            });
+            self.empty.set_child(Some(&empty_state(&state.writable(!store.read_only()), false, Some(page))));
             self.stack.set_visible_child_name("empty");
             return;
         }
@@ -814,5 +839,54 @@ mod tests {
         assert_eq!(tint(&column("overdue")), "t-red");
         assert_eq!(tint(&column("Tasks/Work.md")), tint(&column("Tasks/Work.md")));
         assert!(crate::style::TINTS.contains(&tint(&column("Tasks/Home.md")).trim_start_matches("t-")));
+    }
+
+    /// The one header (redesign.md 12, view test 54): one title "Board"
+    /// in the page, the summary under it, the view switch at the right of a
+    /// wide page and under the summary on a narrow one. Needs a display:
+    /// `xvfb-run -a cargo test -p daftar -- --ignored the_board_header`.
+    #[test]
+    #[ignore = "needs a display"]
+    fn the_board_header_has_one_title() {
+        use crate::vault_checks::tests::{on_a_loop_of_its_own, wait};
+        on_a_loop_of_its_own(|context| {
+            gtk::init().unwrap();
+            adw::init().unwrap();
+            let none: AtLine = Rc::new(|_, _| {});
+            let board = Board::new(Handlers {
+                open: none.clone(),
+                toggle: Rc::new(|_, _, _| {}),
+                edit: none.clone(),
+                moved: Rc::new(|_, _| {}),
+                id: none.clone(),
+                block: none,
+            });
+            let titled = crate::page_header::descendants(board.widget.upcast_ref())
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::Label>().ok())
+                .filter(|label| label.label() == "Board")
+                .count();
+            assert_eq!(titled, 1);
+            board.header.set_summary("3 open");
+            let window = gtk::Window::builder().default_width(1200).default_height(600).child(&board.widget).build();
+            window.present();
+            let place = |width: i32| {
+                window.set_default_size(width, 600);
+                window.set_size_request(width, -1);
+                let summary = board.header.summary().clone();
+                let controls = board.header.controls().clone();
+                assert!(wait(context, || controls.width() > 0 && board.widget.width() <= width + 1 && board.widget.width() >= width - 1));
+                let summary = summary.compute_bounds(&board.widget).unwrap();
+                let controls = controls.compute_bounds(&board.widget).unwrap();
+                (summary, controls)
+            };
+            let (summary, controls) = place(1200);
+            assert!(controls.x() > 600.0, "at the right: {controls:?}");
+            assert!(controls.y() < summary.y() + summary.height(), "beside the title: {controls:?} {summary:?}");
+            let (summary, controls) = place(560);
+            assert!(controls.y() >= summary.y() + summary.height(), "under the summary: {controls:?} {summary:?}");
+            assert!(controls.x() < 100.0, "at the start: {controls:?}");
+            window.close();
+        });
     }
 }

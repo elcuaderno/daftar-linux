@@ -8,11 +8,13 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
-use daftar_core::{Day, Vault};
+use daftar_core::{Day, EmptyStates, TaskStatuses, Vault};
 
+use crate::empty_state::empty_state;
+use crate::page_header::PageHeader;
 use crate::store::VaultStore;
 use crate::task_rows::{self, RowActions};
-use crate::today::{card, muted, plain};
+use crate::today::{card, plain};
 
 /// Which list a page shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,11 +69,20 @@ impl WorkList {
             self.content.remove(&child);
         }
         let work = store.work();
-        let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
-        head.append(&gtk::Label::builder().label(self.list.title()).xalign(0.0).css_classes(["daftar-date"]).build());
+        let today = Day::today();
+        let about = match self.list {
+            List::Ready => "Open, not on hold, not blocked, and started and scheduled by today",
+            List::Waiting => "On hold, or waiting for someone",
+        };
+        let header = PageHeader::new(self.list.title(), Some(about));
+        header.set_summary(&daftar_core::PageHeader::summary(&match self.list {
+            List::Ready => daftar_core::PageHeader::ready(&work, today),
+            List::Waiting => daftar_core::PageHeader::waiting(&work),
+        }));
+        self.content.append(&header.widget);
         let groups: Vec<(String, Vec<usize>)> = match self.list {
             List::Ready => work
-                .ready(Day::today())
+                .ready(today)
                 .into_iter()
                 .map(|group| {
                     let note = Vault::title(&group.path);
@@ -80,24 +91,18 @@ impl WorkList {
                 .collect(),
             List::Waiting => work.waiting().into_iter().map(|group| (group.who, group.tasks)).collect(),
         };
-        let count: usize = groups.iter().map(|(_, tasks)| tasks.len()).sum();
-        let about = match self.list {
-            List::Ready => "open, not on hold, not blocked, and started and scheduled by today",
-            List::Waiting => "on hold, or waiting for someone",
-        };
-        head.append(&muted(&format!("{count} {} {about}", if count == 1 { "task" } else { "tasks" })));
-        self.content.append(&head);
         let (icon, tint) = match self.list {
             List::Ready => ("media-playback-start-symbolic", "t-green"),
             List::Waiting => ("avatar-default-symbolic", "t-yellow"),
         };
         if groups.is_empty() {
-            let empty = card("Nothing here", "emblem-ok-symbolic", "t-green", None);
-            empty.append(&muted(match self.list {
-                List::Ready => "No open task can be started today.",
-                List::Waiting => "No open task waits for anyone.",
-            }));
-            self.content.append(&empty);
+            let state = match self.list {
+                List::Ready => EmptyStates::ready_of(&work, today),
+                List::Waiting => {
+                    EmptyStates::waiting(TaskStatuses::current().first(daftar_core::TaskType::OnHold).map(|status| status.symbol))
+                }
+            };
+            self.content.append(&empty_state(&state.writable(!store.read_only()), false, None));
             return;
         }
         for (title, tasks) in groups {
@@ -107,5 +112,38 @@ impl WorkList {
             }
             self.content.append(&group);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An empty vault's Ready page shows the empty state (view test 55):
+    /// one icon, the title, the line and one button, which opens Upcoming.
+    /// Needs a display: `xvfb-run -a cargo test -p daftar -- --ignored
+    /// the_ready_page_shows`.
+    #[test]
+    #[ignore = "needs a display"]
+    fn the_ready_page_shows_the_empty_state() {
+        gtk::init().unwrap();
+        adw::init().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let index = Vault::index(root.path(), None);
+        let store = VaultStore::new(root.path().to_path_buf(), index, std::sync::Arc::new(daftar_core::SearchIndex::new()));
+        let actions = RowActions { open: Rc::new(|_, _| {}), toggle: Rc::new(|_, _, _| {}), edit: Rc::new(|_, _| {}) };
+        let page = WorkList::new(List::Ready, actions);
+        page.show(&store);
+        let widgets = crate::page_header::descendants(page.widget.upcast_ref());
+        let states: Vec<adw::StatusPage> = widgets.iter().filter_map(|w| w.clone().downcast::<adw::StatusPage>().ok()).collect();
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].title(), "All clear");
+        assert_eq!(states[0].description().as_deref(), Some("No task can be started today."));
+        assert_eq!(states[0].icon_name().as_deref(), Some("emblem-ok-symbolic"));
+        let buttons: Vec<gtk::Button> =
+            crate::page_header::descendants(states[0].upcast_ref()).into_iter().filter_map(|w| w.downcast::<gtk::Button>().ok()).collect();
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(buttons[0].label().as_deref(), Some("Show Upcoming"));
+        assert_eq!(buttons[0].action_name().as_deref(), Some("win.upcoming"));
     }
 }

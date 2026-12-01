@@ -6,7 +6,7 @@ pkgbase = daftar-bin
 	arch = x86_64
 	license = GPL-3.0-only
 	depends = gtk4
-	depends = libadwaita
+	depends = libadwaita>=1.7
 	depends = webkitgtk-6.0
 	depends = gtksourceview5
 	depends = vte4

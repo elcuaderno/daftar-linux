@@ -92,7 +92,6 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-card .card-icon { border-radius: 7px; color: white; min-width: 26px; min-height: 26px; }\n\
          .daftar-chip { border-radius: 999px; padding: 4px 10px; font-weight: 500; }\n\
          .daftar-count, .daftar-day { border-radius: 999px; padding: 1px 7px; font-weight: bold; font-size: smaller; }\n\
-         .daftar-date { font-size: 28pt; font-weight: 800; color: @daftar_accent; }\n\
          .daftar-note { color: @daftar_aqua; }\n\
          .daftar-muted { color: @daftar_muted; }\n\
          .daftar-picker { padding: 6px; }\n\
@@ -134,7 +133,7 @@ fn css(palette: &[(&str, &str)]) -> String {
          .board-card { background-color: @daftar_panel; border-radius: 11px; padding: 10px; border: 1px solid alpha(@daftar_text, 0.06); }\n\
          .board-card.is-closed .board-text { color: @daftar_muted; text-decoration: line-through; }\n\
          .board-card:focus-visible { box-shadow: inset 0 0 0 2px @daftar_accent; background-color: alpha(@daftar_accent, 0.08); }\n\
-         .daftar-board-head { padding: 10px 16px; }\n\
+         .daftar-page-header.full-width { padding: 10px 16px; }\n\
          .daftar-board-icon { border-radius: 8px; color: white; min-width: 30px; min-height: 30px; background-image: linear-gradient(135deg, @daftar_purple, @daftar_accent); }\n\
          .daftar-pill { border-radius: 999px; padding: 4px 9px; }\n\
          .daftar-home { background-color: @daftar_background; }\n\

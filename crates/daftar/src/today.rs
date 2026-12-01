@@ -12,6 +12,10 @@ use adw::prelude::*;
 
 use daftar_core::{CalendarWeek, Day, JobKeys, JobSearch, Meeting, Vault, VaultTask};
 
+use daftar_core::{EmptyStates, PageFacts};
+
+use crate::empty_state::empty_state;
+use crate::page_header::PageHeader;
 use crate::store::VaultStore;
 use crate::task_rows::{self, RowActions};
 
@@ -95,12 +99,19 @@ impl Today {
         let day = days.iter().find(|d| d.day == today);
         let tomorrow = days.iter().find(|d| d.day == today.adding_days(1));
 
+        // The one header: the day, its meetings, the overdue and due tasks and the free time.
+        let meetings = day.map_or(0, |d| d.meetings.len());
+        let header = PageHeader::new("Today", None);
+        header.set_summary(&daftar_core::PageHeader::summary(&PageFacts::Today {
+            day: today,
+            persian: crate::settings::persian_date(today),
+            meetings,
+            overdue: groups.overdue.len(),
+            due: groups.today.len(),
+            free: day.and_then(|d| d.free.clone()),
+        }));
         let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
-        let date = Local::now().format("%A %-d %B").to_string();
-        head.append(&gtk::Label::builder().label(&date).xalign(0.0).css_classes(["daftar-date"]).build());
-        if let Some(persian) = crate::settings::persian_date(today) {
-            head.append(&gtk::Label::builder().label(&persian).xalign(0.0).css_classes(["title-3", "daftar-muted"]).build());
-        }
+        head.append(&header.widget);
         let chips = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).max_children_per_line(6).column_spacing(8).build();
         let chip = |text: String, icon: &str, tint: &str| {
             let row = gtk::Box::builder().spacing(6).css_classes(["daftar-chip", tint]).build();
@@ -111,15 +122,6 @@ impl Today {
         for event in crate::settings::events_on(today) {
             let tint = if event.holiday { "t-red" } else { "t-aqua" };
             chip(event.title.to_string(), "starred-symbolic", tint);
-        }
-        let meetings = day.map_or(0, |d| d.meetings.len());
-        chip(format!("{meetings} {}", if meetings == 1 { "meeting" } else { "meetings" }), "x-office-calendar-symbolic", "t-blue");
-        if let Some(free) = day.and_then(|d| d.free.as_deref()) {
-            chip(format!("free {free}"), "alarm-symbolic", "t-green");
-        }
-        chip(format!("{} due", groups.today.len()), "weather-clear-symbolic", "t-accent");
-        if !groups.overdue.is_empty() {
-            chip(format!("{} overdue", groups.overdue.len()), "dialog-warning-symbolic", "t-red");
         }
         if !groups.in_progress.is_empty() {
             chip(format!("{} in progress", groups.in_progress.len()), "content-loading-symbolic", "t-purple");
@@ -147,6 +149,12 @@ impl Today {
         }
 
         let meetings_card = card("Meetings", "x-office-calendar-symbolic", "t-blue", None);
+        // A week note the phone last wrote before today says so.
+        if day.is_some()
+            && let Some(written) = written_on(store, today).and_then(|last| EmptyStates::written(last, today))
+        {
+            meetings_card.append(&muted(&written));
+        }
         let now = Utc::now();
         match day {
             Some(day) if day.meetings.is_empty() => meetings_card.append(&muted("No meetings today.")),
@@ -167,8 +175,7 @@ impl Today {
                     meetings_card.append(&meeting_row(meeting, now, prep.as_ref()));
                 }
             }
-            None => meetings_card
-                .append(&muted(&format!("There is no week note for today in {}/. Daftar on the phone writes it.", CalendarWeek::FOLDER))),
+            None => meetings_card.append(&empty_state(&EmptyStates::calendar_not_synced(CalendarWeek::FOLDER), true, None)),
         }
         if let Some(first) = tomorrow.and_then(|d| d.meetings.iter().find(|m| !m.all_day()))
             && let Some(start) = first.start
@@ -181,18 +188,20 @@ impl Today {
             self.content.append(&card);
         }
 
+        // Nothing overdue, due or in progress: the compact empty state in their place.
+        if groups.overdue.is_empty() && groups.today.is_empty() && groups.in_progress.is_empty() {
+            self.content.append(&empty_state(&EmptyStates::do_today(&store.listed_tasks(), today), true, None));
+        }
         let cards = [
             ("Overdue", "dialog-warning-symbolic", &groups.overdue, "t-red"),
             ("Due today", "weather-clear-symbolic", &groups.today, "t-accent"),
             ("In progress", "content-loading-symbolic", &groups.in_progress, "t-purple"),
             ("Next 7 days", "x-office-calendar-symbolic", &groups.upcoming, "t-aqua"),
         ];
-        let mut any = false;
         for (title, icon, tasks, tint) in cards {
             if tasks.is_empty() {
                 continue;
             }
-            any = true;
             let card = card(title, icon, tint, Some(tasks.len()));
             for task in tasks.iter().take(SHOWN) {
                 card.append(&task_rows::row(&self.actions, &work, task, tint, true));
@@ -215,11 +224,6 @@ impl Today {
                 });
                 card.append(&more);
             }
-            self.content.append(&card);
-        }
-        if !any {
-            let card = card("Nothing due", "emblem-ok-symbolic", "t-green", None);
-            card.append(&muted("No open task is due this week."));
             self.content.append(&card);
         }
         self.content.append(&self.review(store, today, scratchpad));
@@ -304,7 +308,7 @@ impl Today {
         pad.append(&gtk::Image::from_icon_name("document-edit-symbolic"));
         let words = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
         words.append(&gtk::Label::builder().label("Today's scratchpad").xalign(0.0).css_classes(["heading"]).build());
-        words.append(&muted(first_line.as_deref().unwrap_or("Not started: Ctrl+Alt+S makes it")));
+        words.append(&muted(first_line.as_deref().unwrap_or("Not started: Open Scratchpad makes it")));
         pad.append(&words);
         review.append(&gtk::Button::builder().child(&pad).css_classes(["flat"]).action_name("win.scratchpad").build());
         let updated = store.updated_since_read();
@@ -353,7 +357,7 @@ impl Today {
 const SHOWN: usize = 50;
 
 /// How far ahead the holidays card looks.
-const HOLIDAY_DAYS: i64 = 45;
+pub const HOLIDAY_DAYS: i64 = 45;
 
 pub fn muted(text: &str) -> gtk::Label {
     gtk::Label::builder().label(text).xalign(0.0).wrap(true).css_classes(["daftar-muted"]).build()
@@ -507,19 +511,14 @@ pub fn priority(emoji: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
+/// The day today's week note was last changed: its last commit, else its file's time.
+fn written_on(store: &VaultStore, today: Day) -> Option<Day> {
+    daftar_core::notification_rules::last_change(&store.root, &CalendarWeek::path(today))
+}
+
 /// `[[Target|label]]` as its label, `[[Target]]` as its name, for one line.
 pub fn plain(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("[[") {
-        let Some(end) = rest[start + 2..].find("]]") else { break };
-        out.push_str(&rest[..start]);
-        let inner = &rest[start + 2..start + 2 + end];
-        out.push_str(inner.split_once('|').map_or(inner, |(_, label)| label));
-        rest = &rest[start + 2 + end + 2..];
-    }
-    out.push_str(rest);
-    out
+    daftar_core::task_line::plain_text(text)
 }
 
 #[cfg(test)]

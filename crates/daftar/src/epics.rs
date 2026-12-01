@@ -17,8 +17,10 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
-use daftar_core::{Day, EpicBoard, EpicCard, EpicColumn, Vault};
+use daftar_core::{Day, EmptyAction, EmptyStates, EpicBoard, EpicCard, EpicColumn, PageFacts, Vault};
 
+use crate::empty_state::{PageAction, empty_state};
+use crate::page_header::PageHeader;
 use crate::store::VaultStore;
 
 /// Opens an epic's note.
@@ -28,8 +30,10 @@ pub type Move = Rc<dyn Fn(&str, &str, &str)>;
 
 pub struct Epics {
     pub widget: gtk::Box,
-    count: gtk::Label,
+    header: PageHeader,
     columns: gtk::Box,
+    /// The empty state, in place of the columns when no epic shows.
+    empty: adw::Bin,
     stack: gtk::Stack,
     /// The closed statuses as a column each, not folded into one.
     unfold: gtk::ToggleButton,
@@ -73,17 +77,11 @@ pub fn moved_to<'s>(statuses: &'s [String], from: &str, step: isize) -> Option<&
 impl Epics {
     pub fn new(open: Open, moved: Move) -> Rc<Epics> {
         let widget = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["daftar-page"]).build();
-        let head = gtk::Box::builder().spacing(10).css_classes(["daftar-board-head"]).build();
-        head.append(&gtk::Image::builder().icon_name("emoji-flags-symbolic").css_classes(["daftar-board-icon"]).build());
-        let titles = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
-        titles.append(&gtk::Label::builder().label("Epics").xalign(0.0).css_classes(["heading"]).build());
-        let count = gtk::Label::builder().xalign(0.0).css_classes(["caption", "dim-label"]).build();
-        titles.append(&count);
-        head.append(&titles);
-        head.append(&gtk::Box::builder().hexpand(true).build());
+        let header = PageHeader::new("Epics", None);
         let unfold = gtk::ToggleButton::builder().label("Closed").tooltip_text("Each closed status in a column of its own").build();
-        head.append(&unfold);
-        widget.append(&head);
+        header.add(&unfold);
+        header.widget.add_css_class("full-width");
+        widget.append(&header.widget);
 
         let columns = gtk::Box::builder().spacing(14).margin_start(16).margin_end(16).margin_bottom(16).vexpand(true).build();
         let scroller = gtk::ScrolledWindow::builder()
@@ -92,19 +90,16 @@ impl Epics {
             .child(&columns)
             .css_classes(["daftar-page"])
             .build();
-        let empty = adw::StatusPage::builder()
-            .icon_name("emoji-flags-symbolic")
-            .title("No epics")
-            .description("An epic is a note whose front matter has <tt>type: epic</tt>, with a <tt>status</tt> and a <tt>target</tt> day.")
-            .build();
+        let empty = adw::Bin::new();
         let stack = gtk::Stack::new();
         stack.add_named(&scroller, Some("columns"));
         stack.add_named(&empty, Some("empty"));
         widget.append(&stack);
         let epics = Rc::new(Epics {
             widget,
-            count,
+            header,
             columns,
+            empty,
             stack,
             unfold,
             store: RefCell::new(None),
@@ -134,8 +129,23 @@ impl Epics {
         }
         let board = store.work().board();
         let (open, closed) = (cards(&board.columns), cards(&board.closed));
-        self.count.set_label(&format!("{open} open, {closed} closed"));
-        if open + closed == 0 {
+        self.header.set_summary(&daftar_core::PageHeader::summary(&PageFacts::Epics { open, closed }));
+        let state = if open + closed == 0 {
+            let first = board.columns.first().map_or("active", |column| column.status.as_str());
+            Some(EmptyStates::no_epics("", first).writable(!store.read_only()))
+        } else if open == 0 && !self.unfold.is_active() {
+            Some(EmptyStates::epics_closed(closed))
+        } else {
+            None
+        };
+        if let Some(state) = state {
+            let unfold = self.unfold.downgrade();
+            let page: PageAction = Rc::new(move |action| {
+                if let (EmptyAction::ShowClosed, Some(unfold)) = (action, unfold.upgrade()) {
+                    unfold.set_active(true);
+                }
+            });
+            self.empty.set_child(Some(&empty_state(&state, false, Some(page))));
             self.stack.set_visible_child_name("empty");
             return;
         }

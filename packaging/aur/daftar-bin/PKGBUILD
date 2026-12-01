@@ -7,7 +7,7 @@ pkgdesc="A native GTK app and a command line for an Obsidian vault in a Git repo
 arch=(x86_64)
 url="https://github.com/parham-alvani/notes-linux"
 license=('GPL-3.0-only')
-depends=(gtk4 libadwaita webkitgtk-6.0 gtksourceview5 vte4 pango cairo glib2 graphene libsoup3 gcc-libs glibc)
+depends=(gtk4 'libadwaita>=1.7' webkitgtk-6.0 gtksourceview5 vte4 pango cairo glib2 graphene libsoup3 gcc-libs glibc)
 optdepends=('git: syncing the vault'
             'neovim: the Neovim editing mode'
             'librsvg: SVG pictures in the editor'
