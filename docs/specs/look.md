@@ -12,9 +12,9 @@ A colour says what a thing is: a heading's level, bold text, code, a link, a cal
 | Headings | One weight (650; 600 for levels 5 and 6). The level is the size and the colour: 1.6, 1.35, 1.12, 1, 1 and 0.875 em. No rule under a heading and no bar beside it. |
 | Bold | The strong colour, weight 650. |
 | Italic | Slanted, in the text's colour. |
-| Highlight | A tint under the text (the highlight colour at 24%), and the text keeps its own colours. The six colours of `==🔴…==` tint the same way. At 32% Daylight's tints were muddy and naz's light words lost their contrast on the bright ones. |
+| Highlight | A tint under the text (the highlight colour at 24%, 20% in a callout), and the text keeps its own colours. The six colours of `==🔴…==` tint the same way. At 32% Daylight's tints were muddy and naz's light words lost their contrast on the bright ones. |
 | Link | The link colour with a thin underline of the same colour. |
-| Tag | A pill with a 6 px corner, the tag's colour at 11%, no border. Its words are the tag's colour taken 30% toward the text colour. |
+| Tag | A pill with a 6 px corner, the tag's colour at 11%, no border. Its words are the tag's colour taken 30% toward the text colour, 55% in a callout, where the tag's tint lies over the callout's. A task's date chips and priority mark do the same. |
 | Inline code | The code colour taken 15% toward the text colour, on the code background, 5 px corner, no border. In a callout, on the background colour instead, since Daylight's code background is the tint's own colour. |
 | Code block | The code background, 12 px corner. The language is a word in its colour, with no pill and no bar. |
 | Callout | The kind's colour at 10% with a hairline of the same colour at 26%, 12 px corner, the kind's icon. No bar. The title is the kind's colour taken 30% toward the text colour (the icon keeps the pure colour); muted words in it are the muted colour taken 30% toward the text, and bold the strong colour taken 15%. |
@@ -30,7 +30,7 @@ There are three: Daylight (light), naz (dark) and naz, soft (dark). The values o
 
 **Until one palette file makes these four, a colour is changed in all four in the same change**, and in this spec when the spec names it; naz, soft follows by its rule in each app. The four copies are the look's main risk of drift: a colour changed in one app only shows in that app and nowhere fails. The one palette file with generators is the plan to end this (the last row of the table at the end).
 
-**Every word reads on the ground it stands on**, at 4.5:1 (WCAG AA) or more in each palette: body text, a callout's title and words on the callout's own tint (not on the page), a highlight's words on each of its colours, code and each of its colours on the code background, a table's header and rows, links (a link to no note yet too: muted with a dotted line in the link colour, never faded), a task's dates, marks and chips. A word that falls short on a tint takes its colour toward the text colour; the palette's own values change only when no such rule can do it (Daylight's code string, `#5a7a00` to `#527000`). The reader's `web/test/readability.test.mjs` works each pair out from `reader.css`.
+**Every word reads on the ground it stands on**, at 4.5:1 (WCAG AA) or more in each palette: body text, a callout's title and words on the callout's own tint (not on the page), a highlight's words on each of its colours, code and each of its colours on the code background, a table's header and rows, links (a link to no note yet too: muted with a dotted line in the link colour, never faded), a task's dates, marks and chips, on the page and in a callout of every kind. A word that falls short on a tint takes its colour toward the text colour; the palette's own values change only when no such rule can do it (Daylight's code string, `#5a7a00` to `#527000`). The reader's `web/test/readability.test.mjs` works each pair out from `reader.css`.
 
 ### naz, soft
 
