@@ -152,6 +152,10 @@ impl Window {
             this.tab().editor.command(&id);
         });
         self.window.add_action(&editor);
+        // The editor's keys follow the focus: in the terminal or a field they
+        // are that widget's, never an edit of the note behind it.
+        let this = self.clone();
+        self.window.connect_focus_widget_notify(move |_| this.refresh_editor_action());
         let switch_to = gio::SimpleAction::new("switch-to", Some(glib::VariantTy::STRING));
         let this = self.clone();
         switch_to.connect_activate(move |_, target| {
@@ -166,15 +170,24 @@ impl Window {
     /// while it edits (Neovim takes its own keys), and the bookmark's check.
     pub(super) fn refresh_note_actions(&self) {
         let tab = self.tab();
-        if let Some(action) = self.window.lookup_action("editor").and_downcast::<gio::SimpleAction>() {
-            action.set_enabled(tab.editing() && !tab.editor.is_neovim() && !self.read_only.get());
-        }
+        self.refresh_editor_action();
         let bookmarked = match (tab.current(), self.store.borrow().as_ref()) {
             (Some(path), Some(store)) => store.bookmarks.borrow().contains(&path),
             _ => false,
         };
         if let Some(action) = self.window.lookup_action("bookmark-note").and_downcast::<gio::SimpleAction>() {
             action.set_state(&bookmarked.to_variant());
+        }
+    }
+
+    /// `win.editor` on only while the built-in editor edits a writable
+    /// vault and its text has the focus: a disabled action lets the key
+    /// through to the widget that has it (the terminal's Ctrl+Shift+C and
+    /// Ctrl+Shift+V, a field's Ctrl+K).
+    fn refresh_editor_action(&self) {
+        let tab = self.tab();
+        if let Some(action) = self.window.lookup_action("editor").and_downcast::<gio::SimpleAction>() {
+            action.set_enabled(tab.editing() && !tab.editor.is_neovim() && !self.read_only.get() && tab.editor.has_focus());
         }
     }
 

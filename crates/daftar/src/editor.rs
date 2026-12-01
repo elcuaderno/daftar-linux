@@ -490,6 +490,13 @@ impl Editor {
         self.vim.borrow().is_some()
     }
 
+    /// True while the text view is its window's focus widget: the keys of
+    /// the Format commands are this editor's only then, so a terminal or a
+    /// field beside it keeps Ctrl+Shift+C, Ctrl+Shift+V and Alt+Up.
+    pub fn has_focus(&self) -> bool {
+        self.view.is_focus()
+    }
+
     /// [left] hears each note the editor lets go, once its text is on disk,
     /// for format on save.
     pub fn connect_left(&self, left: impl Fn(String, String) + 'static) {
@@ -1138,7 +1145,7 @@ impl Editor {
         }
     }
 
-    /// Ctrl+Alt+Up and Down, the Mac's ⌥⌘↑ and ⌥⌘↓: the section the cursor
+    /// Ctrl+Alt+Page Up and Page Down, the Mac's ⌥⌘↑ and ⌥⌘↓: the section the cursor
     /// is in goes above the previous heading of its level or below the next,
     /// as one step to undo, the cursor with it. Above the first heading the
     /// lines move as Alt+Up and Down move them.
