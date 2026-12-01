@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 use crate::config::{ConfigFile, Value};
 use crate::job_search::JobKeys;
 use crate::task_status::{TaskStatuses, TaskType};
-use crate::vault::{VaultIndex, VaultTask};
+use crate::vault::{Vault, VaultIndex, VaultTask};
 
 /// The colours an area may have, each the app's own accent of that name.
 pub const COLORS: [&str; 9] = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "pink", "grey"];
@@ -290,6 +290,31 @@ impl Areas {
         }
         let jobs_area = self.list.iter().find(|a| a.jobs)?;
         jobs.holds(path).then_some(jobs_area)
+    }
+
+    /// The area of a file that is no note (a picture, a `.base`): by its folder only.
+    pub fn area_of_file(&self, path: &str, jobs: &JobNotes) -> Option<&Area> {
+        if Vault::is_note(path) {
+            return self.area_of_with(path, jobs);
+        }
+        let mut best: Option<(&Area, usize)> = None;
+        for area in &self.list {
+            for folder in &area.folders {
+                if path.starts_with(folder.as_str())
+                    && path[folder.len()..].starts_with('/')
+                    && best.is_none_or(|(_, len)| folder.len() > len)
+                {
+                    best = Some((area, folder.len()));
+                }
+            }
+        }
+        best.map(|(area, _)| area)
+    }
+
+    /// Every file of [index] in [scope]: what `--area` keeps.
+    pub fn files_in(&self, scope: &Scope, index: &VaultIndex) -> std::collections::HashSet<String> {
+        let jobs = JobNotes::of(index);
+        index.files.iter().filter(|path| scope.holds(self.area_of_file(path, &jobs).map(|a| a.id.as_str()))).cloned().collect()
     }
 
     /// The id of [path]'s area, or `None`.

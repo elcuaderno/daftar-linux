@@ -516,6 +516,9 @@ pub struct ExcludedFiles {
     pub patterns: Vec<Regex>,
     /// Whole file names, folded: `CLAUDE.md` hides `Work/CLAUDE.md`, not `MyCLAUDE.md`.
     pub names: HashSet<String>,
+    /// Only these paths, when set: an area's files, which `--area` and the
+    /// MCP's `area` keep (`docs/specs/redesign.md`, section 16).
+    pub only: Option<std::sync::Arc<HashSet<String>>>,
 }
 
 impl ExcludedFiles {
@@ -549,7 +552,14 @@ impl ExcludedFiles {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.prefixes.is_empty() && self.patterns.is_empty() && self.names.is_empty()
+        self.prefixes.is_empty() && self.patterns.is_empty() && self.names.is_empty() && self.only.is_none()
+    }
+
+    /// These files, with every path not in [only] left out too.
+    #[must_use]
+    pub fn keeping_only(mut self, only: HashSet<String>) -> ExcludedFiles {
+        self.only = Some(std::sync::Arc::new(only));
+        self
     }
 
     /// The folder at [path] is excluded itself, as `uploads/` excludes `uploads`.
@@ -608,6 +618,7 @@ impl ExcludedFiles {
         self.prefixes.iter().any(|p| folded.starts_with(p.as_str()))
             || (!self.names.is_empty() && self.names.contains(last_part(&folded)))
             || self.patterns.iter().any(|r| r.is_match(path))
+            || self.only.as_ref().is_some_and(|only| !only.contains(path))
     }
 
     /// What the lists leave out in the vault at [root], as the settings file

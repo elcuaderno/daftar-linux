@@ -12,6 +12,7 @@ macro_rules! out {
 
 mod agenda;
 mod alerts;
+mod areas;
 mod check;
 mod clip;
 mod drill;
@@ -124,6 +125,9 @@ enum Command {
         /// (--meaning) or null (the words alone).
         #[arg(long)]
         json: bool,
+        /// Only the notes of this area (its id or name, or `none`).
+        #[arg(long)]
+        area: Option<String>,
     },
     /// The notes nearest to a note in meaning, that it does not link to yet.
     Related {
@@ -189,11 +193,23 @@ enum Command {
         /// `# <day>` line before each day's; `--json` gives each its day as `group`.
         #[arg(long)]
         upcoming: bool,
+        /// Only the tasks of this area of `[areas]` (its id or name), or of
+        /// no area with `none`; with every other filter.
+        #[arg(long)]
+        area: Option<String>,
         #[command(flatten)]
         filters: work::Filters,
         /// One JSON array, each task with its path, line, status, dates and
         /// text (what `toggle --expect` takes), its ID, the IDs it depends
         /// on, whether it is blocked, who it waits for and its epic.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The vault's areas (`[areas.<id>]` of `.daftar.toml`) by their order,
+    /// then No area: id, name, open tasks, what is to do today and notes.
+    Areas {
+        /// One JSON array of `{"id", "name", "tasks", "folders", "jobs",
+        /// "open", "do_today", "notes"}`.
         #[arg(long)]
         json: bool,
     },
@@ -203,6 +219,9 @@ enum Command {
         /// The closed ones too (`epic_closed` of `[work]`).
         #[arg(long)]
         all: bool,
+        /// Only the epics whose note is in this area (its id or name, or `none`).
+        #[arg(long)]
+        area: Option<String>,
         /// One JSON array, each epic with its status, target, ID and progress.
         #[arg(long)]
         json: bool,
@@ -838,6 +857,10 @@ enum Command {
         /// The day (YYYY-MM-DD, `today`, `tomorrow` or `yesterday`); today at first.
         #[arg(long)]
         day: Option<String>,
+        /// Only the tasks and job events of this area (its id or name, or
+        /// `none`); the meetings stay whole.
+        #[arg(long, conflicts_with_all = ["notify", "install_timer"])]
+        area: Option<String>,
         /// One JSON object: `day`, `now`, `timeline`, `free`, `overdue`,
         /// `today`, `in_progress` and `jobs`.
         #[arg(long)]
@@ -1053,7 +1076,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("daftar-cli: {message}");
-            ExitCode::FAILURE
+            if areas::is_refusal(&message) { ExitCode::from(areas::BAD_AREA) } else { ExitCode::FAILURE }
         }
     }
 }
@@ -1126,6 +1149,18 @@ fn run(cli: Cli) -> Result<(), String> {
     }
     // What the lists leave out, as in the app: links to them still resolve.
     let hidden = ExcludedFiles::from_config(&root, &config(&root), cli.hidden);
+    // `--area` keeps the files of one area, as the focus does in the app.
+    let area = match &command {
+        Command::Tasks { area, action: None, .. }
+        | Command::Search { area, .. }
+        | Command::Epics { area, .. }
+        | Command::Agenda { area, .. } => area.clone(),
+        _ => None,
+    };
+    let hidden = match area {
+        Some(area) => areas::narrowed(&root, &Vault::index(&root, None), hidden, &area)?,
+        None => hidden,
+    };
     match command {
         Command::Tui => tui::run(root, cli.hidden)?,
         Command::Find { query, limit } => {
@@ -1134,7 +1169,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 out!("{path}");
             }
         }
-        Command::Search { query, limit, meaning, meaning_only, json } if meaning || meaning_only => {
+        Command::Search { query, limit, meaning, meaning_only, json, .. } if meaning || meaning_only => {
             let search = SearchIndex::new();
             let index = Vault::index(&root, Some(&search));
             let mut semantic = meaning::Meaning::open(&root)?;
@@ -1226,7 +1261,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 out!("{line}");
             }
         }
-        Command::Tasks { action: None, due, path, all, upcoming, filters, json } => {
+        Command::Tasks { action: None, due, path, all, upcoming, filters, json, .. } => {
             let index = Vault::index(&root, None);
             let by = due.as_deref().map(|text| day_argument(Some(text))).transpose()?.map(|day| day.to_string());
             let tasks: Vec<_> = hidden
@@ -1258,7 +1293,13 @@ fn run(cli: Cli) -> Result<(), String> {
                 out!("{}", task_line(&task));
             }
         }
-        Command::Epics { all, json } => {
+        Command::Areas { json } => {
+            let index = Vault::index(&root, None);
+            for line in areas::lines(&root, &index, &hidden, Day::today(), json)? {
+                out!("{line}");
+            }
+        }
+        Command::Epics { all, json, .. } => {
             let index = Vault::index(&root, None);
             for line in work::epics(&work::items(&root, &index, &hidden), all, json) {
                 out!("{line}");
@@ -1581,6 +1622,9 @@ fn run(cli: Cli) -> Result<(), String> {
             let found = repository(&root)?.doctor(large * 1_048_576).map_err(|e| e.to_string())?;
             for diagnosis in &found {
                 out!("{}\t{}\t{}", diagnosis.level, diagnosis.code, diagnosis.message);
+            }
+            for line in areas::problems(&root) {
+                out!("{line}");
             }
             if found.is_empty() {
                 out!("info\tclean\tnothing in a sync's way");
@@ -2494,6 +2538,55 @@ mod tests {
         assert_eq!(run_in(root, &["tasks", "--upcoming", "--json"]), Ok(()));
     }
 
+    /// docs/specs/redesign.md, case 63: `--area` keeps one area's tasks,
+    /// `--json` names each task's area, and `areas` counts them.
+    #[test]
+    fn the_cli_narrows_by_area() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path();
+        fs::create_dir_all(root.join("Tasks")).unwrap();
+        for (name, text) in [("HatchUp", "- [ ] h\n"), ("Personal", "- [ ] p\n"), ("Teaching", "- [ ] t\n")] {
+            fs::write(root.join(format!("Tasks/{name}.md")), text).unwrap();
+        }
+        let areas = "[areas.hatchup]\nname = \"HatchUp\"\ntasks = [\"Tasks/HatchUp.md\"]\norder = 1\n\n[areas.avee]\nname = \"Avee Health\"\ntasks = [\"Tasks/Avee Health.md\"]\norder = 2\n\n[areas.personal]\nname = \"Personal\"\ntasks = [\"Tasks/Personal.md\"]\norder = 3\n";
+        fs::write(root.join(".daftar.toml"), areas).unwrap();
+        let index = Vault::index(root, None);
+        let kept = |area: &str| -> Result<Vec<String>, String> {
+            let hidden = areas::narrowed(root, &index, ExcludedFiles::default(), area)?;
+            let mut texts: Vec<String> = hidden.tasks(&index).into_iter().map(|t| t.task.text).collect();
+            texts.sort();
+            Ok(texts)
+        };
+        assert_eq!(kept("hatchup").unwrap(), ["h"]);
+        assert_eq!(kept("HatchUp").unwrap(), ["h"]);
+        assert!(kept("avee health").unwrap().is_empty());
+        assert_eq!(kept("none").unwrap(), ["t"]);
+        let refused = kept("nope").unwrap_err();
+        assert_eq!(refused, "no area \"nope\": hatchup, avee, personal, none");
+        assert!(areas::is_refusal(&refused));
+        assert_eq!(run_in(root, &["tasks", "--area", "HatchUp", "--ready"]), Ok(()));
+        assert!(run_in(root, &["tasks", "--area", "nope"]).is_err_and(|e| areas::is_refusal(&e)));
+        // `--json` names the area of every task, whatever the filter.
+        let work = work::items(root, &index, &ExcludedFiles::default());
+        let rows: Vec<(String, serde_json::Value)> = ExcludedFiles::default()
+            .tasks(&index)
+            .iter()
+            .map(|t| (t.task.text.clone(), task_json(t, None, Some(&work))["area"].clone()))
+            .collect();
+        assert!(rows.contains(&("h".into(), serde_json::json!("hatchup"))) && rows.contains(&("t".into(), serde_json::Value::Null)));
+        let json: serde_json::Value = serde_json::from_str(
+            &areas::lines(root, &index, &ExcludedFiles::default(), Day::parse("2026-12-01").unwrap(), true).unwrap()[0],
+        )
+        .unwrap();
+        assert_eq!((json[0]["id"].as_str(), json[0]["open"].as_u64()), (Some("hatchup"), Some(1)));
+        assert_eq!((json[3]["id"].as_str(), json[3]["open"].as_u64()), (Some("none"), Some(1)));
+        // Doctor names the note an area lists that is not there.
+        assert_eq!(areas::problems(root), ["warning\tarea\tarea avee: no note Tasks/Avee Health.md"]);
+        // A vault with no areas refuses `--area`.
+        fs::remove_file(root.join(".daftar.toml")).unwrap();
+        assert_eq!(run_in(root, &["tasks", "--area", "hatchup"]), Err("the vault has no [areas]".into()));
+    }
+
     #[test]
     fn two_vaults_of_one_name_show_their_parents() {
         let home = tempfile::tempdir().unwrap();
@@ -2604,7 +2697,7 @@ mod tests {
 
     #[test]
     fn only_search_by_meaning_needs_the_model() {
-        let search = |meaning, meaning_only| Command::Search { query: vec![], limit: 1, meaning, meaning_only, json: true };
+        let search = |meaning, meaning_only| Command::Search { query: vec![], limit: 1, meaning, meaning_only, json: true, area: None };
         assert!(!needs_model(&search(false, false)));
         assert!(needs_model(&search(true, false)));
         assert!(needs_model(&search(false, true)));

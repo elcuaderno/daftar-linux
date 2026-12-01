@@ -111,6 +111,7 @@ impl Filters {
 /// The work of the vault at [root] as the notes the lists show it.
 pub fn items(root: &Path, index: &VaultIndex, hidden: &ExcludedFiles) -> WorkItems {
     WorkItems::new(index, &TaskStatuses::load(root), &WorkSettings::of(&crate::config(root)), |path| !hidden.contains(path))
+        .with_areas(&daftar_core::Areas::in_vault(root), index)
 }
 
 /// The fields `--json` adds to [row], a task's record.
@@ -121,6 +122,7 @@ pub fn add_json(work: &WorkItems, task: &VaultTask, row: &mut Value) {
     row["blocked"] = json!(i.is_some_and(|i| work.is_blocked(i)));
     row["waiting"] = json!(task.task.waiting);
     row["epic"] = json!(i.and_then(|i| work.epic(i)).map(|epic| epic.name.clone()));
+    row["area"] = json!(work.area_id(&task.path));
 }
 
 /// The task `note:line` names (the line from 1), as its note has it now.

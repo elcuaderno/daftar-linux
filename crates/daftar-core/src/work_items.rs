@@ -664,6 +664,11 @@ impl WorkItems {
         self
     }
 
+    /// The id of the area of the note at [path], when `with_areas` gave the areas.
+    pub fn area_id(&self, path: &str) -> Option<&str> {
+        self.area_of.get(path).map(|(id, _, _)| id.as_str())
+    }
+
     /// [i] as a query sees it, with its blocks and epic.
     pub fn query_task(&self, i: usize) -> QueryTask {
         let task = &self.tasks[i];

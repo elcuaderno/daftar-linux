@@ -222,7 +222,12 @@ impl Server {
         let config = crate::config(root);
         let hidden = ExcludedFiles::from_config(root, &config, self.show_hidden);
         let index = self.fresh_index();
-        let result = self.call_on(name, args, root, &config, &hidden, &index);
+        // An `area` keeps one area's notes (docs/specs/redesign.md, 16.3).
+        let narrowed = match args.optional("area") {
+            Some(area) if AREA_TOOLS.contains(&name) => crate::areas::narrowed(root, &index, hidden, area),
+            _ => Ok(hidden),
+        };
+        let result = narrowed.and_then(|hidden| self.call_on(name, args, root, &config, &hidden, &index));
         self.index = Some(index);
         result
     }
@@ -309,6 +314,7 @@ impl Server {
                 .collect(),
             "recent_changes" => recent_changes(root, args.count("days", 7))?,
             "vault_brief" => self.vault_brief(index, hidden, args.flag("audit"))?,
+            "areas" => crate::areas::lines(root, index, hidden, Day::today(), true)?,
             "note_history" => {
                 let path = crate::note_path(index, args.text("note")?)?;
                 let git = crate::repository(root)?;
@@ -1219,6 +1225,9 @@ impl Arguments<'_> {
 }
 
 /// The tools, with their JSON schemas.
+/// The reading tools an `area` narrows; the write tools take none, as a task is written where it is.
+const AREA_TOOLS: [&str; 8] = ["tasks", "query_tasks", "ready_tasks", "waiting_tasks", "search", "semantic_search", "epics", "vault_brief"];
+
 fn tools(read_only: bool) -> Vec<Value> {
     let string = |description: &str| json!({ "type": "string", "description": description });
     let integer = |description: &str| json!({ "type": "integer", "description": description });
@@ -1600,9 +1609,20 @@ fn tools(read_only: bool) -> Vec<Value> {
             true,
         ),
     ]);
+    all.push(tool(
+        "areas",
+        "The vault's areas (`[areas.<id>]` of `.daftar.toml`: a client, the job search, personal life), by their order, then No area, as one JSON array: each with its id, name, task notes, folders, whether it takes the job search, its open tasks, what is to do today and its notes. The id or the name is what the `area` argument of the reading tools takes.",
+        json!({}),
+        &[],
+        false,
+    ));
     for tool in &mut all {
-        let name = tool["name"].as_str().unwrap_or_default();
-        let traits = Traits::of(name);
+        let name = tool["name"].as_str().unwrap_or_default().to_string();
+        if AREA_TOOLS.contains(&name.as_str()) {
+            tool["inputSchema"]["properties"]["area"] =
+                string("Only the notes and tasks of this area: its id or name as `areas` lists it, or `none` for the notes no area claims");
+        }
+        let traits = Traits::of(&name);
         let writes = !tool["annotations"]["readOnlyHint"].as_bool().unwrap_or(true);
         tool["title"] = json!(traits.title);
         tool["annotations"] = json!({
@@ -1675,6 +1695,7 @@ impl Traits {
             "ready_tasks" => "Ready Tasks",
             "waiting_tasks" => "Waiting Tasks",
             "epics" => "Epics",
+            "areas" => "Areas",
             "epic_status" => "Epic Status",
             "add_task_id" => "Add Task ID",
             "link_tasks" => "Link Tasks",
@@ -1981,6 +2002,32 @@ mod tests {
         );
         assert!(!error, "{text}");
         assert!(text.contains("- [-] Water the mint") && text.contains("[reason:: rained]"), "{text}");
+    }
+
+    /// docs/specs/redesign.md, 16.3: the reading tools take an `area`, an
+    /// unknown one is refused with the CLI's words, and `areas` lists them.
+    #[test]
+    fn an_area_narrows_the_reading_tools() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("Tasks")).unwrap();
+        fs::write(root.path().join("Tasks/HatchUp.md"), "- [ ] Ship the panel\n").unwrap();
+        fs::write(root.path().join("Tasks/Personal.md"), "- [ ] Call the bank\n").unwrap();
+        fs::write(root.path().join(".daftar.toml"), "[areas.hatchup]\nname = \"HatchUp\"\ntasks = [\"Tasks/HatchUp.md\"]\n").unwrap();
+        let mut server = server(root.path(), true);
+        let (text, error) = call(&mut server, "tasks", json!({ "area": "HatchUp" }));
+        assert!(!error && text.contains("Ship the panel") && !text.contains("Call the bank"), "{text}");
+        let (text, error) = call(&mut server, "ready_tasks", json!({ "area": "none" }));
+        assert!(!error && text.contains("Call the bank") && !text.contains("Ship the panel"), "{text}");
+        let (text, error) = call(&mut server, "tasks", json!({ "area": "nope" }));
+        assert!(error && text == "no area \"nope\": hatchup, none", "{text}");
+        let (text, error) = call(&mut server, "areas", json!({}));
+        let rows: Value = serde_json::from_str(&text).unwrap();
+        assert!(!error && rows[0]["id"] == "hatchup" && rows[0]["open"] == 1 && rows[1]["id"] == "none", "{text}");
+        let listed = tools(true);
+        let tasks = listed.iter().find(|t| t["name"] == "tasks").unwrap();
+        assert!(tasks["inputSchema"]["properties"]["area"].is_object());
+        let toggle = tools(false).into_iter().find(|t| t["name"] == "toggle_task").unwrap();
+        assert!(toggle["inputSchema"]["properties"]["area"].is_null());
     }
 
     #[test]
