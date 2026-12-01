@@ -16,11 +16,11 @@ use daftar_core::properties::{PropertyEdit, PropertySheet, PropertyValue};
 use daftar_core::{Card, Drill, DrillState, DueTasks, JobKeys, JobSearch, RandomNote, Rating};
 
 use daftar_core::{
-    Bookmarks, Clock, ConfigFile, Day, ExcludedFiles, ParsedTask, QueryTask, QuickCapture, SearchIndex, Sections, TaskLine, TaskStatuses,
+    Bookmarks, Clock, ConfigFile, Day, ExcludedFiles, ParsedTask, QuickCapture, SearchIndex, Sections, TaskAt, TaskLine, TaskStatuses,
     TaskType, TasksQuery, Vault, VaultEdits, VaultIndex, VaultMoves, VaultTask,
 };
 
-use crate::{check, vault_commands};
+use crate::{check, vault_commands, work};
 
 pub mod http;
 
@@ -39,7 +39,9 @@ write in). A task is changed by its note, line and text as `tasks` printed them;
 refused, so list the tasks again. `note_context` reads a note with everything that holds its state \
 elsewhere (tasks and lines that link to it, its last commits) in one call. To change what a note says, \
 `set_property` sets its front matter, `replace_in_note` swaps one exact passage and `replace_section` \
-rewrites the text under a heading; each reads the file again and refuses when it changed. `commit` \
+rewrites the text under a heading; each reads the file again and refuses when it changed. A task with \
+an ID (🆔) can be named by `id` instead; `ready_tasks`, `waiting_tasks`, `epics` and `epic_status` show \
+the work as a plan, and `link_tasks` makes one task wait on another (⛔). `commit` \
 commits the files named with a message, then pulls with a rebase and pushes, as the vault's workflow does.";
 
 /// What the server keeps between calls: the full-text index, which takes a
@@ -276,7 +278,30 @@ impl Server {
             "list_folder" => list_folder(index, hidden, args.optional("folder").unwrap_or_default())?,
             "tags" => tags(index, hidden, args.optional("tag")),
             "tasks" => tasks(index, hidden, args)?,
-            "query_tasks" => query_tasks(index, hidden, args.text("query")?, args.optional("note"))?,
+            "query_tasks" => query_tasks(root, index, hidden, args.text("query")?, args.optional("note"))?,
+            "get_task" => work::get_task(&work::items(root, index, hidden), root, args.text("id")?)?,
+            "ready_tasks" => work::ready(&work::items(root, index, hidden), Day::today(), args.count("limit", 50)),
+            "waiting_tasks" => work::waiting(&work::items(root, index, hidden)),
+            "epic_status" => work::epic_status(&work::items(root, index, hidden), &crate::note_path(index, args.text("note")?)?)?,
+            "epics" => work::epics(&work::items(root, index, hidden), args.flag("all"), false),
+            "add_task_id" => {
+                let (path, at, task) = task_at(root, index, args)?;
+                let id = work::add_id(root, index, &TaskAt { path: path.clone(), line: at, text: task.text })?;
+                vec![format!("{path}:{}\t🆔 {id}", at + 1)]
+            }
+            "link_tasks" => {
+                let (path, at, task) = task_at(root, index, args)?;
+                let blocked = TaskAt { path, line: at, text: task.text };
+                let blocker = match args.0.get("blocked_by") {
+                    Some(Value::String(id)) => work::task_with_id(root, index, id.trim())?,
+                    Some(named) => {
+                        let (path, at, task) = task_at(root, index, &Arguments(named))?;
+                        TaskAt { path, line: at, text: task.text }
+                    }
+                    None => return Err("blocked_by is needed: an ID, or {note, line, text}".into()),
+                };
+                vec![work::link(root, index, &blocked, &blocker)?]
+            }
             "task_statuses" => TaskStatuses::load(root)
                 .all
                 .iter()
@@ -385,7 +410,9 @@ impl Server {
                     "cancelled" => cancelled_symbol(),
                     symbol => symbol.to_string(),
                 };
-                vec![vault_commands::set_status(root, &path, at, &status, args.optional("reason"), Day::today())?]
+                let given =
+                    vault_commands::Given { reason: args.given("reason"), waiting: args.given("waiting"), epic: args.given("epic") };
+                vec![vault_commands::set_status(root, &path, at, &status, given, Day::today())?]
             }
             "edit_task" => {
                 let (path, at, _) = task_at(root, index, args)?;
@@ -414,6 +441,11 @@ impl Server {
                     }
                     if let Some(value) = args.0.get("priority").and_then(Value::as_str) {
                         fields.priority = priority(value);
+                    }
+                    for (key, slot) in [("waiting", &mut fields.waiting), ("epic", &mut fields.epic)] {
+                        if let Some(value) = args.given(key) {
+                            *slot = Some(value.trim().to_string()).filter(|v| !v.is_empty());
+                        }
                     }
                     VaultEdits::edit_task(text, at, &before, &fields)
                 })
@@ -591,7 +623,7 @@ pub(crate) fn vault_brief(
 }
 
 /// The tools that write to the vault, which `--read-only` leaves out.
-const WRITES: [&str; 13] = [
+const WRITES: [&str; 15] = [
     "capture",
     "append_to_note",
     "create_note",
@@ -605,6 +637,8 @@ const WRITES: [&str; 13] = [
     "commit",
     "move_note",
     "drill_rate",
+    "add_task_id",
+    "link_tasks",
 ];
 
 /// A priority's emoji from its name or its emoji; `None` for none or a word it does not know.
@@ -771,15 +805,16 @@ fn tasks(index: &VaultIndex, hidden: &ExcludedFiles, args: &Arguments) -> Result
     Ok(tasks.iter().take(args.count("limit", 200)).map(crate::task_line).collect())
 }
 
-fn query_tasks(index: &VaultIndex, hidden: &ExcludedFiles, source: &str, note: Option<&str>) -> Result<Vec<String>, String> {
+fn query_tasks(root: &Path, index: &VaultIndex, hidden: &ExcludedFiles, source: &str, note: Option<&str>) -> Result<Vec<String>, String> {
     let file = note.map(|n| crate::note_path(index, n)).transpose()?;
     let query = TasksQuery::parse(source, file.as_deref());
     let mut lines: Vec<String> = query.not_understood.iter().map(|l| format!("not understood, so not applied: {l}")).collect();
     let mut tasks = hidden.tasks(index);
     tasks.sort_by(|a, b| (&a.path, a.task.line).cmp(&(&b.path, b.task.line)));
+    let work = work::items(root, index, hidden);
     let mut open: Vec<String> = Vec::new();
-    for task in query.run(tasks, Day::today(), |t| QueryTask::from(t)) {
-        for (level, name) in query.groups(&QueryTask::from(&task)).iter().enumerate() {
+    for task in query.run(tasks, Day::today(), |t| work.query_view(t)) {
+        for (level, name) in query.groups(&work.query_view(&task)).iter().enumerate() {
             if open.get(level) == Some(name) {
                 continue;
             }
@@ -1102,7 +1137,15 @@ pub(crate) fn create_note(root: &Path, path: &str, text: &str) -> Result<String,
 
 /// The task a tool names by `note`, `line` (from 1) and `text`, which must
 /// still be on that line: a line that moved since it was read is refused.
+/// Or by `id`, the task with that 🆔 now, refused when two tasks have it.
 fn task_at(root: &Path, index: &VaultIndex, args: &Arguments) -> Result<(String, usize, ParsedTask), String> {
+    if let Some(id) = args.optional("id").filter(|_| args.optional("note").is_none()) {
+        let found = work::task_with_id(root, index, id.trim())?;
+        let text = fs::read_to_string(root.join(&found.path)).map_err(|e| format!("{}: {e}", found.path))?;
+        let raw = text.split('\n').nth(found.line).unwrap_or_default().trim_end_matches('\r');
+        let task = TaskLine::parse(raw, found.line, "").ok_or_else(|| format!("{}:{} is not a task", found.path, found.line + 1))?;
+        return Ok((found.path, found.line, task));
+    }
     let path = crate::note_path(index, args.text("note")?)?;
     let line = args.count("line", 0);
     let at = line.checked_sub(1).ok_or("line counts from 1")?;
@@ -1142,6 +1185,11 @@ struct Arguments<'a>(&'a Value);
 impl Arguments<'_> {
     fn optional(&self, name: &str) -> Option<&str> {
         self.0.get(name).and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+    }
+
+    /// A field given to a tool, empty too (which takes it away); `None` when not given.
+    fn given(&self, name: &str) -> Option<&str> {
+        self.0.get(name).and_then(Value::as_str)
     }
 
     fn text(&self, name: &str) -> Result<&str, String> {
@@ -1189,6 +1237,7 @@ fn tools(read_only: bool) -> Vec<Value> {
             "note": string(note),
             "line": integer("The task's line, from 1, as `tasks` printed it"),
             "text": string("The task's text as `tasks` printed it; the call is refused when the line no longer holds it"),
+            "id": string("The task's ID (🆔), in place of note, line and text: the task that has it now; refused when two do"),
         });
         if let (Some(properties), Some(extra)) = (properties.as_object_mut(), extra.as_object()) {
             properties.extend(extra.clone());
@@ -1267,7 +1316,7 @@ fn tools(read_only: bool) -> Vec<Value> {
         ),
         tool(
             "tasks",
-            "Tasks in the Tasks plugin's format, the ones due first: `path:line`, a tab, `[status] text` and their dates (⏳ scheduled, 📅 due, ✅ done, ❌ cancelled, 🔁 repeat, 💬 reason).",
+            "Tasks in the Tasks plugin's format, the ones due first: `path:line`, a tab, `[status] text` and their dates (⏳ scheduled, 📅 due, ✅ done, ❌ cancelled, 🔁 repeat, 💬 reason, 👤 who it waits for).",
             json!({
                 "due": string("Only those due or scheduled by this day: YYYY-MM-DD, `today`, `tomorrow` or `yesterday`"),
                 "path": string("Only in notes whose path starts with this, as `Tasks/`"),
@@ -1279,7 +1328,7 @@ fn tools(read_only: bool) -> Vec<Value> {
         ),
         tool(
             "query_tasks",
-            "Runs a Tasks plugin query, one instruction a line, as a ```tasks block does: `not done`, `due before next week`, `path includes Tasks/Work`, `status.name is In Review`, `has reason`, `done after 7 days ago`, `group by filename`, `sort by due`, `limit 50`. Lines it does not understand are listed first.",
+            "Runs a Tasks plugin query, one instruction a line, as a ```tasks block does: `not done`, `due before next week`, `path includes Tasks/Work`, `status.name is In Review`, `has reason`, `is blocked`, `waiting includes Sara`, `epic includes Bayat`, `status.category is started`, `done after 7 days ago`, `group by epic`, `sort by due`, `limit 50`. Lines it does not understand are listed first.",
             json!({ "query": string("The query's lines"), "note": string("The note the query stands in, for {{query.file.path}}") }),
             &["query"],
             false,
@@ -1357,28 +1406,35 @@ fn tools(read_only: bool) -> Vec<Value> {
         ),
         tool(
             "toggle_task",
-            "Ticks an open task, or opens a closed one, as a click does: done dates and the next occurrence of a repeating task are written as the Tasks plugin writes them.",
+            "Ticks an open task, or opens a closed one, as a click does: done dates and the next occurrence of a repeating task are written as the Tasks plugin writes them. Name the task by note, line and text, or by id.",
             task(json!({})),
-            &["note", "line", "text"],
+            &[],
             true,
         ),
         tool(
             "set_task_status",
-            "Sets a task's status (a symbol from `task_statuses`: ` `, `/`, `x`, `-`, or `cancelled`), with an optional reason kept as `[reason:: …]`.",
-            task(json!({ "status": string("One status symbol, or `cancelled`"), "reason": string("Why; empty takes the reason away") })),
-            &["note", "line", "text", "status"],
+            "Sets a task's status (a symbol from `task_statuses`: ` `, `/`, `x`, `-`, or `cancelled`), with an optional reason kept as `[reason:: …]` and who it waits for as `[waiting:: …]` (both go with the old status unless given again), and its epic as `[epic:: …]`. Name the task by note, line and text, or by id.",
+            task(json!({
+                "status": string("One status symbol, or `cancelled`"),
+                "reason": string("Why; empty takes the reason away"),
+                "waiting": string("Who owes the next step (a person, a team, a company, or a [[link]]); empty takes it away"),
+                "epic": string("The epic note it belongs to, as `[[Bayat]]`; empty takes it away"),
+            })),
+            &["status"],
             true,
         ),
         tool(
             "edit_task",
-            "Sets a task's start, scheduled or due date (YYYY-MM-DD; an empty string takes it away) and its priority (highest, high, medium, low, lowest or none), as the app's task form does; what is not given stays.",
+            "Sets a task's start, scheduled or due date (YYYY-MM-DD; an empty string takes it away), its priority (highest, high, medium, low, lowest or none), who it waits for and its epic, as the app's task form does; what is not given stays. Name the task by note, line and text, or by id.",
             task(json!({
                 "start": string("🛫, YYYY-MM-DD or empty"),
                 "scheduled": string("⏳, YYYY-MM-DD or empty"),
                 "due": string("📅, YYYY-MM-DD or empty"),
                 "priority": string("highest, high, medium, low, lowest or none"),
+                "waiting": string("Who owes the next step, kept as `[waiting:: …]`; empty takes it away"),
+                "epic": string("The epic note it belongs to, as `[[Bayat]]`, kept as `[epic:: …]`; empty takes it away"),
             })),
-            &["note", "line", "text"],
+            &[],
             true,
         ),
         tool(
@@ -1448,12 +1504,68 @@ fn tools(read_only: bool) -> Vec<Value> {
         ),
         tool(
             "postpone_task",
-            "Moves a task's due date (else scheduled, else start) on, as the Tasks plugin's Postpone does.",
+            "Moves a task's due date (else scheduled, else start) on, as the Tasks plugin's Postpone does. Name the task by note, line and text, or by id.",
             task(json!({ "by": string("day, 2days, 3days, week, 2weeks or month; day at first") })),
-            &["note", "line", "text"],
+            &[],
             true,
         ),
     ];
+    all.extend([
+        tool(
+            "get_task",
+            "The task with an ID (🆔): its note and line, the line as written, its text, status (symbol, name, type, category), dates, reason, who it waits for and its epic, each task it depends on (⛔) with its text and status, and the open tasks it blocks.",
+            json!({ "id": string("The task's ID") }),
+            &["id"],
+            false,
+        ),
+        tool(
+            "ready_tasks",
+            "The tasks to do now: open, not on hold, not blocked by an open task, and not starting or scheduled after today; by note and heading, each group by due day, then priority. A task line shows 🔒 and its first blocker when blocked, and ◆ and its epic.",
+            json!({ "limit": integer("How many tasks, 50 at first") }),
+            &[],
+            false,
+        ),
+        tool(
+            "waiting_tasks",
+            "The open tasks waiting on someone (on hold, or with `[waiting:: …]`), grouped by who, `Someone` when no one is named; the oldest scheduled first.",
+            json!({}),
+            &[],
+            false,
+        ),
+        tool(
+            "epics",
+            "The epics, notes whose front matter has `type: epic`, in the order of the Epics board: status, target, done/total, blocked, waiting, path.",
+            json!({ "all": boolean("The closed ones too") }),
+            &[],
+            false,
+        ),
+        tool(
+            "epic_status",
+            "One epic: its status, target and ID, its progress (done of the tasks that are not cancelled, blocked, waiting), its open tasks with their IDs, and the blocked ones with what blocks them.",
+            json!({ "note": string(note) }),
+            &["note"],
+            false,
+        ),
+        tool(
+            "add_task_id",
+            "Gives a task an ID (🆔, the note's `prefix` and 4 characters), or keeps the one it has, and answers it: for `link_tasks` and `get_task`.",
+            task(json!({})),
+            &[],
+            true,
+        ),
+        tool(
+            "link_tasks",
+            "Makes a task wait on another (⛔ finish-to-start): the blocker gets an ID when it has none, and the task's ⛔ list gets it once. Both lines are refused when they moved.",
+            task(json!({
+                "blocked_by": {
+                    "description": "The task it waits on: its ID, or {note, line, text} as `tasks` printed it",
+                    "anyOf": [{ "type": "string" }, { "type": "object", "properties": { "note": { "type": "string" }, "line": { "type": "integer" }, "text": { "type": "string" } }, "required": ["note", "line", "text"] }],
+                },
+            })),
+            &["blocked_by"],
+            true,
+        ),
+    ]);
     all.extend([
         tool(
             "random_note",
@@ -1523,7 +1635,7 @@ impl Traits {
         let (destructive, idempotent) = match name {
             "set_property" | "replace_section" => (true, true),
             "replace_in_note" | "edit_task" => (true, false),
-            "set_task_status" => (false, true),
+            "set_task_status" | "add_task_id" | "link_tasks" => (false, true),
             _ => (false, false),
         };
         let title = match name {
@@ -1559,6 +1671,13 @@ impl Traits {
             "doctor" => "Repository Doctor",
             "job_pipeline" => "Job Pipeline",
             "postpone_task" => "Postpone Task",
+            "get_task" => "Get Task",
+            "ready_tasks" => "Ready Tasks",
+            "waiting_tasks" => "Waiting Tasks",
+            "epics" => "Epics",
+            "epic_status" => "Epic Status",
+            "add_task_id" => "Add Task ID",
+            "link_tasks" => "Link Tasks",
             "random_note" => "Random Note",
             "drill_due" => "Drill Cards Due",
             "drill_card" => "Drill Card",
@@ -1865,6 +1984,46 @@ mod tests {
     }
 
     #[test]
+    fn tasks_are_named_by_id_and_linked_into_epics() {
+        let root = vault();
+        fs::write(root.path().join("Bayat.md"), "---\ntype: epic\nstatus: active\n---\n# Bayat\n").unwrap();
+        fs::write(root.path().join("Work.md"), "---\nprefix: by\n---\n- [ ] Stage [epic:: [[Bayat]]]\n- [ ] Release [epic:: [[Bayat]]]\n")
+            .unwrap();
+        let mut server = server(root.path(), false);
+        let (text, error) = call(&mut server, "add_task_id", json!({ "note": "Work", "line": 4, "text": "Stage" }));
+        assert!(!error, "{text}");
+        let id = text.split("🆔 ").nth(1).unwrap().to_string();
+        assert!(id.starts_with("by-"), "{id}");
+        let (text, error) = call(&mut server, "link_tasks", json!({ "note": "Work", "line": 5, "text": "Release", "blocked_by": id }));
+        assert!(!error && text.ends_with(&format!("⛔ {id}")), "{text}");
+        let (text, _) = call(&mut server, "get_task", json!({ "id": id }));
+        assert!(text.contains("epic: Bayat (Bayat.md)") && text.contains("blocks: Work.md:5"), "{text}");
+        let (text, _) = call(&mut server, "epic_status", json!({ "note": "Bayat" }));
+        assert!(text.contains("progress: 0/2 done (0%), 0 canceled, 1 blocked, 0 waiting"), "{text}");
+        let (text, _) = call(&mut server, "epics", json!({}));
+        assert_eq!(text, "active\t-\t0/2\t1 blocked\t0 waiting\tBayat.md");
+        let (text, _) = call(&mut server, "query_tasks", json!({ "query": "is blocked" }));
+        assert!(text.contains("Release") && !text.contains("Stage"), "{text}");
+        // By its ID, with who it waits for; the waiting goes with the next status.
+        let (text, error) = call(&mut server, "set_task_status", json!({ "id": id, "status": "/", "waiting": "Arian" }));
+        assert!(!error && text.contains("- [/] Stage [waiting:: Arian] [epic:: [[Bayat]]]"), "{text}");
+        let (text, _) = call(&mut server, "waiting_tasks", json!({}));
+        assert!(text.starts_with("## Arian\nWork.md:4"), "{text}");
+        let (text, error) = call(&mut server, "toggle_task", json!({ "id": id }));
+        assert!(!error && text.contains("- [x] Stage [epic:: [[Bayat]]] 🆔"), "{text}");
+        let (text, _) = call(&mut server, "ready_tasks", json!({}));
+        assert!(text.contains("Release") && text.contains("Water the mint"), "{text}");
+        let (text, error) = call(&mut server, "edit_task", json!({ "id": id, "epic": "" }));
+        assert!(!error && !text.contains("[epic::"), "{text}");
+        let (text, error) = call(&mut server, "get_task", json!({ "id": "nope" }));
+        assert!(error && text.contains("no task has the ID nope"), "{text}");
+        // Two tasks with one ID are refused, naming both.
+        fs::write(root.path().join("Copy.md"), format!("- [ ] Copy 🆔 {id}\n")).unwrap();
+        let (text, error) = call(&mut server, "toggle_task", json!({ "id": id }));
+        assert!(error && text.contains("Copy.md:1") && text.contains("Work.md:4"), "{text}");
+    }
+
+    #[test]
     fn it_adds_to_notes_and_makes_new_ones_but_never_over_one() {
         let root = vault();
         let mut server = server(root.path(), false);
@@ -2032,6 +2191,10 @@ mod tests {
         assert_eq!(hints("set_property")["idempotentHint"], true);
         assert_eq!(hints("commit")["openWorldHint"], true);
         assert_eq!(hints("search")["openWorldHint"], false);
+        assert_eq!(hints("get_task")["readOnlyHint"], true);
+        assert_eq!(hints("link_tasks")["readOnlyHint"], false);
+        assert_eq!(hints("link_tasks")["idempotentHint"], true);
+        assert!(tools(true).iter().all(|tool| tool["name"] != "add_task_id" && tool["name"] != "link_tasks"));
     }
 
     #[test]

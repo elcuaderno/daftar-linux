@@ -183,7 +183,7 @@ impl Agenda {
                 row
             })
             .collect();
-        let tasks = |list: &[VaultTask]| -> Value { list.iter().map(|t| crate::task_json(t, None)).collect() };
+        let tasks = |list: &[VaultTask]| -> Value { list.iter().map(|t| crate::task_json(t, None, None)).collect() };
         json!({
             "day": self.day.to_string(),
             "now": self.now.map(|n| n.format("%H:%M").to_string()),

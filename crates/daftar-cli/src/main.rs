@@ -37,6 +37,7 @@ mod similar;
 mod tui;
 mod vault_commands;
 mod watching;
+mod work;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -50,9 +51,9 @@ use clap_complete::engine::{ArgValueCandidates, CompletionCandidate};
 use daftar_core::properties::PropertyValue;
 
 use daftar_core::{
-    CalendarEvents, Candidate, Clock, ConfigFile, Day, Drill, DrillState, ExcludedFiles, Git, Place, QueryTask, QuickCapture,
-    QuickSwitcher, RandomNote, ReplaceOptions, SearchIndex, Sections, Side, SyncFailure, TaskLine, TaskStatuses, TaskType, TasksQuery,
-    Vault, VaultEdits, VaultIndex, VaultTask,
+    CalendarEvents, Candidate, Clock, ConfigFile, Day, Drill, DrillState, ExcludedFiles, Git, Place, QuickCapture, QuickSwitcher,
+    RandomNote, ReplaceOptions, SearchIndex, Sections, Side, SyncFailure, TaskLine, TaskStatuses, TaskType, TasksQuery, Vault, VaultEdits,
+    VaultIndex, VaultTask,
 };
 
 /// `mcp --http`'s options, apart from the command's own, so clap builds
@@ -170,8 +171,10 @@ enum Command {
         #[arg(long)]
         download_model: bool,
     },
-    /// Open tasks, the ones due first.
+    /// Open tasks, the ones due first; `id`, `block` and `archive` change them.
     Tasks {
+        #[command(subcommand)]
+        action: Option<work::Action>,
         /// Only the ones due or scheduled by this day (YYYY-MM-DD, `today`, `tomorrow` or `yesterday`).
         #[arg(long)]
         due: Option<String>,
@@ -181,8 +184,35 @@ enum Command {
         /// Closed tasks too.
         #[arg(long)]
         all: bool,
+        /// Only the ones to do now: open, not on hold, not blocked, and not
+        /// starting or scheduled after today.
+        #[arg(long)]
+        ready: bool,
+        /// Only the ones waiting on someone: on hold, or with `[waiting:: …]`.
+        #[arg(long)]
+        waiting: bool,
+        /// Only the ones blocked: open, and waiting (⛔) on an open task.
+        #[arg(long)]
+        blocked: bool,
+        /// Only the tasks of this epic note (`type: epic`).
+        #[arg(long, add = ArgValueCandidates::new(note_candidates))]
+        epic: Option<String>,
+        /// Only the task with this ID (🆔).
+        #[arg(long)]
+        id: Option<String>,
         /// One JSON array, each task with its path, line, status, dates and
-        /// text (what `toggle --expect` takes).
+        /// text (what `toggle --expect` takes), its ID, the IDs it depends
+        /// on, whether it is blocked, who it waits for and its epic.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The epics, notes whose front matter has `type: epic`, in the order of
+    /// the Epics board: status, target, done/total, blocked, waiting, path.
+    Epics {
+        /// The closed ones too (`epic_closed` of `[work]`).
+        #[arg(long)]
+        all: bool,
+        /// One JSON array, each epic with its status, target, ID and progress.
         #[arg(long)]
         json: bool,
     },
@@ -1200,28 +1230,42 @@ fn run(cli: Cli) -> Result<(), String> {
                 out!("{}\t{}", hit.path, snippet(&hit.snippet, color));
             }
         }
-        Command::Tasks { due, path, all, json } => {
+        Command::Tasks { action: Some(action), .. } => {
+            for line in work::run(action, &root, &hidden)? {
+                out!("{line}");
+            }
+        }
+        Command::Tasks { action: None, due, path, all, ready, waiting, blocked, epic, id, json } => {
             let index = Vault::index(&root, None);
             let by = due.as_deref().map(|text| day_argument(Some(text))).transpose()?.map(|day| day.to_string());
-            let mut tasks: Vec<_> = hidden
+            let tasks: Vec<_> = hidden
                 .tasks(&index)
                 .into_iter()
                 .filter(|t| all || !TaskLine::is_closed(t.task.status))
                 .filter(|t| path.as_deref().is_none_or(|p| t.path.starts_with(p)))
                 .filter(|t| by.as_deref().is_none_or(|by| t.task.due.as_deref().or(t.task.scheduled.as_deref()).is_some_and(|d| d <= by)))
                 .collect();
+            let work = work::items(&root, &index, &hidden);
+            let filters = work::Filters { ready, waiting, blocked, epic, id };
+            let mut tasks = filters.apply(&index, &work, tasks, Day::today())?;
             // Due first, the earliest on top; then by note and line.
             tasks.sort_by(|a, b| {
                 let day = |t: &VaultTask| t.task.due.clone().or_else(|| t.task.scheduled.clone()).unwrap_or_else(|| "9999".into());
                 day(a).cmp(&day(b)).then(a.path.cmp(&b.path)).then(a.task.line.cmp(&b.task.line))
             });
             if json {
-                let rows: Vec<serde_json::Value> = tasks.iter().map(|task| task_json(task, None)).collect();
+                let rows: Vec<serde_json::Value> = tasks.iter().map(|task| task_json(task, None, Some(&work))).collect();
                 out!("{}", serde_json::Value::Array(rows));
                 return Ok(());
             }
             for task in tasks {
                 out!("{}", task_line(&task));
+            }
+        }
+        Command::Epics { all, json } => {
+            let index = Vault::index(&root, None);
+            for line in work::epics(&work::items(&root, &index, &hidden), all, json) {
+                out!("{line}");
             }
         }
         Command::Query { lines, note, json, strict } => {
@@ -1241,6 +1285,7 @@ fn run(cli: Cli) -> Result<(), String> {
             };
             let mut tasks = hidden.tasks(&index);
             tasks.sort_by(|a, b| (&a.path, a.task.line).cmp(&(&b.path, b.task.line)));
+            let work = work::items(&root, &index, &hidden);
             let mut rows = Vec::new();
             for source in sources {
                 let query = TasksQuery::parse(&source, file.as_deref());
@@ -1251,15 +1296,15 @@ fn run(cli: Cli) -> Result<(), String> {
                     return Err(format!("{} lines of the query not understood", query.not_understood.len()));
                 }
                 if json {
-                    for task in query.run(tasks.clone(), Day::today(), |t| QueryTask::from(t)) {
-                        rows.push(task_json(&task, Some(query.groups(&QueryTask::from(&task)))));
+                    for task in query.run(tasks.clone(), Day::today(), |t| work.query_view(t)) {
+                        rows.push(task_json(&task, Some(query.groups(&work.query_view(&task))), Some(&work)));
                     }
                     continue;
                 }
                 // A group's name on its own line, `#` once per level, when it changes.
                 let mut open: Vec<String> = Vec::new();
-                for task in query.run(tasks.clone(), Day::today(), |t| QueryTask::from(t)) {
-                    let groups = query.groups(&QueryTask::from(&task));
+                for task in query.run(tasks.clone(), Day::today(), |t| work.query_view(t)) {
+                    let groups = query.groups(&work.query_view(&task));
                     for (level, name) in groups.iter().enumerate() {
                         if open.get(level) == Some(name) {
                             continue;
@@ -1571,7 +1616,17 @@ fn run(cli: Cli) -> Result<(), String> {
             let index = Vault::index(&root, None);
             let path = note_path(&index, &note)?;
             let at = line.checked_sub(1).ok_or("lines count from 1")?;
-            out!("{}", vault_commands::set_status(&root, &path, at, &status, reason.as_deref(), Day::today())?);
+            out!(
+                "{}",
+                vault_commands::set_status(
+                    &root,
+                    &path,
+                    at,
+                    &status,
+                    vault_commands::Given { reason: reason.as_deref(), ..Default::default() },
+                    Day::today()
+                )?
+            );
         }
         Command::Cancel { note, line, reason } => {
             let index = Vault::index(&root, None);
@@ -1580,7 +1635,17 @@ fn run(cli: Cli) -> Result<(), String> {
             // The vault's own cancelled status, `-` unless its settings say otherwise.
             let statuses = TaskStatuses::current();
             let symbol = statuses.all.iter().find(|s| s.kind == TaskType::Cancelled).map_or('-', |s| s.symbol);
-            out!("{}", vault_commands::set_status(&root, &path, at, &symbol.to_string(), reason.as_deref(), Day::today())?);
+            out!(
+                "{}",
+                vault_commands::set_status(
+                    &root,
+                    &path,
+                    at,
+                    &symbol.to_string(),
+                    vault_commands::Given { reason: reason.as_deref(), ..Default::default() },
+                    Day::today()
+                )?
+            );
         }
         Command::Statuses => {
             for status in &TaskStatuses::load(&root).all {
@@ -2067,7 +2132,9 @@ fn writes(command: &Command) -> bool {
         | Command::Clip { .. }
         | Command::SortHeadings { .. }
         | Command::Capture { .. }
-        | Command::Inbox { action: Some(inbox::Action::Move { .. }), .. } => true,
+        | Command::Inbox { action: Some(inbox::Action::Move { .. }), .. }
+        | Command::Tasks { action: Some(work::Action::Id { .. } | work::Action::Block { .. }), .. } => true,
+        Command::Tasks { action: Some(work::Action::Archive { dry_run, .. }), .. } => !dry_run,
         Command::Mv { dry_run, .. }
         | Command::RenameTag { dry_run, .. }
         | Command::Replace { dry_run, .. }
@@ -2204,12 +2271,16 @@ fn task_line(task: &VaultTask) -> String {
     if let Some(reason) = &t.reason {
         line.push_str(&format!(" 💬 {reason}"));
     }
+    if let Some(waiting) = &t.waiting {
+        line.push_str(&format!(" 👤 {}", daftar_core::WorkItems::waiting_name(waiting)));
+    }
     line
 }
 
 /// [task] for a script: `line` counts from 1, as `toggle` takes it, and
-/// `text` is what `toggle --expect` and the MCP tools check the line against.
-fn task_json(task: &VaultTask, groups: Option<Vec<String>>) -> serde_json::Value {
+/// `text` is what `toggle --expect` and the MCP tools check the line against;
+/// with [work], its ID, dependencies, blocked, waiting and epic too.
+fn task_json(task: &VaultTask, groups: Option<Vec<String>>, work: Option<&daftar_core::WorkItems>) -> serde_json::Value {
     let t = &task.task;
     let mut row = serde_json::json!({
         "path": task.path, "line": t.line + 1, "status": t.status.to_string(),
@@ -2218,6 +2289,9 @@ fn task_json(task: &VaultTask, groups: Option<Vec<String>>) -> serde_json::Value
         "done": t.done, "cancelled": t.cancelled, "recurring": t.recurring,
         "priority": t.priority, "reason": t.reason,
     });
+    if let Some(work) = work {
+        work::add_json(work, task, &mut row);
+    }
     if let Some(groups) = groups {
         row["groups"] = groups.into();
     }
@@ -2307,7 +2381,7 @@ mod tests {
             files
         };
         let before = files();
-        let writing: [&[&str]; 23] = [
+        let writing: [&[&str]; 26] = [
             &["append", "Note", "a line"],
             &["new", "Fresh", "text"],
             &["mv", "Note", "Moved"],
@@ -2331,13 +2405,16 @@ mod tests {
             &["capture", "a thought"],
             &["daily"],
             &["daily", "--day", "2026-10-05"],
+            &["tasks", "id", "Tasks:5"],
+            &["tasks", "block", "Tasks:5", "--by", "Tasks:6"],
+            &["tasks", "archive"],
         ];
         for arguments in writing {
             assert_eq!(run_in(root, arguments), Err(VaultEdits::READ_ONLY.to_string()), "{arguments:?}");
             assert_eq!(files(), before, "{arguments:?} changed a file");
         }
         // With --dry-run, or when it only looks, a command runs.
-        let looking: [&[&str]; 10] = [
+        let looking: [&[&str]; 13] = [
             &["mv", "Note", "Moved", "--dry-run"],
             &["rename-tag", "old", "new", "--dry-run"],
             &["replace", "Tasks", "Jobs", "--dry-run"],
@@ -2347,6 +2424,9 @@ mod tests {
             &["images", "--dry-run"],
             &["daily", "--no-create"],
             &["tasks"],
+            &["tasks", "--ready", "--json"],
+            &["tasks", "archive", "--dry-run"],
+            &["epics", "--all"],
             &["config"],
         ];
         for arguments in looking {

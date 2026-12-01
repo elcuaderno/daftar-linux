@@ -23,7 +23,7 @@ use std::sync::LazyLock;
 use chrono::NaiveDate;
 use daftar_core::vault::LOGO_NAMES;
 use daftar_core::web_fetch::Answer;
-use daftar_core::{Day, Okf, ParsedTask, Recurrence, TaskReason, TaskStatuses, TaskType, Vault, VaultEdits, VaultIndex};
+use daftar_core::{Day, InlineFields, Okf, ParsedTask, Recurrence, TaskStatuses, TaskType, Vault, VaultEdits, VaultIndex};
 use percent_encoding::percent_decode_str;
 use rayon::prelude::*;
 use regex::Regex;
@@ -526,7 +526,7 @@ pub(crate) fn task_problems(task: &ParsedTask, statuses: &TaskStatuses, today: &
         TaskType::Cancelled if task.cancelled.is_none() => {
             found.push(("task-undated", "cancelled with no ❌ date, so a review of the week cannot place it".to_string()));
         }
-        TaskType::Todo | TaskType::InProgress if known => {
+        TaskType::Todo | TaskType::InProgress | TaskType::OnHold if known => {
             for (mark, date) in [("✅", &task.done), ("❌", &task.cancelled)] {
                 if date.is_some() {
                     found.push(("task-stale-date", format!("open, but keeps its {mark} date from before it was opened again")));
@@ -624,6 +624,12 @@ pub fn run_on(index: &VaultIndex, root: &Path, hidden: impl Fn(&str) -> bool, op
     let statuses = TaskStatuses::load(root);
     let today = Day::today().to_string();
     let replaced = if options.okf { superseded(index, root) } else { HashMap::new() };
+    // Epics, IDs and dependencies are the whole vault's: a ⛔ may name a task in any note.
+    let work = daftar_core::WorkItems::new(index, &statuses, &daftar_core::WorkSettings::of(&crate::config(root)), |_| true);
+    let mut work_problems: HashMap<String, Vec<(usize, &'static str, String)>> = HashMap::new();
+    for (path, line, kind, what) in crate::work::problems(&work, root) {
+        work_problems.entry(path).or_default().push((line, kind, what));
+    }
     for path in &paths {
         let note = &index.notes[*path];
         if options.okf {
@@ -644,6 +650,9 @@ pub fn run_on(index: &VaultIndex, root: &Path, hidden: impl Fn(&str) -> bool, op
             for (kind, what) in task_problems(task, &statuses, &today) {
                 found.insert(((*path).clone(), task.line + 1, false, kind, what));
             }
+        }
+        for (line, kind, what) in work_problems.remove(path.as_str()).unwrap_or_default() {
+            found.insert(((*path).clone(), line, false, kind, what));
         }
         if let Some(skip) = &options.orphans
             && !skip.iter().any(|folder| path.starts_with(&format!("{}/", folder.trim_end_matches('/'))))
@@ -750,10 +759,10 @@ pub fn run_on(index: &VaultIndex, root: &Path, hidden: impl Fn(&str) -> bool, op
                 }
             }
             if TASK.is_match(&code) {
-                // A date in the reason is the reason's words: `[reason:: ⏳ 2026-01-01]`.
+                // A date in a field is the field's words: `[reason:: ⏳ 2026-01-01]`.
                 let mut dated = code.to_string();
-                while TaskReason::range(&dated).is_some() {
-                    dated = TaskReason::remove(&dated);
+                while !InlineFields::ranges(&dated).is_empty() {
+                    dated = InlineFields::take(&dated).0;
                 }
                 for m in TASK_DATE.captures_iter(&dated) {
                     // A word after the sign is the sentence's, not a mistaken day.
@@ -1456,6 +1465,43 @@ mod tests {
         );
         // Warnings: they fail only with --strict.
         assert!(lines.iter().all(|l| l.contains("\twarning\t")));
+    }
+
+    #[test]
+    fn the_audit_finds_the_new_problems() {
+        let long = "x".repeat(121);
+        let dir = vault(&[
+            (
+                "T.md",
+                &format!(
+                    "- [ ] One 🆔 x1\n- [ ] Two 🆔 x1\n- [ ] Waits ⛔ nope\n- [ ] A 🆔 a ⛔ b\n- [ ] B 🆔 b ⛔ a\n\
+                     - [x] Parent ✅ 2026-01-02\n    - [ ] Child\n- [ ] Long [reason:: {long}]\n- [ ] Put [epic:: [[Plain]]]\n"
+                ),
+            ),
+            ("Plain.md", "# Plain\n"),
+            ("Shipped.md", "---\ntype: epic\nstatus: active\n---\n- [x] Done ✅ 2026-01-02\n"),
+            ("Idea.md", "---\ntype: epic\n---\n"),
+        ]);
+        let lines = findings(dir.path(), &options());
+        let kinds: Vec<(&str, &str)> = lines.iter().map(|l| (l.split('\t').next().unwrap(), l.split('\t').nth(2).unwrap())).collect();
+        assert_eq!(
+            kinds,
+            [
+                ("Shipped.md:3", "epic-active-empty"),
+                ("T.md:1", "task-id-duplicate"),
+                ("T.md:2", "task-id-duplicate"),
+                ("T.md:3", "task-depends-unknown"),
+                ("T.md:4", "task-depends-cycle"),
+                ("T.md:6", "task-closed-parent"),
+                ("T.md:8", "task-field-long"),
+                ("T.md:9", "task-epic-not-epic"),
+            ],
+            "{lines:#?}"
+        );
+        assert!(lines.iter().all(|l| l.contains("\twarning\t")));
+        // `reason_max` of the vault's `[work]`.
+        fs::write(dir.path().join(".daftar.toml"), "[work]\nreason_max = 200\n").unwrap();
+        assert!(findings(dir.path(), &options()).iter().all(|l| !l.contains("task-field-long")));
     }
 
     #[test]
