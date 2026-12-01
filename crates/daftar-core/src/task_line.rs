@@ -425,12 +425,22 @@ impl TaskLine {
     /// and block id, the signifiers in the Tasks plugin's order.
     pub fn edited(raw: &str, fields: &TaskFields) -> Option<String> {
         let caps = FIELDS_LINE.captures(raw)?;
-        let mut parts = vec![trim(&fields.text).to_string()];
-        for (key, value) in [("reason", &fields.reason), ("waiting", &fields.waiting), ("epic", &fields.epic)] {
-            if let Some(field) = value.as_deref().and_then(|value| InlineFields::field(key, value)) {
-                parts.push(field);
+        let written: Vec<(&str, String)> = [("reason", &fields.reason), ("waiting", &fields.waiting), ("epic", &fields.epic)]
+            .into_iter()
+            .filter_map(|(key, value)| value.as_deref().and_then(|value| InlineFields::field(key, value)).map(|field| (key, field)))
+            .collect();
+        // A later field with a key already read stays in the text. With no
+        // value for its key it would be read as the value, so it goes; with
+        // one, the value is written before it, so it stays text.
+        let unset: Vec<&str> = InlineFields::KEYS.into_iter().filter(|key| !written.iter().any(|(k, _)| k == key)).collect();
+        let text = InlineFields::without(trim(&fields.text), &unset);
+        let fields_text = written.into_iter().map(|(_, field)| field).collect::<Vec<_>>().join(" ");
+        let mut parts = match InlineFields::ranges(&text).first().map(|range| range.start) {
+            Some(at) if !fields_text.is_empty() => {
+                vec![trim_end(&text[..at]).to_string(), fields_text, text[at..].to_string()]
             }
-        }
+            _ => vec![text, fields_text],
+        };
         if let Some(priority) = &fields.priority {
             parts.push(priority.clone());
         }
@@ -501,6 +511,11 @@ impl InlineFields {
     /// closes the field, so a `[[link]]` can be in it. A later field with a
     /// key already found is text, and so is a field that never closes.
     fn find<'k>(text: &str, keys: &[&'k str]) -> Vec<(&'k str, std::ops::Range<usize>, String)> {
+        Self::find_in(text, keys, false)
+    }
+
+    /// `find`, with every field of each of [keys] when [all] is set.
+    fn find_in<'k>(text: &str, keys: &[&'k str], all: bool) -> Vec<(&'k str, std::ops::Range<usize>, String)> {
         let mut found: Vec<(&str, std::ops::Range<usize>, String)> = Vec::new();
         let mut from = 0;
         while let Some(at) = text[from..].find('[').map(|i| from + i) {
@@ -523,7 +538,7 @@ impl InlineFields {
             });
             let Some(close) = close else { continue };
             from = close + 1;
-            if !found.iter().any(|(known, ..)| *known == key) {
+            if all || !found.iter().any(|(known, ..)| *known == key) {
                 found.push((key, at..close + 1, trim(&text[start..close]).to_string()));
             }
         }
@@ -552,12 +567,14 @@ impl InlineFields {
         (Self::removing(text, found.into_iter().map(|(_, range, _)| range).collect()), fields)
     }
 
-    /// [text] without the first field of each of [keys].
+    /// [text] without any field of [keys]: the first, which is the value,
+    /// and a later one, which would be read as the value once the first is
+    /// gone.
     pub fn without(text: &str, keys: &[&str]) -> String {
         if !text.contains("::") {
             return text.to_string();
         }
-        let found = Self::find(text, keys);
+        let found = Self::find_in(text, keys, true);
         if found.is_empty() {
             return text.to_string();
         }
@@ -1277,6 +1294,24 @@ mod tests {
         fields.waiting = Some("a ] b".into());
         fields.reason = None;
         assert!(TaskLine::edited(raw, &fields).unwrap().contains("[waiting:: a ) b]"));
+    }
+
+    #[test]
+    fn a_later_field_with_the_same_key_stays_text_through_a_write() {
+        let raw = "- [ ] A [waiting:: x] B [waiting:: y]";
+        let mut fields = TaskLine::fields(raw).unwrap();
+        fields.due = Some("2026-12-05".into());
+        let edited = TaskLine::edited(raw, &fields).unwrap();
+        assert_eq!(edited, "- [ ] A B [waiting:: x] [waiting:: y] 📅 2026-12-05");
+        let again = TaskLine::parse(&edited, 0, "").unwrap();
+        assert_eq!((again.text.as_str(), again.waiting.as_deref()), ("A B [waiting:: y]", Some("x")));
+        // A status change takes every waiting away, so none is left to be read.
+        assert_eq!(toggled(raw, "2026-12-01"), ["- [x] A B ✅ 2026-12-01"]);
+        assert_eq!(TaskLine::with_status(raw, '/', None, "2026-12-01").unwrap(), ["- [/] A B"]);
+        let epics = "- [ ] A [epic:: E] B [epic:: F] [reason:: r] [reason:: s]";
+        let fields = TaskLine::fields(epics).unwrap();
+        let again = TaskLine::parse(&TaskLine::edited(epics, &fields).unwrap(), 0, "").unwrap();
+        assert_eq!((again.epic.as_deref(), again.reason.as_deref()), (Some("E"), Some("r")));
     }
 
     #[test]
