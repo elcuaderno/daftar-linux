@@ -774,6 +774,19 @@ A [markdown link](Projects/Gamma/Gamma.md) and `[[Alpha]]` in code.
         assert!(!root.path().join("Projects/Gamma").exists());
     }
 
+    /// A folder whose name changes case only goes back whole, its folder
+    /// note with it, on a disk that folds case and on one that does not.
+    #[test]
+    fn a_folder_whose_case_changed_comes_back() {
+        let root = make_vault(&files());
+        let before = snapshot(&root);
+        let undo = moved("Projects/Alpha", "Projects/alpha", &root);
+        assert_eq!(undo.said, "Renamed Alpha to alpha.");
+        assert!(root.path().join("Projects/alpha/alpha.md").exists());
+        VaultMoves::undo(&undo, root.path()).unwrap();
+        assert_eq!(snapshot(&root), before);
+    }
+
     #[test]
     fn a_change_of_case_only_comes_back() {
         let root = make_vault(&files());
