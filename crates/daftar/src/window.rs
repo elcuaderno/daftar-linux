@@ -639,6 +639,15 @@ impl Window {
             tab.reader.connect_edit_task(move |path, line| this.edit_task(path, line));
         }
         {
+            // A query's task or a blocked task's blocker: in the pane it is in.
+            let (this, weak) = (self.clone(), Rc::downgrade(&tab));
+            tab.reader.connect_open_line(move |path, line| {
+                if let Some(tab) = weak.upgrade() {
+                    this.go_in(&tab, path, None, Some(line), true);
+                }
+            });
+        }
+        {
             let this = self.clone();
             tab.reader.connect_tag(move |tag| this.palette(Mode::Text, &format!("#{tag}")));
         }
@@ -1816,6 +1825,9 @@ impl Window {
                     tab.reader.reload();
                     // The line above a concept follows its front matter.
                     self.show_concept_line(tab, store, &shown.path);
+                } else if changed.iter().any(|path| Vault::is_note(path)) && tab.reader.follows_every_change() {
+                    // A query's answer, or a blocker ticked in another note.
+                    tab.reader.reload();
                 }
             }
             _ => {}

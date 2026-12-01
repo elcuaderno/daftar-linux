@@ -433,10 +433,16 @@ impl WorkItems {
     /// with `…`, and `+N` for the other open blockers; `None` when nothing
     /// holds it.
     pub fn blocked_mark(&self, i: usize) -> Option<String> {
+        self.blocked_text(i).map(|text| format!("🔒 {text}"))
+    }
+
+    /// [blocked_mark] without its lock, which the reader's page draws
+    /// itself (`blockedMark` in the Mac's `WorkItems.swift`).
+    pub fn blocked_text(&self, i: usize) -> Option<String> {
         let blockers = self.blockers(i);
         let text = &self.tasks[*blockers.first()?].task.text;
         let cut = if text.chars().count() > BLOCKER_CHARS { "…" } else { "" };
-        let mut mark = format!("🔒 {}{cut}", text.chars().take(BLOCKER_CHARS).collect::<String>());
+        let mut mark = format!("{}{cut}", text.chars().take(BLOCKER_CHARS).collect::<String>());
         if blockers.len() > 1 {
             mark.push_str(&format!(" +{}", blockers.len() - 1));
         }
@@ -733,6 +739,8 @@ mod tests {
         assert_eq!(work.blocked_mark(named(&work, "C")).as_deref(), Some("🔒 Write the long migration plan for the st… +1"));
         assert_eq!(work.blocked_mark(named(&work, "D")).as_deref(), Some("🔒 B"));
         assert_eq!(work.blocked_mark(named(&work, "F")), None);
+        assert_eq!(work.blocked_text(named(&work, "D")).as_deref(), Some("B"));
+        assert_eq!(work.blocked_text(named(&work, "F")), None);
     }
 
     #[test]

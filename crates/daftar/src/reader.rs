@@ -7,6 +7,7 @@
 //! reach the network or the rest of the disk.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Once;
@@ -19,8 +20,8 @@ use webkit6::prelude::*;
 use webkit6::{NavigationPolicyDecision, PolicyDecisionType, URISchemeRequest, URISchemeResponse, WebView};
 
 use daftar_core::{
-    Base, BaseCell, BaseEngine, BaseImage, BaseLayout, Canvas, Day, Detected, LinkPreview, NoteParser, TaskStatuses, TasksQuery, Vault,
-    VaultIndex,
+    Base, BaseCell, BaseEngine, BaseImage, BaseLayout, Canvas, Day, Detected, LinkPreview, NoteParser, ParsedTask, TaskStatuses,
+    TasksQuery, Vault, VaultIndex,
 };
 
 use crate::settings::AppSettings;
@@ -137,6 +138,14 @@ type CursorHandler = Rc<dyn Fn(&str, usize)>;
 type TagHandler = Rc<dyn Fn(&str)>;
 type CreateHandler = Rc<dyn Fn(&str, &str)>;
 type SectionHandler = Rc<dyn Fn(Option<usize>)>;
+type OpenLineHandler = Rc<dyn Fn(&str, usize)>;
+
+/// A task by its note and its line.
+type TaskPlace = (String, usize);
+
+/// The first open blocker of each blocked task the page was given, in the
+/// note or in a query's answer: what its lock opens, and nothing else.
+type Blockers = HashMap<TaskPlace, TaskPlace>;
 
 struct State {
     ready: bool,
@@ -151,6 +160,12 @@ struct State {
     on_tag: Option<TagHandler>,
     on_create: Option<CreateHandler>,
     on_section: Option<SectionHandler>,
+    on_open_line: Option<OpenLineHandler>,
+    /// What each blocked task's lock opens, for the note shown now.
+    blockers: Blockers,
+    /// Whether the note shown now changes when any note does: it has a
+    /// query, or a task that waits on another (`follows_every_change`).
+    follows_all: bool,
     /// Runs once the page has drawn the note of the show it was given
     /// with (`show_then`); a later show drops it.
     drawn: Option<(u64, Box<dyn FnOnce()>)>,
@@ -197,6 +212,9 @@ impl Reader {
                 on_tag: None,
                 on_create: None,
                 on_section: None,
+                on_open_line: None,
+                blockers: Blockers::new(),
+                follows_all: false,
                 drawn: None,
                 told_read_only: std::collections::BTreeSet::new(),
             })),
@@ -251,6 +269,20 @@ impl Reader {
         self.state.borrow_mut().on_section = Some(Rc::new(handler));
     }
 
+    /// A note to open at a line: a query's task by its note's name, or the
+    /// blocker a blocked task's lock names.
+    pub fn connect_open_line(&self, handler: impl Fn(&str, usize) + 'static) {
+        self.state.borrow_mut().on_open_line = Some(Rc::new(handler));
+    }
+
+    /// Whether the note shown changes when any note of the vault does: one
+    /// with a tasks query, or with a task that waits on another, whose
+    /// blocker may be ticked in another note. It is drawn again then, as on
+    /// the Mac.
+    pub fn follows_every_change(&self) -> bool {
+        self.state.borrow().follows_all
+    }
+
     pub fn shown(&self) -> Option<Request> {
         self.state.borrow().shown.clone()
     }
@@ -261,6 +293,9 @@ impl Reader {
         let mut state = self.state.borrow_mut();
         state.shown = Some(request.clone());
         state.shows += 1;
+        // What the page is given again, drawn from the note as it is now.
+        state.blockers.clear();
+        state.follows_all = false;
         if !state.ready {
             return;
         }
@@ -381,6 +416,13 @@ impl Reader {
                 .iter()
                 .map(|item| json!({ "kind": item.kind.name(), "text": item.text, "value": item.value }))
                 .collect();
+            let (blocked, blockers) = blocked_in(store, &request.path, &parsed.tasks);
+            {
+                let mut state = self.state.borrow_mut();
+                // Ticking a blocker in another note changes what this one shows.
+                state.follows_all |= parsed.tasks.iter().any(|task| !task.depends_on.is_empty());
+                state.blockers.extend(blockers);
+            }
             json!({
                 "path": request.path,
                 "title": Vault::title(&request.path),
@@ -394,6 +436,8 @@ impl Reader {
                 // The base direction its folder gives it (docs/specs/more-vault-settings.md, section 6).
                 "direction": daftar_core::FolderRules::of(&self.settings.borrow().file, &request.path).direction.name(),
                 "detected": detected,
+                // What blocks each blocked task of the note, by its line (docs/specs/work-items.md, 4.1).
+                "blocked": blocked,
             })
         };
         self.send(note, self.settings.borrow(), request, keep_scroll);
@@ -657,6 +701,25 @@ impl Reader {
                     handler(&path, line as usize);
                 }
             }
+            // A query's task, by its note's name: the note opens at its line.
+            "openTask" => {
+                let (Some(line), path) = (body.get("line").and_then(Value::as_u64), text("path")) else { return };
+                let Some(store) = self.state.borrow().store.clone() else { return };
+                if !store.index().files.contains(&path) {
+                    return;
+                }
+                self.open_line(&path, line as usize);
+            }
+            // A blocked task's lock: its blocker's note, at the blocker's line.
+            // Only a blocker the app named for a task it gave the page.
+            "openBlocker" => {
+                let (Some(shown), Some(line)) = (self.shown(), body.get("line").and_then(Value::as_u64)) else { return };
+                let path = Some(text("path")).filter(|p| !p.is_empty()).unwrap_or(shown.path);
+                let blocker = self.state.borrow().blockers.get(&(path, line as usize)).cloned();
+                if let Some((path, line)) = blocker {
+                    self.open_line(&path, line);
+                }
+            }
             "cursor" => {
                 let (Some(shown), Some(line)) = (self.shown(), body.get("line").and_then(Value::as_u64)) else { return };
                 let handler = self.state.borrow().on_cursor.clone();
@@ -707,6 +770,13 @@ impl Reader {
         }
     }
 
+    fn open_line(&self, path: &str, line: usize) {
+        let handler = self.state.borrow().on_open_line.clone();
+        if let Some(handler) = handler {
+            handler(path, line);
+        }
+    }
+
     /// ` ```base ` in a note, or `![[file.base]]`, where `this` is the note:
     /// run away from the window, and answered with nothing when another note
     /// came on screen meanwhile, which the page no longer draws.
@@ -742,7 +812,12 @@ impl Reader {
             let Some(store) = self.state.borrow().store.clone() else { return Value::Null };
             let source = body.get("source").and_then(Value::as_str).unwrap_or("");
             let path = body.get("path").and_then(Value::as_str);
-            run_query(&store, source, path)
+            let (answer, blockers) = run_query(&store, source, path);
+            let mut state = self.state.borrow_mut();
+            // A task in any note may come into its answer, or leave it.
+            state.follows_all = true;
+            state.blockers.extend(blockers);
+            answer
         } else if name == "preview" {
             let Some(store) = self.state.borrow().store.clone() else { return Value::Null };
             let text = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or("");
@@ -956,20 +1031,26 @@ fn preview(store: &VaultStore, path: &str, anchor: &str) -> Value {
 
 /// A query's result as the page draws it: each task with the groups it is
 /// under, its note, its line, and the links its text needs. A task is seen
-/// with what holds it (`is blocked`, `group by epic`), and carries who it
-/// waits for, its first open blocker and its epic for its row.
-fn run_query(store: &VaultStore, source: &str, path: Option<&str>) -> Value {
+/// with what holds it (`is blocked`, `group by epic`), and carries its
+/// priority, its repeat rule, who it waits for (as written: the page draws
+/// a link), its first open blocker and its epic (none under `group by
+/// epic`, which names it already) for its row. With it, the first open
+/// blocker of each blocked row, which its lock opens.
+fn run_query(store: &VaultStore, source: &str, path: Option<&str>) -> (Value, Blockers) {
     let index = store.index();
     let work = store.work();
     let query = TasksQuery::parse(source, path);
     let mut tasks = index.tasks();
     tasks.sort_by(|a, b| (&a.path, a.task.line).cmp(&(&b.path, b.task.line)));
     let found = query.run(tasks, Day::today(), |t| work.query_view(t));
+    let grouped_by_epic = source.to_lowercase().contains("group by epic");
     let mut links = serde_json::Map::new();
+    let mut blockers = Blockers::new();
     let rows: Vec<Value> = found
         .iter()
         .map(|task| {
-            let words = format!("{} {}", task.task.text, task.task.reason.as_deref().unwrap_or(""));
+            let words = [Some(task.task.text.as_str()), task.task.reason.as_deref(), task.task.waiting.as_deref()].into_iter().flatten();
+            let words = words.collect::<Vec<_>>().join(" ");
             for link in NoteParser::parse(&words).links {
                 if !links.contains_key(&link.target)
                     && let Some(target) = index.resolve(&link.target, &task.path)
@@ -981,19 +1062,45 @@ fn run_query(store: &VaultStore, source: &str, path: Option<&str>) -> Value {
             // whether it is closed, which the page cannot tell from its symbol.
             let status = TaskStatuses::current().status(task.task.status);
             let at = work.find(&task.path, task.task.line);
+            if let Some(first) = at.and_then(|i| work.blockers(i).first().copied()) {
+                let blocker = &work.tasks()[first];
+                blockers.insert((task.path.clone(), task.task.line), (blocker.path.clone(), blocker.task.line));
+            }
             json!({
                 "path": task.path, "line": task.task.line, "status": task.task.status.to_string(),
                 "text": task.task.text, "title": Vault::title(&task.path), "groups": query.groups(&work.query_view(task)),
                 "due": task.task.due, "scheduled": task.task.scheduled, "done": task.task.done,
                 "reason": task.task.reason, "closed": status.kind.is_closed(),
                 "statusName": (!status.is_default()).then_some(status.name),
-                "waiting": task.task.waiting.as_deref().map(daftar_core::WorkItems::waiting_name),
-                "blocked": at.and_then(|i| work.blocked_mark(i)),
-                "epic": at.and_then(|i| work.epic(i)).map(|epic| epic.name.clone()),
+                "priority": task.task.priority, "recurring": task.task.recurring,
+                "waiting": task.task.waiting,
+                "blocked": at.and_then(|i| work.blocked_text(i)),
+                "epic": at.and_then(|i| work.epic(i)).filter(|_| !grouped_by_epic).map(|epic| epic.name.clone()),
             })
         })
         .collect();
-    json!({ "tasks": rows, "notUnderstood": query.not_understood, "links": links })
+    (json!({ "tasks": rows, "notUnderstood": query.not_understood, "links": links }), blockers)
+}
+
+/// What blocks each blocked task of the note at [path], by the task's line,
+/// as the page draws it after the task (`docs/specs/work-items.md`, 4.1),
+/// and the first open blocker of each, which its lock opens. The vault's
+/// work items are worked out only for a note that has a task waiting on
+/// another.
+fn blocked_in(store: &VaultStore, path: &str, tasks: &[ParsedTask]) -> (serde_json::Map<String, Value>, Blockers) {
+    let (mut marks, mut blockers) = (serde_json::Map::new(), Blockers::new());
+    if tasks.iter().all(|task| task.depends_on.is_empty()) {
+        return (marks, blockers);
+    }
+    let work = store.work();
+    for task in tasks.iter().filter(|task| !task.depends_on.is_empty()) {
+        let Some(i) = work.find(path, task.line) else { continue };
+        let (Some(text), Some(&first)) = (work.blocked_text(i), work.blockers(i).first()) else { continue };
+        let blocker = &work.tasks()[first];
+        marks.insert(task.line.to_string(), text.into());
+        blockers.insert((path.to_string(), task.line), (blocker.path.clone(), blocker.task.line));
+    }
+    (marks, blockers)
 }
 
 /// One run of a base, with all it reads, so it can run on another thread:
@@ -1189,7 +1296,66 @@ mod tests {
 
             the_page_asks_for_a_links_first_lines_and_the_editors_picture_leaves(context);
             a_click_the_page_made_before_it_heard_of_the_next_note_ticks_nothing(context);
+            a_blocked_tasks_lock_names_its_blocker_and_opens_it(context);
         });
+    }
+
+    /// A blocked task in a note and in a query's answer: the page draws the
+    /// lock with the blocker's text the app gave, and the lock opens the
+    /// blocker's note at its line (docs/specs/work-items.md, 4.1). A part of
+    /// the test above, which is the one test with a display.
+    fn a_blocked_tasks_lock_names_its_blocker_and_opens_it(context: &glib::MainContext) {
+        use crate::vault_checks::tests::wait;
+        let (reader, _store, window, _root) = reader_of(
+            &[
+                (
+                    "Plan.md",
+                    "- [ ] B [waiting:: Sara] ⛔ a1
+
+```tasks
+is blocked
+```
+",
+                ),
+                (
+                    "Work.md",
+                    "# Work
+
+- [ ] Write the plan 🆔 a1
+",
+                ),
+            ],
+            "",
+            "",
+        );
+        let opened: Rc<RefCell<Vec<(String, usize)>>> = Rc::default();
+        let got = opened.clone();
+        reader.connect_open_line(move |path, line| got.borrow_mut().push((path.into(), line)));
+        const LOCKS: &str = "[...document.querySelectorAll('#note .task-blocked')].map(b => b.textContent.trim()).join('|')";
+        assert!(
+            wait(context, || page(context, &reader, LOCKS) == "🔒 Write the plan|🔒 Write the plan"),
+            "{}",
+            page(context, &reader, LOCKS)
+        );
+        assert_eq!(page(context, &reader, "document.querySelector('#note .task-waiting')?.textContent.trim() ?? ''"), "👤 Sara");
+        assert!(reader.follows_every_change(), "a note with a dependency follows every note");
+        // The note's own lock, then the query row's.
+        page(context, &reader, "document.querySelectorAll('#note .task-blocked')[0].click(); ''");
+        assert!(wait(context, || opened.borrow().len() == 1));
+        page(context, &reader, "document.querySelectorAll('#note .task-blocked')[1].click(); ''");
+        assert!(wait(context, || opened.borrow().len() == 2));
+        assert_eq!(*opened.borrow(), [("Work.md".to_string(), 2), ("Work.md".to_string(), 2)]);
+        // A lock the app did not name opens nothing.
+        page(
+            context,
+            &reader,
+            "window.webkit.messageHandlers.daftar.postMessage({ kind: 'openBlocker', line: 7, path: '', note: 'Plan.md' }); ''",
+        );
+        // A query's task, by its note's name, opens at its line.
+        page(context, &reader, "document.querySelector('#note .query-source').click(); ''");
+        assert!(wait(context, || opened.borrow().len() == 3));
+        assert_eq!(opened.borrow()[2], ("Plan.md".to_string(), 0));
+        window.destroy();
     }
 
     /// The app has taken the next note and the page has not heard of it yet:
@@ -1288,19 +1454,59 @@ mod tests {
             ("E1.md", "---\ntype: epic\n---\n"),
             ("Tasks/T.md", "## [[E1]]\n\n- [ ] A 🆔 a1\n- [ ] B [waiting:: [[People/Arian|Arian]]] ⛔ a1\n\n## Other\n\n- [ ] C\n"),
         ]);
+        let run_query = |source: &str, path: Option<&str>| run_query(&store, source, path).0;
         let texts = |result: &Value| -> Vec<String> {
             result["tasks"].as_array().unwrap().iter().map(|t| t["text"].as_str().unwrap().to_string()).collect()
         };
-        assert_eq!(texts(&run_query(&store, "is blocked", None)), ["B"]);
-        assert_eq!(texts(&run_query(&store, "has id", None)), ["A"]);
-        assert_eq!(texts(&run_query(&store, "waiting includes arian", None)), ["B"]);
-        assert_eq!(texts(&run_query(&store, "epic includes E1", None)), ["A", "B"]);
-        let grouped = run_query(&store, "group by epic", None);
+        assert_eq!(texts(&run_query("is blocked", None)), ["B"]);
+        assert_eq!(texts(&run_query("has id", None)), ["A"]);
+        assert_eq!(texts(&run_query("waiting includes arian", None)), ["B"]);
+        assert_eq!(texts(&run_query("epic includes E1", None)), ["A", "B"]);
+        let grouped = run_query("group by epic", None);
         let groups: Vec<&Value> = grouped["tasks"].as_array().unwrap().iter().map(|t| &t["groups"]).collect();
         assert_eq!(groups, [&json!(["E1"]), &json!(["E1"]), &json!(["No epic"])]);
-        // A row carries who it waits for, what blocks it and its epic.
-        let b = &run_query(&store, "is blocked", None)["tasks"][0];
-        assert_eq!((&b["waiting"], &b["blocked"], &b["epic"]), (&json!("Arian"), &json!("🔒 A"), &json!("E1")));
+        // A row carries who it waits for as written, what blocks it without
+        // the lock the page draws, its epic, and the link its waiting needs.
+        let answer = run_query("is blocked", None);
+        let b = &answer["tasks"][0];
+        assert_eq!((&b["waiting"], &b["blocked"], &b["epic"]), (&json!("[[People/Arian|Arian]]"), &json!("A"), &json!("E1")));
+        assert_eq!(answer["links"], json!({}), "People/Arian is not in the vault");
+        // Grouped by epic, a row does not name its epic a second time.
+        assert!(grouped["tasks"].as_array().unwrap().iter().all(|t| t["epic"].is_null()));
+        // The lock opens the blocker the app named, and only that.
+        let (_, blockers) = super::run_query(&store, "is blocked", None);
+        assert_eq!(blockers, Blockers::from([(("Tasks/T.md".to_string(), 3), ("Tasks/T.md".to_string(), 2))]));
+    }
+
+    #[test]
+    fn a_notes_blocked_tasks_are_given_by_line_with_their_blockers() {
+        let (store, _root) = store_of(&[
+            (
+                "Tasks/T.md",
+                "---
+a: 1
+---
+- [ ] A 🆔 a1
+- [ ] B ⛔ a1
+- [x] C 🆔 c1
+- [ ] D ⛔ c1
+",
+            ),
+            (
+                "Other.md",
+                "- [ ] E ⛔ a1
+",
+            ),
+        ]);
+        let tasks = |path: &str| NoteParser::parse(&store.text(path).unwrap()).tasks;
+        let (marks, blockers) = blocked_in(&store, "Tasks/T.md", &tasks("Tasks/T.md"));
+        // By the file's line, front matter included; D's blocker is done.
+        assert_eq!(Value::Object(marks), json!({ "4": "A" }));
+        assert_eq!(blockers, Blockers::from([(("Tasks/T.md".to_string(), 4), ("Tasks/T.md".to_string(), 3))]));
+        // A blocker in another note.
+        let (marks, blockers) = blocked_in(&store, "Other.md", &tasks("Other.md"));
+        assert_eq!(Value::Object(marks), json!({ "0": "A" }));
+        assert_eq!(blockers[&("Other.md".to_string(), 0)], ("Tasks/T.md".to_string(), 3));
     }
 
     #[test]
@@ -1342,7 +1548,21 @@ mod tests {
     #[test]
     fn the_app_hears_only_what_the_page_says_of_the_note_it_shows() {
         // Of the note on screen: heard, whatever it is.
-        for kind in ["toggleTask", "editTask", "open", "folds", "cursor", "edit", "section", "tag", "copy", "external", "detected"] {
+        for kind in [
+            "toggleTask",
+            "editTask",
+            "open",
+            "openTask",
+            "openBlocker",
+            "folds",
+            "cursor",
+            "edit",
+            "section",
+            "tag",
+            "copy",
+            "external",
+            "detected",
+        ] {
             assert!(hears(kind, Some("Notes/One.md"), Some("Notes/One.md")), "{kind} of the note shown");
             // Of the note that left, which the page still has: dropped.
             assert!(!hears(kind, Some("Notes/One.md"), Some("Notes/Two.md")), "{kind} of another note");
