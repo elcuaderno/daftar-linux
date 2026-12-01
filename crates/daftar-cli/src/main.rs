@@ -2587,6 +2587,28 @@ mod tests {
         assert_eq!(run_in(root, &["tasks", "--area", "hatchup"]), Err("the vault has no [areas]".into()));
     }
 
+    /// `--area` narrows Ready, not what blocks a task: one waiting (⛔) on a
+    /// task of another area's note is not ready under `--area` either.
+    #[test]
+    fn an_area_keeps_the_blocks_of_other_areas() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path();
+        fs::create_dir_all(root.join("Tasks")).unwrap();
+        fs::write(root.join("Tasks/HatchUp.md"), "- [ ] free\n- [ ] held ⛔ x1\n").unwrap();
+        fs::write(root.join("Tasks/Personal.md"), "- [ ] blocker 🆔 x1\n").unwrap();
+        fs::write(root.join(".daftar.toml"), "[areas.hatchup]\ntasks = [\"Tasks/HatchUp.md\"]\n").unwrap();
+        let index = Vault::index(root, None);
+        let hidden = areas::narrowed(root, &index, ExcludedFiles::default(), "hatchup").unwrap();
+        let work = work::items(root, &index, &hidden);
+        let ready: Vec<&str> = work
+            .ready(Day::parse("2026-12-01").unwrap())
+            .iter()
+            .flat_map(|g| g.tasks.iter())
+            .map(|&i| work.tasks()[i].task.text.as_str())
+            .collect();
+        assert_eq!(ready, ["free"]);
+    }
+
     #[test]
     fn two_vaults_of_one_name_show_their_parents() {
         let home = tempfile::tempdir().unwrap();

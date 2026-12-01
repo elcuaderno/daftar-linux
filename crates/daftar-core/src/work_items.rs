@@ -279,6 +279,10 @@ pub struct WorkItems {
     awaited: HashSet<String>,
     /// Each note's area, as a query sees it: its id, name and order.
     area_of: HashMap<String, (String, String, usize)>,
+    /// The notes Ready, Waiting and the Epics board list, when a focus
+    /// narrows them (`within`); the blocks, epics and progress still read
+    /// every note, so a task blocked from another area stays blocked.
+    shown: Option<HashSet<String>>,
 }
 
 impl WorkItems {
@@ -319,6 +323,7 @@ impl WorkItems {
             at: HashMap::new(),
             awaited: HashSet::new(),
             area_of: HashMap::new(),
+            shown: None,
         };
         for path in paths {
             let note = &index.notes[path];
@@ -534,7 +539,7 @@ impl WorkItems {
             let mut cards: Vec<EpicCard> = self
                 .epics
                 .values()
-                .filter(|epic| epic.status == *status)
+                .filter(|epic| epic.status == *status && self.is_shown(&epic.path))
                 .map(|epic| EpicCard { epic: epic.clone(), progress: self.progress(&epic.path) })
                 .collect();
             cards.sort_by(|a, b| {
@@ -563,6 +568,7 @@ impl WorkItems {
             .filter(|&i| {
                 let task = &self.tasks[i].task;
                 self.is_open(i)
+                    && self.is_shown(&self.tasks[i].path)
                     && self.kind(i) != TaskType::OnHold
                     && !self.is_blocked(i)
                     && due(task.start.as_ref())
@@ -595,7 +601,7 @@ impl WorkItems {
     /// or is scheduled (`🛫`, `⏳`): when Ready has its next task.
     pub fn next_start(&self, today: Day) -> Option<Day> {
         (0..self.tasks.len())
-            .filter(|&i| self.is_open(i) && self.kind(i) != TaskType::OnHold)
+            .filter(|&i| self.is_open(i) && self.is_shown(&self.tasks[i].path) && self.kind(i) != TaskType::OnHold)
             .flat_map(|i| {
                 let task = &self.tasks[i].task;
                 [task.start.as_deref(), task.scheduled.as_deref()]
@@ -612,7 +618,7 @@ impl WorkItems {
         let mut groups: BTreeMap<String, WaitingGroup> = BTreeMap::new();
         for i in 0..self.tasks.len() {
             let task = &self.tasks[i].task;
-            if !self.is_open(i) || (self.kind(i) != TaskType::OnHold && task.waiting.is_none()) {
+            if !self.is_open(i) || !self.is_shown(&self.tasks[i].path) || (self.kind(i) != TaskType::OnHold && task.waiting.is_none()) {
                 continue;
             }
             let who = task.waiting.as_deref().map(Self::waiting_name);
@@ -662,6 +668,21 @@ impl WorkItems {
             }
         }
         self
+    }
+
+    /// The same items, with Ready, Waiting, the next start and the Epics
+    /// board narrowed to the notes [keep] says (a focus, `--area`): what
+    /// blocks a task, an epic's progress and the queries still read every
+    /// note the items were made from.
+    #[must_use]
+    pub fn within(mut self, keep: impl Fn(&str) -> bool) -> WorkItems {
+        let shown = self.tasks.iter().map(|t| &t.path).chain(self.epics.keys()).filter(|path| keep(path)).cloned().collect();
+        self.shown = Some(shown);
+        self
+    }
+
+    fn is_shown(&self, path: &str) -> bool {
+        self.shown.as_ref().is_none_or(|shown| shown.contains(path))
     }
 
     /// The id of the area of the note at [path], when `with_areas` gave the areas.
@@ -1035,6 +1056,35 @@ mod tests {
             let _ = (work.epic(i), work.is_blocked(i), work.is_blocking(i), work.query_task(i));
         }
         let _ = (work.ready(day("2026-12-01")), work.waiting(), work.board());
+    }
+
+    /// docs/specs/redesign.md, section 6.2: a focus narrows what Ready,
+    /// Waiting and the Epics board list, not what blocks a task, so a task
+    /// waiting on one of another area is not ready under the focus.
+    #[test]
+    fn a_focus_narrows_the_lists_but_not_the_blocks() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Tasks")).unwrap();
+        std::fs::create_dir_all(root.path().join("Epics")).unwrap();
+        std::fs::write(root.path().join("Tasks/HatchUp.md"), "- [ ] blocked ⛔ x1\n- [ ] free\n- [ ] w [waiting:: Arian]\n").unwrap();
+        std::fs::write(root.path().join("Tasks/Personal.md"), "- [ ] blocker 🆔 x1\n- [ ] q [waiting:: Bob] [epic:: [[Launch]]]\n")
+            .unwrap();
+        std::fs::write(root.path().join("Epics/Launch.md"), "---\ntype: epic\nstatus: active\n---\n").unwrap();
+        let index = Vault::index(root.path(), None);
+        let all = WorkItems::new(&index, &TaskStatuses::default(), &WorkSettings::default(), |_| true);
+        let focused = all.clone().within(|path| path == "Tasks/HatchUp.md");
+        let today = Day::parse("2026-12-01").unwrap();
+        let ready: Vec<&str> =
+            focused.ready(today).iter().flat_map(|g| g.tasks.iter()).map(|&i| focused.tasks()[i].task.text.as_str()).collect();
+        assert_eq!(ready, ["free", "w"]);
+        let waiting: Vec<String> = focused.waiting().into_iter().map(|g| g.who).collect();
+        assert_eq!(waiting, ["Arian"]);
+        assert!(focused.board().columns.iter().all(|c| c.cards.is_empty()));
+        let launch = all.board().columns.iter().flat_map(|c| c.cards.clone()).find(|c| c.epic.name == "Launch").unwrap();
+        assert_eq!(launch.progress.open, 1);
+        // Made over the area's notes alone, the blocker would be lost.
+        let alone = WorkItems::new(&index, &TaskStatuses::default(), &WorkSettings::default(), |path| path == "Tasks/HatchUp.md");
+        assert_eq!(alone.ready(today).iter().map(|g| g.tasks.len()).sum::<usize>(), 3);
     }
 
     /// docs/specs/redesign.md, section 16.2: a query reads a task's area.

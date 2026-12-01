@@ -109,9 +109,13 @@ impl Filters {
 }
 
 /// The work of the vault at [root] as the notes the lists show it.
+/// Under `--area`, the lists keep the area's notes, while what blocks a
+/// task and an epic's progress are read from every note shown.
 pub fn items(root: &Path, index: &VaultIndex, hidden: &ExcludedFiles) -> WorkItems {
-    WorkItems::new(index, &TaskStatuses::load(root), &WorkSettings::of(&crate::config(root)), |path| !hidden.contains(path))
-        .with_areas(&daftar_core::Areas::in_vault(root), index)
+    let shown = hidden.unnarrowed();
+    let work = WorkItems::new(index, &TaskStatuses::load(root), &WorkSettings::of(&crate::config(root)), |path| !shown.contains(path))
+        .with_areas(&daftar_core::Areas::in_vault(root), index);
+    if hidden.only.is_some() { work.within(|path| !hidden.contains(path)) } else { work }
 }
 
 /// The fields `--json` adds to [row], a task's record.

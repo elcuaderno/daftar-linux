@@ -562,6 +562,13 @@ impl ExcludedFiles {
         self
     }
 
+    /// These files without the narrowing of `keeping_only`: what a list
+    /// narrowed to an area still reads to know what blocks a task.
+    #[must_use]
+    pub fn unnarrowed(&self) -> ExcludedFiles {
+        ExcludedFiles { only: None, ..self.clone() }
+    }
+
     /// The folder at [path] is excluded itself, as `uploads/` excludes `uploads`.
     pub fn contains_folder(&self, path: &str) -> bool {
         let folded = slugs::fold(path) + "/";
