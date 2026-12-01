@@ -69,8 +69,46 @@ impl Window {
         if !matches!(action, Action::NewNote { .. } | Action::NewFolder { .. }) && !self.leave_editor() {
             return;
         }
+        // One note goes to the Trash at once, with Undo (redesign.md, 13.6).
+        if let Action::Trash { path } = &action
+            && files::trashes_with_undo(&store, path)
+        {
+            self.trash_with_undo(&store, path);
+            return;
+        }
         let (this, toasts) = (self.clone(), self.toasts.clone());
         files::present(&self.window, action, store, move |done| this.files_done(done), move |error| toasts.add_toast(crate::toast(&error)));
+    }
+
+    /// The note at [path] to the Trash, and a toast that takes it back.
+    fn trash_with_undo(&self, store: &Rc<VaultStore>, path: &str) {
+        let links = files::linking_notes(&store.index(), path);
+        match files::trash_kept(store, path) {
+            Ok((done, trashed)) => {
+                self.files_done(done);
+                let mut said = format!("Moved {} to the Trash.", daftar_core::Vault::title(path));
+                if links > 0 {
+                    let notes = if links == 1 { "1 note links here".to_string() } else { format!("{links} notes link here") };
+                    said.push_str(&format!(" {notes}; their links show as missing."));
+                }
+                let toast = adw::Toast::builder()
+                    .title(&said)
+                    .use_markup(false)
+                    .button_label("_Undo")
+                    .timeout(daftar_core::edit_undo::seconds(&said, false, daftar_core::ToastOffer::Undo).ceil() as u32)
+                    .build();
+                let (this, store) = (self.clone(), store.clone());
+                toast.connect_button_clicked(move |_| match files::untrash(&store, &trashed) {
+                    Ok(()) => {
+                        this.files_changed(std::collections::BTreeSet::from([trashed.path.clone()]));
+                        this.toasts.add_toast(crate::toast("Undid Move to Trash"));
+                    }
+                    Err(why) => this.toasts.add_toast(crate::toast(&why)),
+                });
+                self.toasts.add_toast(toast);
+            }
+            Err(why) => self.toasts.add_toast(crate::toast(&why)),
+        }
     }
 
     /// Ctrl+Alt+X: the editor's selection goes to a new note, in the open

@@ -52,6 +52,8 @@ pub fn action_of(action: &EmptyAction) -> Option<(&'static str, Option<glib::Var
         EmptyAction::ShowUpcoming => ("win.upcoming", None),
         EmptyAction::SyncNow => ("win.sync", None),
         EmptyAction::OpenVault => ("win.open-vault", None),
+        EmptyAction::ClearFocus => ("win.clear-focus", None),
+        EmptyAction::OpenDaftarToml => ("win.open-daftar-toml", None),
         _ => return None,
     })
 }

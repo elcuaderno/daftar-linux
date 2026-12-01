@@ -21,9 +21,8 @@ pub struct Sidebar {
     marks: gtk::ListBox,
     marks_section: gtk::Box,
     /// The notes changed on disk since they were read, as the Mac lists them.
-    updated: gtk::ListBox,
-    updated_title: gtk::Label,
-    read_all: gtk::Button,
+    updated_row: gtk::ListBoxRow,
+    updated_count: gtk::Label,
     updated_section: gtk::Box,
     /// The vault's tags as a tree, under the files, as on the Mac.
     tags: gio::ListStore,
@@ -289,44 +288,19 @@ impl Sidebar {
         }
         let tree = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&list).build();
 
-        // The bookmarks, as the Mac and Obsidian show them: above the tree.
-        // Above them, the notes a pull or another app changed since they were read.
+        // Updates: one row, with how many notes a pull or another app
+        // changed since they were read; its page lists them (redesign.md, 3.6).
+        let updated_count = gtk::Label::builder().visible(false).css_classes(["dim-label", "numeric"]).build();
+        let updated_line = gtk::Box::builder().spacing(8).build();
+        updated_line.append(&gtk::Image::from_icon_name("starred-symbolic"));
+        updated_line.append(&gtk::Label::builder().label("Updates").xalign(0.0).hexpand(true).build());
+        updated_line.append(&updated_count);
+        let updated_row = gtk::ListBoxRow::builder().child(&updated_line).action_name("win.updates").build();
+        updated_row.update_property(&[gtk::accessible::Property::Label("Updates")]);
         let updated = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["navigation-sidebar"]).build();
-        {
-            let on_open = on_open.clone();
-            updated.connect_row_activated(move |_, row| on_open(row.widget_name().trim_start_matches("u:")));
-        }
-        let updated_title = gtk::Label::builder()
-            .xalign(0.0)
-            .hexpand(true)
-            .margin_start(14)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .css_classes(["caption-heading", "dim-label"])
-            .build();
-        // Under the list, as on the Mac, and only for more than one note: in
-        // the heading it cut the heading short.
-        let read_all = gtk::Button::builder()
-            .label("Mark All as Read")
-            .halign(gtk::Align::End)
-            .margin_end(6)
-            .css_classes(["flat", "caption"])
-            .action_name("win.mark-read")
-            .action_target(&"".to_variant())
-            .build();
-        let updated_head = gtk::Box::builder().margin_top(10).margin_bottom(2).margin_end(6).build();
-        updated_head.append(&updated_title);
-        let updated_section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
-        updated_section.append(&updated_head);
-        updated_section.append(
-            &gtk::ScrolledWindow::builder()
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .propagate_natural_height(true)
-                .max_content_height(180)
-                .child(&updated)
-                .build(),
-        );
-        updated_section.append(&read_all);
-        updated_section.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        updated.append(&updated_row);
+        let updated_section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        updated_section.append(&updated);
 
         let marks = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["navigation-sidebar"]).build();
         marks.connect_row_activated(move |_, row| on_open(row.widget_name().trim_start_matches("b:")));
@@ -351,8 +325,8 @@ impl Sidebar {
 
         let (tags, tags_title, tags_section) = tag_section(&shared);
         let widget = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-        widget.append(&updated_section);
         widget.append(&marks_section);
+        widget.append(&updated_section);
         widget.append(&tree);
         widget.append(&tags_section);
         // A link dragged from a browser onto the sidebar is clipped as a note.
@@ -379,9 +353,8 @@ impl Sidebar {
             model,
             marks,
             marks_section,
-            updated,
-            updated_title,
-            read_all,
+            updated_row,
+            updated_count,
             updated_section,
             tags,
             tags_title,
@@ -427,41 +400,21 @@ impl Sidebar {
         self.tags_section.set_visible(!tags.is_empty());
     }
 
-    /// The notes changed on disk since they were read, newest change first,
-    /// with when they changed, seconds since 1970; at most 12 show.
-    pub fn set_updated(&self, notes: &[(String, i64)]) {
-        self.updated.remove_all();
-        let now = glib::DateTime::now_local().map_or(0, |d| d.to_unix());
-        for (path, modified) in notes.iter().take(12) {
-            let row = gtk::Box::builder().spacing(8).build();
-            row.append(&gtk::Image::builder().icon_name("starred-symbolic").css_classes(["accent"]).build());
-            row.append(
-                &gtk::Label::builder()
-                    .label(Vault::title(path))
-                    .xalign(0.0)
-                    .hexpand(true)
-                    .ellipsize(gtk::pango::EllipsizeMode::End)
-                    .build(),
-            );
-            row.append(&gtk::Label::builder().label(ago(now - modified)).css_classes(["caption", "dim-label"]).build());
-            let item = gtk::ListBoxRow::builder().child(&row).tooltip_text(format!("{path} changed since you last read it")).build();
-            item.set_widget_name(&format!("u:{path}"));
-            let click = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
-            let path = path.clone();
-            click.connect_pressed(move |gesture, _, x, y| {
-                let Some(widget) = gesture.widget() else { return };
-                let menu = gio::Menu::new();
-                menu.append_item(&item_for("Mark as Read", "win.mark-read", &path));
-                menu.append_item(&item_for("Open in New Tab", "win.open-tab", &path));
-                menu.append_item(&item_for("Open in Split", "win.open-split", &path));
-                popup(&widget, &menu, x, y);
-            });
-            item.add_controller(click);
-            self.updated.append(&item);
-        }
-        self.updated_title.set_label(&format!("Updated since you read · {}", notes.len()));
-        self.read_all.set_visible(notes.len() > 1);
-        self.updated_section.set_visible(!notes.is_empty());
+    /// The Updates row's count: the notes changed on disk since they were read.
+    pub fn set_updates_count(&self, count: usize) {
+        self.updated_count.set_label(&count.to_string());
+        self.updated_count.set_visible(count > 0);
+        let spoken = if count == 0 {
+            "Updates".to_string()
+        } else {
+            format!("Updates, {}", daftar_core::page_header::count(count, "note", "notes"))
+        };
+        self.updated_row.update_property(&[gtk::accessible::Property::Label(&spoken)]);
+    }
+
+    /// The Updates row shown, unless `[sidebar]` hides it.
+    pub fn set_updates_shown(&self, shown: bool) {
+        self.updated_section.set_visible(shown);
     }
 
     /// Shows [tree], with the folders that were open still open.
@@ -544,7 +497,7 @@ impl Sidebar {
 }
 
 /// [seconds] ago, short: `now`, `5m`, `3h`, `2d`.
-fn ago(seconds: i64) -> String {
+pub fn ago(seconds: i64) -> String {
     match seconds.max(0) {
         s if s < 60 => "now".into(),
         s if s < 3600 => format!("{}m", s / 60),

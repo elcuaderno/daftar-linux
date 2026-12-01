@@ -1,16 +1,24 @@
-//! Today, as on the Mac: the date, a line of chips that sum the day up, the
-//! meetings from the phone's week note in `Calendar/` with the free time
-//! between them, and cards of the open tasks that are overdue, due today, in
-//! progress and due in the next seven days. A task's box ticks it; its text
-//! opens its note at its line; a right click edits it.
+//! Today (`docs/specs/redesign.md`, section 7): the header with the day's
+//! summary and its chips, then the parts `[today] layout` lays out. Short,
+//! the default: the timeline with the meetings folded in, Do today (the
+//! overdue, the day's own and the ones in progress, each task once), the job
+//! search's next event, Slipped and waiting, and the links to the weekly
+//! review and the next holiday. Full: each section its own card, as before.
+//! The focus narrows the tasks; the meetings stay whole. A task's box ticks
+//! it; its text opens its note at its line; a right click edits it.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use chrono::{DateTime, Local, Utc};
 
 use adw::prelude::*;
 
-use daftar_core::{CalendarWeek, Day, JobKeys, JobSearch, Meeting, Vault, VaultTask};
+use daftar_core::today_layout::{self, JobPart};
+use daftar_core::{
+    CalendarWeek, Day, DoToday, JobKeys, JobSearch, Meeting, TaskStatuses, TodayCounts, TodayGroups, TodayLayout, TodaySection, Vault,
+    VaultTask, WorkItems,
+};
 
 use daftar_core::{EmptyStates, PageFacts};
 
@@ -18,43 +26,6 @@ use crate::empty_state::empty_state;
 use crate::page_header::PageHeader;
 use crate::store::VaultStore;
 use crate::task_rows::{self, RowActions};
-
-/// Open tasks by the day they belong to: due, else scheduled.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct TaskGroups {
-    pub overdue: Vec<VaultTask>,
-    pub today: Vec<VaultTask>,
-    pub upcoming: Vec<VaultTask>,
-    pub in_progress: Vec<VaultTask>,
-}
-
-impl TaskGroups {
-    pub fn new(tasks: Vec<VaultTask>, today: Day, days: i64) -> TaskGroups {
-        let mut groups = TaskGroups::default();
-        let horizon = today.adding_days(days);
-        for task in tasks.into_iter().filter(|t| t.task.is_open()) {
-            let Some(day) = task.task.day().and_then(Day::parse) else {
-                if daftar_core::TaskState::new(task.task.status) == daftar_core::TaskType::InProgress {
-                    groups.in_progress.push(task);
-                }
-                continue;
-            };
-            if day < today {
-                groups.overdue.push(task);
-            } else if day == today {
-                groups.today.push(task);
-            } else if day <= horizon {
-                groups.upcoming.push(task);
-            }
-        }
-        for list in [&mut groups.overdue, &mut groups.today, &mut groups.upcoming, &mut groups.in_progress] {
-            list.sort_by(|a, b| {
-                (a.task.day().unwrap_or(""), &a.path, a.task.line).cmp(&(b.task.day().unwrap_or(""), &b.path, b.task.line))
-            });
-        }
-        groups
-    }
-}
 
 pub struct Today {
     pub widget: gtk::ScrolledWindow,
@@ -86,168 +57,151 @@ impl Today {
     }
 
     /// Draws the page again from the index; [scratchpad] is the folder of
-    /// the day's scratchpad notes, for the review.
+    /// the day's scratchpad notes, for the full layout's review.
     pub fn show(self: &Rc<Self>, store: &VaultStore, scratchpad: &str) {
         while let Some(child) = self.content.first_child() {
             self.content.remove(&child);
         }
         let today = Day::today();
-        let groups = TaskGroups::new(store.listed_tasks(), today, 7);
-        let work = Rc::new(store.work());
+        let settings = daftar_core::Settings::read(&store.root);
+        let layout = TodayLayout::of(settings.file());
+        let tasks = store.focused_tasks();
+        let groups = TodayGroups::new(&tasks, today, 7, &TaskStatuses::current());
+        let work = Rc::new(store.focused_work());
         // The day before too: a meeting over midnight is listed on its first day.
         let days = store.calendar_days(today.adding_days(-1), 3);
         let day = days.iter().find(|d| d.day == today);
-        let tomorrow = days.iter().find(|d| d.day == today.adding_days(1));
+        let now = Utc::now();
+        let timeline = self.timeline(&days, day.is_some(), store, today, &tasks);
+        // The job search's part: with no focus, or the area that takes it.
+        let areas = store.areas();
+        let jobs_area = areas.list().iter().find(|a| a.jobs).map(|a| a.id.clone());
+        let focus = store.focus();
+        let jobs = JobSearch::new(&store.index(), &JobKeys::of(settings.file()), |_| true);
+        let job_part = today_layout::shows_jobs(focus.as_ref(), jobs_area.as_deref())
+            .then(|| JobPart::of(&jobs, Local::now().naive_local()))
+            .flatten();
+        let holidays_ahead = crate::settings::events(today, today.adding_days(today_layout::HOLIDAY_DAYS));
+        let counts = TodayCounts {
+            timeline: timeline.is_some(),
+            calendar: store.index().files.iter().any(|f| f.starts_with(&format!("{}/", CalendarWeek::FOLDER))),
+            joinable: day.map_or(0, |d| d.meetings.iter().filter(|m| m.join.is_some() && when(m, now) != When::Past).count()),
+            overdue: groups.overdue.len(),
+            today: groups.today.len(),
+            in_progress: groups.in_progress.len(),
+            slipped: groups.slipped.len(),
+            waiting: groups.waiting_count(),
+            upcoming: groups.upcoming.len(),
+            holidays: holidays_ahead.len(),
+            jobs: job_part.is_some(),
+        };
+        let sections = today_layout::sections(&counts, layout);
 
         // The one header: the day, its meetings, the overdue and due tasks and the free time.
-        let meetings = day.map_or(0, |d| d.meetings.len());
         let header = PageHeader::new("Today", None);
         header.set_summary(&daftar_core::PageHeader::summary(&PageFacts::Today {
             day: today,
             persian: crate::settings::persian_date(today),
-            meetings,
+            meetings: day.map_or(0, |d| d.meetings.len()),
             overdue: groups.overdue.len(),
             due: groups.today.len(),
             free: day.and_then(|d| d.free.clone()),
         }));
+        header.set_focus(store.focus_name().as_deref());
         let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
         head.append(&header.widget);
-        let chips = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).max_children_per_line(6).column_spacing(8).build();
-        let chip = |text: String, icon: &str, tint: &str| {
-            let row = gtk::Box::builder().spacing(6).css_classes(["daftar-chip", tint]).build();
-            row.append(&gtk::Image::from_icon_name(icon));
-            row.append(&gtk::Label::new(Some(&text)));
-            chips.insert(&row, -1);
-        };
-        for event in crate::settings::events_on(today) {
-            let tint = if event.holiday { "t-red" } else { "t-aqua" };
-            chip(event.title.to_string(), "starred-symbolic", tint);
-        }
-        if !groups.in_progress.is_empty() {
-            chip(format!("{} in progress", groups.in_progress.len()), "content-loading-symbolic", "t-purple");
-        }
-        if !groups.upcoming.is_empty() {
-            chip(format!("{} this week", groups.upcoming.len()), "x-office-calendar-symbolic", "t-aqua");
-        }
-        // The Ready and Waiting lists, beside Today, a click away.
-        let ready: usize = work.ready(today).iter().map(|group| group.tasks.len()).sum();
-        let waiting: usize = work.waiting().iter().map(|group| group.tasks.len()).sum();
-        for (text, icon, tint, action) in [
-            (format!("{ready} ready"), "media-playback-start-symbolic", "t-green", "win.ready"),
-            (format!("{waiting} waiting"), "avatar-default-symbolic", "t-yellow", "win.waiting"),
-        ] {
-            let row = gtk::Box::builder().spacing(6).build();
-            row.append(&gtk::Image::from_icon_name(icon));
-            row.append(&gtk::Label::new(Some(&text)));
-            let button = gtk::Button::builder().child(&row).css_classes(["daftar-chip", tint]).action_name(action).build();
-            chips.insert(&button, -1);
-        }
+        let chips = adw::WrapBox::builder().child_spacing(8).line_spacing(8).build();
         head.append(&chips);
         self.content.append(&head);
-        if let Some(card) = self.timeline(&days, day.is_some(), store, today) {
-            self.content.append(&card);
-        }
 
-        let meetings_card = card("Meetings", "x-office-calendar-symbolic", "t-blue", None);
-        // A week note the phone last wrote before today says so. Its last
-        // commit is read off the main thread, as `git log` can take a while.
-        if day.is_some() {
-            let written = muted("");
-            written.set_visible(false);
-            meetings_card.append(&written);
-            let (root, path, label) = (store.root.clone(), CalendarWeek::path(today), written.downgrade());
-            gtk::glib::spawn_future_local(async move {
-                let last = gtk::gio::spawn_blocking(move || daftar_core::notification_rules::last_change(&root, &path)).await;
-                if let (Ok(Some(last)), Some(label)) = (last, label.upgrade())
-                    && let Some(text) = EmptyStates::written(last, today)
-                {
-                    label.set_label(&text);
-                    label.set_visible(true);
-                }
-            });
-        }
-        let now = Utc::now();
-        match day {
-            Some(day) if day.meetings.is_empty() => meetings_card.append(&muted("No meetings today.")),
-            Some(day) => {
-                let jobs = JobSearch::new(&store.index(), &JobKeys::of(daftar_core::Settings::read(&store.root).file()), |_| true);
-                for meeting in &day.meetings {
-                    let prep = prep_for(&jobs, meeting).map(|(company, path)| {
-                        let button = gtk::Button::builder()
-                            .label("Prep")
-                            .valign(gtk::Align::Center)
-                            .css_classes(["pill", "daftar-prep"])
-                            .tooltip_text(format!("{company}: {path}"))
-                            .build();
-                        let this = self.clone();
-                        button.connect_clicked(move |_| (this.actions.open)(&path, 0));
-                        button
-                    });
-                    meetings_card.append(&meeting_row(meeting, now, prep.as_ref()));
-                }
-            }
-            None => meetings_card.append(&empty_state(&EmptyStates::calendar_not_synced(CalendarWeek::FOLDER), true, None)),
-        }
-        if let Some(first) = tomorrow.and_then(|d| d.meetings.iter().find(|m| !m.all_day()))
-            && let Some(start) = first.start
-        {
-            meetings_card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-            meetings_card.append(&muted(&format!("Tomorrow starts at {}: {}", clock(start), first.title)));
-        }
-        self.content.append(&meetings_card);
-        if let Some(card) = self.holidays(store, today) {
-            self.content.append(&card);
-        }
-
-        // Nothing overdue, due or in progress: the compact empty state in their place.
-        if groups.overdue.is_empty() && groups.today.is_empty() && groups.in_progress.is_empty() {
-            self.content.append(&empty_state(&EmptyStates::do_today(&store.listed_tasks(), today), true, None));
-        }
-        let cards = [
-            ("Overdue", "dialog-warning-symbolic", &groups.overdue, "t-red"),
-            ("Due today", "weather-clear-symbolic", &groups.today, "t-accent"),
-            ("In progress", "content-loading-symbolic", &groups.in_progress, "t-purple"),
-            ("Next 7 days", "x-office-calendar-symbolic", &groups.upcoming, "t-aqua"),
-        ];
-        for (title, icon, tasks, tint) in cards {
-            if tasks.is_empty() {
-                continue;
-            }
-            let card = card(title, icon, tint, Some(tasks.len()));
-            for task in tasks.iter().take(SHOWN) {
-                card.append(&task_rows::row(&self.actions, &work, task, tint, true));
-            }
-            // A long list shows its first tasks; the rest on asking.
-            if tasks.len() > SHOWN {
-                let rest: Vec<VaultTask> = tasks[SHOWN..].to_vec();
-                let more = gtk::Button::builder()
-                    .label(format!("Show all {}", tasks.len()))
-                    .css_classes(["flat", "caption"])
-                    .halign(gtk::Align::Start)
-                    .build();
-                let (actions, work, card_box, tint) = (self.actions.clone(), work.clone(), card.downgrade(), tint.to_string());
-                more.connect_clicked(move |button| {
-                    let Some(card_box) = card_box.upgrade() else { return };
-                    card_box.remove(button);
-                    for task in &rest {
-                        card_box.append(&task_rows::row(&actions, &work, task, &tint, true));
+        // Each part as it is drawn, for the chips that scroll to one.
+        let mut parts: HashMap<TodaySection, gtk::Widget> = HashMap::new();
+        let mut timeline = timeline;
+        for section in sections {
+            let part: Option<gtk::Widget> = match section {
+                TodaySection::Timeline => timeline.take().map(|card| {
+                    if layout == TodayLayout::Short {
+                        self.meetings_into(&card, store, day, &days, today, now, true);
                     }
-                });
-                card.append(&more);
+                    card.upcast()
+                }),
+                TodaySection::Meetings => {
+                    let card = card("Meetings", "x-office-calendar-symbolic", "t-blue", None);
+                    self.meetings_into(&card, store, day, &days, today, now, false);
+                    Some(card.upcast())
+                }
+                TodaySection::Calm => Some(self.calm(store, &tasks, today).upcast()),
+                TodaySection::DoToday => Some(self.do_today(&groups, &work, today, store.read_only()).upcast()),
+                TodaySection::Jobs => job_part.as_ref().map(|part| self.jobs(part).upcast()),
+                TodaySection::SlippedWaiting => Some(self.slipped_waiting(&groups, &work).upcast()),
+                TodaySection::Links => self.links(store, today, &holidays_ahead).map(Cast::upcast),
+                TodaySection::Overdue => {
+                    Some(self.list_card("Overdue", "dialog-warning-symbolic", &groups.overdue, "t-red", &work).upcast())
+                }
+                TodaySection::Today => {
+                    Some(self.list_card("Due today", "weather-clear-symbolic", &groups.today, "t-accent", &work).upcast())
+                }
+                TodaySection::InProgress => {
+                    Some(self.list_card("In progress", "content-loading-symbolic", &groups.in_progress, "t-purple", &work).upcast())
+                }
+                TodaySection::Slipped => Some(self.list_card("Slipped", "edit-undo-symbolic", &groups.slipped, "t-yellow", &work).upcast()),
+                TodaySection::Waiting => {
+                    let waiting: Vec<VaultTask> = groups.waiting.iter().flat_map(|(_, tasks)| tasks.iter().cloned()).collect();
+                    Some(self.list_card("Waiting", "avatar-default-symbolic", &waiting, "t-yellow", &work).upcast())
+                }
+                TodaySection::Upcoming => {
+                    Some(self.list_card("Next 7 days", "x-office-calendar-symbolic", &groups.upcoming, "t-aqua", &work).upcast())
+                }
+                TodaySection::Review => Some(self.review(store, today, scratchpad).upcast()),
+                TodaySection::Holidays => self.holidays(store, today).map(Cast::upcast),
+            };
+            if let Some(part) = part {
+                self.content.append(&part);
+                parts.insert(section, part);
             }
-            self.content.append(&card);
         }
-        self.content.append(&self.review(store, today, scratchpad));
+
+        // The chips under the summary: each scrolls to its part, a holiday only says.
+        let holidays: Vec<&str> = crate::settings::events_on(today).into_iter().map(|event| event.title).collect();
+        for chip in today_layout::chips(groups.in_progress.len(), groups.slipped.len(), groups.waiting_count(), 0, &holidays) {
+            let target = chip.target.and_then(|section| {
+                parts.get(&section).cloned().or_else(|| match section {
+                    TodaySection::DoToday => parts.get(&TodaySection::InProgress).cloned(),
+                    _ => parts.get(&TodaySection::Slipped).or_else(|| parts.get(&TodaySection::Waiting)).cloned(),
+                })
+            });
+            match target {
+                Some(target) => {
+                    let button = gtk::Button::builder().label(&chip.text).css_classes(["daftar-chip", "flat"]).build();
+                    let (scroll, content) = (self.widget.clone(), self.content.clone());
+                    button.connect_clicked(move |_| {
+                        if let Some(bounds) = target.compute_bounds(&content) {
+                            scroll.vadjustment().set_value(f64::from(bounds.y()));
+                        }
+                    });
+                    chips.append(&button);
+                }
+                None => chips.append(&gtk::Label::builder().label(&chip.text).css_classes(["daftar-chip", "t-red"]).build()),
+            }
+        }
+        chips.set_visible(chips.first_child().is_some());
     }
 
     /// Today's timeline (`docs/specs/today-timeline.md`), when the day has a
-    /// week note or a task with a time.
-    fn timeline(self: &Rc<Self>, days: &[daftar_core::CalendarDay], noted: bool, store: &VaultStore, today: Day) -> Option<gtk::Box> {
+    /// week note or a task with a time; the focus's tasks only.
+    fn timeline(
+        self: &Rc<Self>,
+        days: &[daftar_core::CalendarDay],
+        noted: bool,
+        store: &VaultStore,
+        today: Day,
+        tasks: &[VaultTask],
+    ) -> Option<gtk::Box> {
         let meetings: Vec<Meeting> = days.iter().filter(|d| d.day <= today).flat_map(|d| d.meetings.iter().cloned()).collect();
         let timeline = daftar_core::Timeline::new(
             today,
             &meetings,
-            &store.listed_tasks(),
+            tasks,
             &Local,
             Some(Utc::now()),
             daftar_core::timeline::working_day(daftar_core::Settings::read(&store.root).file()),
@@ -260,6 +214,208 @@ impl Today {
         let actions = crate::timeline_view::Actions { open: self.actions.open.clone(), toggle: self.actions.toggle.clone() };
         card.append(&crate::timeline_view::view(&timeline, &actions));
         Some(card)
+    }
+
+    /// The day's meetings into [card]: with [joinable_only] (folded into the
+    /// timeline), the ones that can still be joined; else every one. Then
+    /// when tomorrow starts. With no week note for today, the empty state.
+    #[expect(clippy::too_many_arguments, reason = "the parts of the day a list of meetings is drawn from")]
+    fn meetings_into(
+        self: &Rc<Self>,
+        card: &gtk::Box,
+        store: &VaultStore,
+        day: Option<&daftar_core::CalendarDay>,
+        days: &[daftar_core::CalendarDay],
+        today: Day,
+        now: DateTime<Utc>,
+        joinable_only: bool,
+    ) {
+        // A week note the phone last wrote before today says so. Its last
+        // commit is read off the main thread, as `git log` can take a while.
+        if day.is_some() && !joinable_only {
+            let written = muted("");
+            written.set_visible(false);
+            card.append(&written);
+            let (root, path, label) = (store.root.clone(), CalendarWeek::path(today), written.downgrade());
+            gtk::glib::spawn_future_local(async move {
+                let last = gtk::gio::spawn_blocking(move || daftar_core::notification_rules::last_change(&root, &path)).await;
+                if let (Ok(Some(last)), Some(label)) = (last, label.upgrade())
+                    && let Some(text) = EmptyStates::written(last, today)
+                {
+                    label.set_label(&text);
+                    label.set_visible(true);
+                }
+            });
+        }
+        match day {
+            Some(day) if day.meetings.is_empty() && !joinable_only => card.append(&muted("No meetings today.")),
+            Some(day) => {
+                let jobs = JobSearch::new(&store.index(), &JobKeys::of(daftar_core::Settings::read(&store.root).file()), |_| true);
+                let shown: Vec<&Meeting> = day
+                    .meetings
+                    .iter()
+                    .filter(|m| !joinable_only || (m.join.as_deref().is_some_and(joinable) && when(m, now) != When::Past))
+                    .collect();
+                if joinable_only && !shown.is_empty() {
+                    card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                }
+                for meeting in shown {
+                    let prep = prep_for(&jobs, meeting).map(|(company, path)| {
+                        let button = gtk::Button::builder()
+                            .label("Prep")
+                            .valign(gtk::Align::Center)
+                            .css_classes(["pill", "daftar-prep"])
+                            .tooltip_text(format!("{company}: {path}"))
+                            .build();
+                        let this = self.clone();
+                        button.connect_clicked(move |_| (this.actions.open)(&path, 0));
+                        button
+                    });
+                    card.append(&meeting_row(meeting, now, prep.as_ref()));
+                }
+            }
+            None if joinable_only => {}
+            None => card.append(&empty_state(&EmptyStates::calendar_not_synced(CalendarWeek::FOLDER), true, None)),
+        }
+        let tomorrow = days.iter().find(|d| d.day == today.adding_days(1));
+        if let Some(first) = tomorrow.and_then(|d| d.meetings.iter().find(|m| !m.all_day()))
+            && let Some(start) = first.start
+        {
+            card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            card.append(&muted(&format!("Tomorrow starts at {}: {}", clock(start), first.title)));
+        }
+    }
+
+    /// Nothing overdue, due or in progress: Do today's empty state, compact,
+    /// which says the next dated task and offers Upcoming.
+    fn calm(&self, store: &VaultStore, tasks: &[VaultTask], today: Day) -> adw::StatusPage {
+        match store.focus_name() {
+            Some(area) if tasks.is_empty() && !store.listed_tasks().is_empty() => {
+                empty_state(&EmptyStates::narrowed("today", &area), true, None)
+            }
+            _ => empty_state(&EmptyStates::do_today(tasks, today), true, None),
+        }
+    }
+
+    /// Do today: one list, the overdue (each with how late it is), the
+    /// day's own, then the ones in progress; New Task in its header.
+    fn do_today(&self, groups: &TodayGroups, work: &Rc<WorkItems>, today: Day, read_only: bool) -> gtk::Box {
+        let listed = groups.do_today(today);
+        let card = card("Do today", "weather-clear-symbolic", "t-accent", Some(listed.len()));
+        if !read_only && let Some(head) = card.first_child().and_downcast::<gtk::Box>() {
+            head.append(
+                &gtk::Button::builder()
+                    .icon_name("list-add-symbolic")
+                    .tooltip_text(crate::command_table::tooltip("file.new-task"))
+                    .action_name("win.new-task")
+                    .css_classes(["flat", "circular"])
+                    .build(),
+            );
+        }
+        let rows: Vec<gtk::Widget> = listed.iter().map(|(task, part)| self.marked_row(work, task, *part).upcast()).collect();
+        append_some(&card, rows, SHOWN);
+        card
+    }
+
+    /// A row of Do today, its mark in front: a red `3d late`, the purple half circle.
+    fn marked_row(&self, work: &WorkItems, task: &VaultTask, part: DoToday) -> gtk::Box {
+        let (tint, mark) = match part {
+            DoToday::Overdue(_) => ("t-red", part.mark().map(|late| ("t-red", late))),
+            DoToday::Due => ("t-accent", None),
+            DoToday::InProgress => ("t-purple", Some(("t-purple", "◐".to_string()))),
+        };
+        let row = task_rows::row(&self.actions, work, task, tint, true);
+        if let Some((tint, words)) = mark {
+            let label = gtk::Label::builder().label(&words).valign(gtk::Align::Start).css_classes(["daftar-day", tint]).build();
+            let anchor = row.first_child();
+            row.insert_child_after(&label, anchor.as_ref());
+        }
+        row
+    }
+
+    /// The job search's next booked event, and how many more are booked;
+    /// or that nothing is booked.
+    fn jobs(&self, part: &JobPart<'_>) -> gtk::Box {
+        let card = card("Next in the job search", "briefcase-symbolic", "t-green", None);
+        match part {
+            JobPart::Next { application, more } => {
+                let row = gtk::Box::builder().spacing(8).build();
+                if let Some(next) = application.next {
+                    let at = if application.next_has_time { next.format("%a %-d %b, %H:%M") } else { next.format("%a %-d %b") };
+                    row.append(&gtk::Label::builder().label(at.to_string()).css_classes(["numeric", "daftar-muted"]).build());
+                }
+                let step = application
+                    .next_step
+                    .as_deref()
+                    .map_or_else(|| application.company.clone(), |step| format!("{}: {step}", application.company));
+                row.append(&gtk::Label::builder().label(&step).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+                let path = application.prep_or_note().to_string();
+                let button = gtk::Button::builder().child(&row).css_classes(["flat"]).tooltip_text(&path).build();
+                let open = self.actions.open.clone();
+                button.connect_clicked(move |_| open(&path, 0));
+                card.append(&button);
+                card.append(&muted(&format!("{more} more booked · Job Search")));
+            }
+            JobPart::NothingBooked => card.append(&muted("Nothing booked")),
+        }
+        card
+    }
+
+    /// Slipped and waiting: the plans whose day passed, then what waits on
+    /// someone by who; each group its first rows, the rest on asking.
+    fn slipped_waiting(&self, groups: &TodayGroups, work: &Rc<WorkItems>) -> gtk::Box {
+        let card = card("Slipped and waiting", "edit-undo-symbolic", "t-yellow", Some(groups.slipped.len() + groups.waiting_count()));
+        if !groups.slipped.is_empty() {
+            let slipped = gtk::Expander::builder().label(format!("Slipped · {}", groups.slipped.len())).expanded(true).build();
+            let rows = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+            let list: Vec<gtk::Widget> =
+                groups.slipped.iter().map(|task| task_rows::row(&self.actions, work, task, "t-yellow", true).upcast()).collect();
+            append_some(&rows, list, GROUP_SHOWN);
+            slipped.set_child(Some(&rows));
+            card.append(&slipped);
+        }
+        if groups.waiting_count() > 0 {
+            let waiting = gtk::Expander::builder().label(format!("Waiting · {}", groups.waiting_count())).expanded(true).build();
+            let rows = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+            let mut list: Vec<gtk::Widget> = Vec::new();
+            for (who, tasks) in &groups.waiting {
+                list.push(gtk::Label::builder().label(who).xalign(0.0).css_classes(["caption-heading", "dim-label"]).build().upcast());
+                list.extend(tasks.iter().map(|task| task_rows::row(&self.actions, work, task, "t-yellow", true).upcast::<gtk::Widget>()));
+            }
+            append_some(&rows, list, GROUP_SHOWN + groups.waiting.len());
+            waiting.set_child(Some(&rows));
+            card.append(&waiting);
+        }
+        card
+    }
+
+    /// The links at the bottom: the newest weekly review, and the next
+    /// holiday ahead, which opens Upcoming. None when there is neither.
+    fn links(&self, store: &VaultStore, today: Day, ahead: &[daftar_core::calendar_events::Happening]) -> Option<gtk::Box> {
+        let row = gtk::Box::builder().spacing(8).build();
+        if let Some((path, from, to)) = today_layout::newest_review(store.index().files.iter()) {
+            let button = gtk::Button::builder()
+                .label(today_layout::review_link(from, to))
+                .css_classes(["daftar-chip", "flat"])
+                .tooltip_text(&path)
+                .build();
+            let open = self.actions.open.clone();
+            button.connect_clicked(move |_| open(&path, 0));
+            row.append(&button);
+        }
+        let after: Vec<(Day, &str)> = ahead.iter().filter(|h| h.day > today).map(|h| (h.day, h.event.title)).collect();
+        if let Some(text) = today_layout::holiday_link(&after) {
+            row.append(&gtk::Button::builder().label(text).css_classes(["daftar-chip", "flat"]).action_name("win.upcoming").build());
+        }
+        row.first_child().is_some().then_some(row)
+    }
+
+    /// A card of the full layout: one list of tasks.
+    fn list_card(&self, title: &str, icon: &str, tasks: &[VaultTask], tint: &str, work: &Rc<WorkItems>) -> gtk::Box {
+        let card = card(title, icon, tint, Some(tasks.len()));
+        let rows: Vec<gtk::Widget> = tasks.iter().map(|task| task_rows::row(&self.actions, work, task, tint, true).upcast()).collect();
+        append_some(&card, rows, SHOWN);
+        card
     }
 
     /// The holidays and feasts of the next 45 days, each opening its note
@@ -367,8 +523,34 @@ impl Today {
 /// Tasks a card shows before "Show all".
 const SHOWN: usize = 50;
 
+/// The rows a group of Slipped and waiting shows before "Show all".
+const GROUP_SHOWN: usize = 5;
+
 /// How far ahead the holidays card looks.
-pub const HOLIDAY_DAYS: i64 = 45;
+pub const HOLIDAY_DAYS: i64 = today_layout::HOLIDAY_DAYS;
+
+/// The first [shown] of [rows] into [into], and a "Show all N" that adds the rest.
+fn append_some(into: &gtk::Box, rows: Vec<gtk::Widget>, shown: usize) {
+    let total = rows.len();
+    let mut rows = rows.into_iter();
+    for row in rows.by_ref().take(shown) {
+        into.append(&row);
+    }
+    let rest: Vec<gtk::Widget> = rows.collect();
+    if rest.is_empty() {
+        return;
+    }
+    let more = gtk::Button::builder().label(format!("Show all {total}")).css_classes(["flat", "caption"]).halign(gtk::Align::Start).build();
+    let into_weak = into.downgrade();
+    more.connect_clicked(move |button| {
+        let Some(into) = into_weak.upgrade() else { return };
+        into.remove(button);
+        for row in &rest {
+            into.append(row);
+        }
+    });
+    into.append(&more);
+}
 
 pub fn muted(text: &str) -> gtk::Label {
     gtk::Label::builder().label(text).xalign(0.0).wrap(true).css_classes(["daftar-muted"]).build()
@@ -530,11 +712,6 @@ pub fn plain(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use daftar_core::TaskLine;
-
-    fn task(path: &str, raw: &str, line: usize) -> VaultTask {
-        VaultTask { path: path.into(), task: TaskLine::parse(raw, line, "").unwrap() }
-    }
 
     /// A card's title from the vault (Ready's heading, Waiting's who) never
     /// sets the pane's width. Needs a display: `xvfb-run -a cargo test -p
@@ -547,26 +724,6 @@ mod tests {
         let (wide, ..) = card(&long, "emoji-people-symbolic", "t-blue", Some(3)).measure(gtk::Orientation::Horizontal, -1);
         let (short, ..) = card("Today", "emoji-people-symbolic", "t-blue", Some(3)).measure(gtk::Orientation::Horizontal, -1);
         assert!(wide <= short + 40, "{wide} against {short}");
-    }
-
-    #[test]
-    fn tasks_by_the_day_they_belong_to() {
-        let today = Day::parse("2026-10-21").unwrap();
-        let tasks = vec![
-            task("A.md", "- [ ] Late 📅 2026-10-20", 0),
-            task("A.md", "- [ ] Now ⏳ 2026-10-21", 1),
-            task("B.md", "- [ ] Soon 📅 2026-10-25", 0),
-            task("B.md", "- [ ] Far 📅 2026-11-30", 1),
-            task("B.md", "- [/] Doing", 2),
-            task("B.md", "- [x] Done 📅 2026-10-21", 3),
-            task("B.md", "- [ ] Someday", 4),
-        ];
-        let groups = TaskGroups::new(tasks, today, 7);
-        let texts = |list: &[VaultTask]| list.iter().map(|t| t.task.text.clone()).collect::<Vec<_>>();
-        assert_eq!(texts(&groups.overdue), ["Late"]);
-        assert_eq!(texts(&groups.today), ["Now"]);
-        assert_eq!(texts(&groups.upcoming), ["Soon"]);
-        assert_eq!(texts(&groups.in_progress), ["Doing"]);
     }
 
     #[test]

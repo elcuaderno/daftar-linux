@@ -155,6 +155,8 @@ struct State {
     store: Option<Rc<VaultStore>>,
     on_open: Option<OpenHandler>,
     on_notice: Option<NoticeHandler>,
+    /// Told of a task the page ticked, which the window offers to take back.
+    on_undo: Option<Rc<dyn Fn(daftar_core::EditUndo)>>,
     on_edit_task: Option<EditTaskHandler>,
     on_cursor: Option<CursorHandler>,
     on_tag: Option<TagHandler>,
@@ -207,6 +209,7 @@ impl Reader {
                 store: None,
                 on_open: None,
                 on_notice: None,
+                on_undo: None,
                 on_edit_task: None,
                 on_cursor: None,
                 on_tag: None,
@@ -238,6 +241,10 @@ impl Reader {
     /// A link followed: the path, the heading it names, and where it asked to open.
     pub fn connect_open(&self, handler: impl Fn(&str, Option<&str>, OpenIn) + 'static) {
         self.state.borrow_mut().on_open = Some(Rc::new(handler));
+    }
+
+    pub fn connect_undo(&self, handler: impl Fn(daftar_core::EditUndo) + 'static) {
+        self.state.borrow_mut().on_undo = Some(Rc::new(handler));
     }
 
     pub fn connect_notice(&self, handler: impl Fn(&str) + 'static) {
@@ -635,7 +642,13 @@ impl Reader {
                 let path = Some(text("path")).filter(|p| !p.is_empty()).unwrap_or(shown.path);
                 let Some(store) = self.state.borrow().store.clone() else { return };
                 match store.toggle_task(&path, line as usize, status) {
-                    Ok(()) => self.reload(),
+                    Ok(()) => {
+                        let undo = self.state.borrow().on_undo.clone();
+                        if let (Some(undo), Some(receipt)) = (undo, store.keep_undo(|_| daftar_core::UndoWhat::Tick)) {
+                            undo(receipt);
+                        }
+                        self.reload();
+                    }
                     // A read-only vault says so once for each note, and the box stays as it was.
                     Err(daftar_core::Failure::ReadOnly) => {
                         if self.state.borrow_mut().told_read_only.insert(on_screen) {

@@ -491,9 +491,8 @@ mod tests {
                 "tags"
             ]
         );
-        // Linux, until it has built Job Search and Review, and a vault with
-        // no areas. (Its Updates page is wave 2's; the row stands before it.)
-        let linux = |p: &Place| p.is_built(Platform::Linux, CommandTable::shipped()) || *p == Place::Updates;
+        // Linux, until it has built Job Search and Review, and a vault with no areas.
+        let linux = |p: &Place| p.is_built(Platform::Linux, CommandTable::shipped());
         assert_eq!(
             ids(Sidebar::default().sections(&[], linux)),
             ["inbox", "today", "upcoming", "tasks", "bookmarks", "updates", "files", "tags"]
@@ -549,7 +548,7 @@ mod tests {
         // What Linux has not built opens Today with a notice that names the app.
         let unbuilt: Vec<&str> =
             Destination::ALL.into_iter().filter(|d| !d.is_built(Platform::Linux, table)).map(Destination::id).collect();
-        assert_eq!(unbuilt, ["job-search", "review", "weekly-review", "review-cards", "updates"]);
+        assert_eq!(unbuilt, ["job-search", "review", "weekly-review", "review-cards"]);
         assert_eq!(Destination::JobSearch.not_built("Linux"), "Job Search is not in Daftar for Linux yet");
         assert!(Destination::Upcoming.is_built(Platform::Macos, table) && Destination::Inbox.is_built(Platform::Linux, table));
         assert_eq!(Place::parse("Area:None"), Some(Place::Area(None)));

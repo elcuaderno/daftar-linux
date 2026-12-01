@@ -15,9 +15,11 @@ use crate::editor::Editor;
 use crate::epic_panel::EpicPanel;
 use crate::epics::Epics;
 use crate::home::HomePage;
+use crate::inbox_page::InboxPage;
 use crate::reader::Reader;
 use crate::today::Today;
 use crate::upcoming_page::UpcomingPage;
+use crate::updates_page::UpdatesPage;
 use crate::work_lists::WorkList;
 
 /// A tab of the bar: its panes side by side in [paned], the bar's page
@@ -56,7 +58,7 @@ impl Group {
 /// A note pane: one side of a tab.
 pub(crate) struct Tab {
     /// The pane's pages: `empty` (home), `loading`, `reader`, `today`,
-    /// `upcoming`, `ready`, `waiting`, `board`, `epics`, `editor` and `choose`.
+    /// `upcoming`, `inbox`, `updates`, `ready`, `waiting`, `board`, `epics`, `editor` and `choose`.
     pub stack: gtk::Stack,
     pub reader: Reader,
     /// The one line above a deprecated or stale concept's text, and
@@ -69,6 +71,8 @@ pub(crate) struct Tab {
     pub editor: Rc<Editor>,
     pub today: Rc<Today>,
     pub upcoming: Rc<UpcomingPage>,
+    pub inbox: Rc<InboxPage>,
+    pub updates: Rc<UpdatesPage>,
     pub board: Rc<Board>,
     pub epics: Rc<Epics>,
     pub ready: Rc<WorkList>,

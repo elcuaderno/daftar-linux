@@ -127,7 +127,8 @@ impl Epics {
         while let Some(child) = self.columns.first_child() {
             self.columns.remove(&child);
         }
-        let board = store.work().board();
+        let board = store.focused_work().board();
+        self.header.set_focus(store.focus_name().as_deref());
         let (open, closed) = (cards(&board.columns), cards(&board.closed));
         self.header.set_summary(&daftar_core::PageHeader::summary(&PageFacts::Epics { open, closed }));
         let state = if open + closed == 0 {

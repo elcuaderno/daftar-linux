@@ -327,7 +327,7 @@ impl Board {
     pub fn show(&self, store: Rc<VaultStore>) {
         *self.store.borrow_mut() = Some(store.clone());
         // The notes that hold tasks, by title, for the file filter.
-        let mut paths: Vec<String> = store.listed_tasks().into_iter().map(|t| t.path).collect();
+        let mut paths: Vec<String> = store.focused_tasks().into_iter().map(|t| t.path).collect();
         paths.sort_by(|a, b| daftar_core::text::standard_compare(&Vault::title(a), &Vault::title(b)).then(a.cmp(b)));
         paths.dedup();
         if *self.file_paths.borrow() != paths {
@@ -353,13 +353,14 @@ impl Board {
 
     fn draw(&self) {
         let Some(store) = self.store.borrow().clone() else { return };
-        let tasks = shown(store.listed_tasks(), self.chosen_file().as_deref(), &self.query.borrow());
+        let tasks = shown(store.focused_tasks(), self.chosen_file().as_deref(), &self.query.borrow());
+        self.header.set_focus(store.focus_name().as_deref());
         let open = tasks.iter().filter(|t| t.task.is_open()).count();
         let within = (!self.all_closed.is_active()).then_some(CLOSED_WITHIN);
         // A Waiting column in a vault with an `ON_HOLD` status.
         let statuses = TaskStatuses::current();
         let columns = TaskBoard::columns_in(&statuses, &tasks, self.grouping.get(), Day::today(), within);
-        *self.work.borrow_mut() = Some(Rc::new(store.work()));
+        *self.work.borrow_mut() = Some(Rc::new(store.focused_work()));
         // A focused card is focused again after the draw: the same task, else the same place.
         let had_focus = self.columns.focus_child().is_some();
         if had_focus
@@ -385,15 +386,18 @@ impl Board {
             note: note.clone(),
         }));
         if columns.iter().all(|c| c.tasks.is_empty()) {
-            let listed = store.listed_tasks();
+            let listed = store.focused_tasks();
             let query = self.query.borrow().clone();
-            let state = EmptyStates::board(&BoardFacts {
-                query: &query,
-                note: note.as_deref(),
-                any_task: !listed.is_empty(),
-                any_open: listed.iter().any(|t| t.task.is_open()),
-                ..BoardFacts::default()
-            });
+            let state = match store.focus_name() {
+                Some(area) if listed.is_empty() && !store.listed_tasks().is_empty() => EmptyStates::narrowed("board", &area),
+                _ => EmptyStates::board(&BoardFacts {
+                    query: &query,
+                    note: note.as_deref(),
+                    any_task: !listed.is_empty(),
+                    any_open: listed.iter().any(|t| t.task.is_open()),
+                    ..BoardFacts::default()
+                }),
+            };
             let this = self.this.borrow().clone();
             let page: PageAction = Rc::new(move |action| {
                 let Some(this) = this.upgrade() else { return };

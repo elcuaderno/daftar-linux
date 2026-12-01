@@ -633,14 +633,17 @@ mod tests {
     #[test]
     fn the_app_wires_every_command_it_has() {
         let linux = table().wired(Platform::Linux);
-        // Wave 1: Upcoming is built; the focus, Updates and the pages of wave 3 are not.
+        // Wave 2: the focus, Updates and the sidebar's F9 are built; the pages of wave 3 are not.
         assert!(linux.contains(&"go.upcoming") && linux.contains(&"go.inbox") && linux.contains(&"file.new-task"));
-        for later in ["go.focus", "go.clear-focus", "go.updates", "go.job-search", "go.review", "edit.replace-note", "view.sidebar"] {
+        for built in ["go.focus", "go.clear-focus", "go.updates", "view.sidebar"] {
+            assert!(linux.contains(&built), "{built}");
+        }
+        for later in ["go.job-search", "go.review", "go.weekly-review", "go.review-cards"] {
             assert!(!linux.contains(&later), "{later}");
         }
         // Linux has no such command, or a widget gives it.
         assert!(!linux.contains(&"note.open-obsidian") && !linux.contains(&"window.next-tab") && !linux.contains(&"app.main-menu"));
-        assert!(!table().wired(Platform::Android).contains(&"go.inbox"));
+        assert!(table().wired(Platform::Android).contains(&"go.inbox"));
         assert!(table().wired(Platform::Macos).contains(&"go.inbox"));
         for c in &table().commands {
             assert_eq!(linux.contains(&c.id.as_str()), c.linux.is_some() && !c.is_later(Platform::Linux) && !c.is_builtin(Platform::Linux));

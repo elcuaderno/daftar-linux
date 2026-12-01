@@ -13,10 +13,10 @@ use chrono::Utc;
 use chrono::{DateTime, Duration, Local, NaiveTime, TimeZone};
 use gtk::{gio, glib};
 
-use daftar_core::{Day, DigestFilter, JobKeys, JobSearch, Meeting, NotificationRule, RuleLook};
+use daftar_core::{Day, DigestFilter, JobKeys, JobSearch, Meeting, NotificationRule, RuleLook, TodayGroups as TaskGroups};
 
 use crate::store::VaultStore;
-use crate::today::{TaskGroups, plain, prep_for};
+use crate::today::{plain, prep_for};
 
 /// What the `[notifications]` section asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,7 +157,8 @@ impl Notifier {
         let all = || work.clone();
         let changed = |note: &str| daftar_core::notification_rules::last_change(&store.root, note);
         let look = RuleLook { read: &read, work: &all, changed: &changed };
-        let groups = |day| TaskGroups::new(wanted.digest_filter.keep(tasks.clone(), &work, day), day, 0);
+        let groups =
+            |day| TaskGroups::new(&wanted.digest_filter.keep(tasks.clone(), &work, day), day, 0, &daftar_core::TaskStatuses::current());
         let alerts = plan(&meetings, prep, groups, &look, Local::now(), wanted);
         *self.pending.borrow_mut() = alerts;
     }

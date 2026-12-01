@@ -201,6 +201,85 @@ pub fn trash(store: &VaultStore, path: &str) -> Result<Done, String> {
     Ok(Done { changed: BTreeSet::from([path.to_string()]), ..Done::default() })
 }
 
+/// The largest note that goes to the Trash with no question and an Undo:
+/// its bytes are kept in memory until then (`docs/specs/redesign.md`, 13.3).
+pub const UNDOABLE_TRASH: u64 = 16 * 1024 * 1024;
+
+/// What a trash of one note keeps to take it back: the note's bytes and
+/// path, and whether it was bookmarked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trashed {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    pub bookmarked: bool,
+    /// When the Trash took it, to find the Trash's copy by.
+    pub at: SystemTime,
+}
+
+/// Whether [path] is one note small enough to go to the Trash with an Undo.
+pub fn trashes_with_undo(store: &VaultStore, path: &str) -> bool {
+    store.index().files.contains(path)
+        && file_in(path, &store.root)
+            .and_then(|file| fs::metadata(file).ok())
+            .is_some_and(|meta| meta.is_file() && meta.len() <= UNDOABLE_TRASH)
+}
+
+/// Moves the note at [path] to the Trash, keeping what takes it back.
+pub fn trash_kept(store: &VaultStore, path: &str) -> Result<(Done, Trashed), String> {
+    let file = file_in(path, &store.root).ok_or_else(|| format!("{path} is not in the vault"))?;
+    let bytes = fs::read(&file).map_err(|e| e.to_string())?;
+    let bookmarked = store.bookmarks.borrow().contains(path);
+    let done = trash(store, path)?;
+    Ok((done, Trashed { path: path.to_string(), bytes, bookmarked, at: SystemTime::now() }))
+}
+
+/// Takes [trashed] back: its bytes at its path, never over a file that is
+/// there again, its bookmark back; then the Trash's copy goes, when found.
+pub fn untrash(store: &VaultStore, trashed: &Trashed) -> Result<(), String> {
+    VaultEdits::writable(&store.root).map_err(|e| e.to_string())?;
+    let file = file_in(&trashed.path, &store.root).ok_or_else(|| format!("{} is not in the vault", trashed.path))?;
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    }
+    let mut out = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)
+        .map_err(|_| format!("{} is there again; nothing was undone.", trashed.path))?;
+    std::io::Write::write_all(&mut out, &trashed.bytes).map_err(|e| e.to_string())?;
+    if trashed.bookmarked {
+        let mut bookmarks = store.bookmarks.borrow_mut();
+        if !bookmarks.contains(&trashed.path) {
+            bookmarks.toggle(&trashed.path, SystemTime::now());
+            let _ = bookmarks.save(&store.root);
+        }
+    }
+    forget_trashed(&file, trashed.at);
+    Ok(())
+}
+
+/// Deletes the Trash's copy of [file], trashed at about [at]; a copy it
+/// cannot find stays in the Trash, which is harmless.
+fn forget_trashed(file: &Path, at: SystemTime) {
+    let trash = gio::File::for_uri("trash:///");
+    let Ok(children) = trash.enumerate_children(
+        "standard::name,trash::orig-path,trash::deletion-date",
+        gio::FileQueryInfoFlags::NONE,
+        gio::Cancellable::NONE,
+    ) else {
+        return;
+    };
+    let seconds = at.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    for info in children.flatten() {
+        let from = info.attribute_byte_string("trash::orig-path");
+        let when = info.deletion_date().map_or(0, |date| date.to_unix());
+        if from.as_deref().map(Path::new) == Some(file) && (when - seconds).abs() <= 120 {
+            let _ = trash.child(info.name()).delete(gio::Cancellable::NONE);
+            return;
+        }
+    }
+}
+
 /// Bookmarks [path], or takes its bookmark away; false when it was not saved.
 pub fn toggle_bookmark(store: &VaultStore, path: &str) -> Result<bool, String> {
     let mut bookmarks = store.bookmarks.borrow_mut();

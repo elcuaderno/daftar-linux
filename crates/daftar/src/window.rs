@@ -18,6 +18,7 @@ use crate::editor::Editor;
 use crate::epic_panel::EpicPanel;
 use crate::epics::Epics;
 use crate::home::{self, HomePage};
+use crate::inbox_page::InboxPage;
 use crate::inspector::Inspector;
 use crate::notifier::{Notifier, Wanted};
 use crate::palette::{self, Mode};
@@ -33,6 +34,7 @@ use crate::task_rows::RowActions;
 use crate::terminal::TerminalPane;
 use crate::today::Today;
 use crate::upcoming_page::UpcomingPage;
+use crate::updates_page::UpdatesPage;
 use crate::vault_checks::VaultChecks;
 use crate::watcher::FileWatcher;
 use crate::work_lists::{List, WorkList};
@@ -40,11 +42,13 @@ use crate::work_lists::{List, WorkList};
 mod crumbs;
 mod extras;
 mod file_actions;
+mod focus;
 mod menus;
 mod pages;
 mod problems;
 mod split;
 mod tab;
+mod undo;
 mod vault_tools;
 mod vaults;
 
@@ -105,6 +109,10 @@ pub struct Window {
     /// The vault's `.daftar.toml`, followed so the settings it holds apply
     /// when a pull or an edit changes them.
     vault_monitor: Rc<RefCell<Option<gio::FileMonitor>>>,
+    /// The focus's switcher, at the header bar's start: hidden in a vault with no areas.
+    focus_button: gtk::MenuButton,
+    /// The toast that offers Undo, while it is shown.
+    undo_toast: Rc<RefCell<Option<adw::Toast>>>,
 }
 
 /// The actions that write a file of the vault, which a read-only vault
@@ -299,7 +307,16 @@ impl Window {
             settings.borrow_mut().on_vault_written = Some(Rc::new(move || git.edited()));
         }
         let new_button = menus::new_button();
+        let focus_button = gtk::MenuButton::builder().tooltip_text(tooltip("go.focus")).visible(false).build();
+        focus_button.update_property(&[gtk::accessible::Property::Label("Focus")]);
+        let sidebar_toggle = gtk::ToggleButton::builder()
+            .icon_name("sidebar-show-symbolic")
+            .tooltip_text(tooltip("view.sidebar"))
+            .action_name("win.sidebar")
+            .build();
         let this = Window {
+            focus_button: focus_button.clone(),
+            undo_toast: Rc::default(),
             read_only: Rc::default(),
             read_only_badge: read_only_badge.clone(),
             new_button: new_button.clone(),
@@ -381,6 +398,8 @@ impl Window {
         let history = gtk::Box::builder().css_classes(["linked"]).build();
         history.append(&go_back);
         history.append(&go_forward);
+        header.pack_start(&sidebar_toggle);
+        header.pack_start(&focus_button);
         header.pack_start(&history);
         header.pack_start(&go_home);
         header.pack_start(
@@ -556,6 +575,11 @@ impl Window {
             };
             let rows = self.row_actions();
             let upcoming = UpcomingPage::new(rows.clone());
+            let updates = UpdatesPage::new(rows.clone());
+            let inbox = {
+                let this = self.clone();
+                InboxPage::new(Rc::new(move |path, line| this.open_in_editor(path, line)))
+            };
             let epics = {
                 let (open, moved) = (self.clone(), self.clone());
                 Epics::new(Rc::new(move |path| open.open(path, None)), Rc::new(move |path, from, to| moved.move_epic(path, from, to)))
@@ -591,6 +615,8 @@ impl Window {
             stack.add_named(&reading, Some("reader"));
             stack.add_named(&today.widget, Some("today"));
             stack.add_named(&upcoming.widget, Some("upcoming"));
+            stack.add_named(&inbox.widget, Some("inbox"));
+            stack.add_named(&updates.widget, Some("updates"));
             stack.add_named(&ready.widget, Some(List::Ready.page()));
             stack.add_named(&waiting.widget, Some(List::Waiting.page()));
             stack.add_named(&board.widget, Some("board"));
@@ -606,6 +632,8 @@ impl Window {
                 editor,
                 today,
                 upcoming,
+                inbox,
+                updates,
                 board,
                 epics,
                 ready,
@@ -658,6 +686,8 @@ impl Window {
         {
             let toasts = self.toasts.clone();
             tab.reader.connect_notice(move |text| toasts.add_toast(crate::toast(text)));
+            let this = self.clone();
+            tab.reader.connect_undo(move |receipt| this.offer_undo(Some(receipt)));
         }
         {
             let this = self.clone();
@@ -947,6 +977,7 @@ impl Window {
             this.terminal.set_folder(folder.clone());
             this.checks.opened(&folder);
             *this.store.borrow_mut() = Some(store.clone());
+            this.restore_focus();
             this.after_load(&store);
             this.refresh_updated();
             this.refresh_places();
@@ -1252,8 +1283,11 @@ impl Window {
     fn move_epic(&self, path: &str, from: &str, to: &str) {
         let Some(store) = self.store.borrow().clone() else { return };
         self.save_editors();
-        if let Err(why) = store.move_epic(path, from, to) {
-            self.toasts.add_toast(crate::toast(&format!("{} was not moved: {why}.", Vault::title(path))));
+        match store.move_epic(path, from, to) {
+            Ok(()) => self.offer_undo(
+                store.keep_undo(|path| daftar_core::UndoWhat::EpicMove { epic: Vault::title(path), status: crate::epics::title(to) }),
+            ),
+            Err(why) => self.toasts.add_toast(crate::toast(&format!("{} was not moved: {why}.", Vault::title(path)))),
         }
         self.redraw_page();
     }
@@ -1299,8 +1333,9 @@ impl Window {
     /// Ticks a task from a page drawn by the window, not the reader.
     fn toggle_task(&self, path: &str, line: usize, status: char) {
         let Some(store) = self.store.borrow().clone() else { return };
-        if let Err(failure) = store.toggle_task(path, line, status) {
-            self.toasts.add_toast(crate::toast(&failure.to_string()));
+        match store.toggle_task(path, line, status) {
+            Ok(()) => self.offer_undo(store.keep_undo(|_| daftar_core::UndoWhat::Tick)),
+            Err(failure) => self.toasts.add_toast(crate::toast(&failure.to_string())),
         }
         self.redraw_page();
     }
@@ -1331,6 +1366,8 @@ impl Window {
         if store.move_task(task, drop).is_err() {
             let text = crate::today::plain(&task.task.text);
             self.toasts.add_toast(crate::toast(&format!("“{text}” changed in its note before the move. Nothing was written.")));
+        } else {
+            self.offer_undo(store.keep_undo(|_| daftar_core::UndoWhat::Drop(drop.clone())));
         }
         self.redraw_page();
     }
@@ -1339,8 +1376,11 @@ impl Window {
     /// Today or the board.
     fn edit_task(&self, path: &str, line: usize) {
         let Some(store) = self.store.borrow().clone() else { return };
-        let this = self.clone();
-        task_edit::present(&self.window, store, path, line, move || this.redraw_page());
+        let (this, writer) = (self.clone(), store.clone());
+        task_edit::present(&self.window, store, path, line, move || {
+            this.offer_undo(writer.keep_undo(|_| daftar_core::UndoWhat::Form));
+            this.redraw_page();
+        });
     }
 
     /// The page on screen drawn again after the app wrote a task.
@@ -1615,6 +1655,7 @@ impl Window {
     /// The settings read again, the computer's and the vault's, and applied
     /// as Settings would when one in use changed.
     fn settings_changed(&self) {
+        self.areas_changed();
         if !self.settings.borrow_mut().reload() {
             return;
         }
@@ -1912,6 +1953,20 @@ impl Window {
                 })
             })
             .collect();
+        // One command per area, and No Area, made from the vault (redesign.md, 6.1).
+        let areas = self.store.borrow().as_ref().map_or_default(|store| store.areas());
+        let focus = |id: &str, name: &str| palette::Command {
+            id: format!("go.focus:{id}"),
+            title: format!("Focus on {name}"),
+            group: "Go".into(),
+            action: format!("win.focus-area::{id}"),
+            aliases: vec!["area".into(), "focus".into()],
+            ..palette::Command::default()
+        };
+        if !areas.is_empty() {
+            commands.extend(areas.list().iter().map(|area| focus(&area.id, &area.name)));
+            commands.push(focus("none", "No Area"));
+        }
         let home = glib::home_dir();
         for entry in self.settings.borrow().vaults(&home).entries().into_iter().filter(|entry| !entry.in_use && !entry.is_missing()) {
             commands.push(palette::Command {
@@ -1951,6 +2006,7 @@ impl Window {
             "file.sync" | "file.pull" | "note.history" => self.git.button.is_visible(),
             "file.conflicts" => self.git.is_rebasing(),
             "note.open-neovide" => extras::has_neovide(),
+            "go.focus" | "go.clear-focus" => self.focus_button.is_visible(),
             _ => true,
         }
     }
@@ -1968,6 +2024,7 @@ impl Window {
             "view.terminal" => self.terminal.widget.is_visible(),
             "view.problems" => self.problems.is_open(),
             "view.split" => self.panes_of(&self.tab().group).len() > 1,
+            "view.sidebar" => state("sidebar"),
             "view.hidden-files" => self.hidden_settings().1,
             "view.focus-mode" => self.settings.borrow().focus(),
             _ => false,
@@ -2110,6 +2167,28 @@ impl Window {
         self.add_vault_tools();
         self.add_extra_actions();
         self.add_split_actions();
+        self.add_focus_actions();
+        self.add_place_actions();
+        self.add_undo_actions();
+        // F9: the sidebar shown or hidden; hidden, the notes fill the window.
+        let sidebar = gio::SimpleAction::new_stateful("sidebar", None, &true.to_variant());
+        let this = self.clone();
+        sidebar.connect_activate(move |action, _| {
+            let shown = !action.state().and_then(|state| state.get::<bool>()).unwrap_or(true);
+            action.set_state(&shown.to_variant());
+            this.split.set_collapsed(!shown);
+            this.split.set_show_content(true);
+        });
+        self.window.add_action(&sidebar);
+        // Open .daftar.toml: the vault's own settings, in the system's editor.
+        let open_toml = gio::SimpleAction::new("open-daftar-toml", None);
+        let this = self.clone();
+        open_toml.connect_activate(move |_, _| {
+            let Some(store) = this.store.borrow().clone() else { return };
+            let file = gio::File::for_path(store.root.join(daftar_core::VaultSettings::FILE));
+            gtk::FileLauncher::new(Some(&file)).launch(Some(&this.window), gio::Cancellable::NONE, |_| {});
+        });
+        self.window.add_action(&open_toml);
         let quick_open = gio::SimpleAction::new("quick-open", None);
         let this = self.clone();
         quick_open.connect_activate(move |_, _| this.palette(Mode::Files, ""));

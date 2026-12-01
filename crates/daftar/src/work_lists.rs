@@ -68,7 +68,7 @@ impl WorkList {
         while let Some(child) = self.content.first_child() {
             self.content.remove(&child);
         }
-        let work = store.work();
+        let work = store.focused_work();
         let today = Day::today();
         let about = match self.list {
             List::Ready => "Open, not on hold, not blocked, and started and scheduled by today",
@@ -79,6 +79,7 @@ impl WorkList {
             List::Ready => daftar_core::PageHeader::ready(&work, today),
             List::Waiting => daftar_core::PageHeader::waiting(&work),
         }));
+        header.set_focus(store.focus_name().as_deref());
         self.content.append(&header.widget);
         let groups: Vec<(String, Vec<usize>)> = match self.list {
             List::Ready => work
@@ -96,6 +97,19 @@ impl WorkList {
             List::Waiting => ("avatar-default-symbolic", "t-yellow"),
         };
         if groups.is_empty() {
+            // Empty under a focus that hides what the whole vault has.
+            if let Some(area) = store.focus_name() {
+                let all = store.work();
+                let hidden = match self.list {
+                    List::Ready => !all.ready(today).is_empty(),
+                    List::Waiting => !all.waiting().is_empty(),
+                };
+                if hidden {
+                    let icon = if self.list == List::Ready { "ready" } else { "waiting" };
+                    self.content.append(&empty_state(&EmptyStates::narrowed(icon, &area), false, None));
+                    return;
+                }
+            }
             let state = match self.list {
                 List::Ready => EmptyStates::ready_of(&work, today),
                 List::Waiting => {

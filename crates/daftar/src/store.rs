@@ -11,9 +11,10 @@ use std::time::UNIX_EPOCH;
 
 use daftar_core::properties::{PropertyEdit, PropertySheet};
 use daftar_core::{
-    BoardDrop, Bookmarks, CalendarDay, CalendarWeek, Clock, DailyNotes, Day, Epic, ExcludedFiles, Failure, Iconic, PeriodicNotes,
-    QuickCapture, RandomNote, ReplaceMatch, ReplacePattern, SearchIndex, Sections, TagRename, TaskAt, TaskFields, TaskLine, TaskSorter,
-    TaskStatuses, Templates, Vault, VaultEdits, VaultIndex, VaultReplace, VaultTask, WorkItems, WorkSettings,
+    Areas, BoardDrop, Bookmarks, CalendarDay, CalendarWeek, Clock, DailyNotes, Day, EditUndo, Epic, ExcludedFiles, Failure, Iconic,
+    JobNotes, PeriodicNotes, QuickCapture, RandomNote, ReplaceMatch, ReplacePattern, Scope, SearchIndex, Sections, TagRename, TaskAt,
+    TaskFields, TaskLine, TaskSorter, TaskStatuses, Templates, UndoStack, UndoWhat, Vault, VaultEdits, VaultIndex, VaultReplace, VaultTask,
+    WorkItems, WorkSettings,
 };
 
 use crate::places::PlaceBook;
@@ -37,12 +38,20 @@ pub struct VaultStore {
     /// What the lists leave out: Obsidian's excluded files and the files for
     /// AI agents (`files.hidden`), or nothing while hidden files are shown.
     excluded: RefCell<ExcludedFiles>,
+    /// The vault's areas, and the window's focus on one of them
+    /// (`docs/specs/redesign.md`, section 6): never written to the vault.
+    focus: RefCell<(Areas, Option<Scope>)>,
+    /// The note, and its text before and after, of the last write that took.
+    last_write: RefCell<Option<(String, String, String)>>,
+    /// The receipts of the edits made outside an editor, the newest last.
+    undo: RefCell<UndoStack>,
 }
 
 impl VaultStore {
     pub fn new(root: PathBuf, index: VaultIndex, search: Arc<SearchIndex>) -> VaultStore {
         let (bookmarks, iconic, places) = (Bookmarks::load(&root), Iconic::load(&root), PlaceBook::load(&root));
         let (periodic, templates) = (PeriodicNotes::new(DailyNotes::read(&root)), Templates::read(&root));
+        let root_areas = root.clone();
         VaultStore {
             root,
             index: RefCell::new(index),
@@ -54,6 +63,9 @@ impl VaultStore {
             periodic,
             templates,
             excluded: RefCell::new(ExcludedFiles::default()),
+            focus: RefCell::new((Areas::in_vault(&root_areas), None)),
+            last_write: RefCell::new(None),
+            undo: RefCell::new(UndoStack::default()),
         }
     }
 
@@ -91,6 +103,101 @@ impl VaultStore {
     /// says it now: an empty state leaves out an action that writes.
     pub fn read_only(&self) -> bool {
         daftar_core::Git::read_only(&self.root)
+    }
+
+    /// The vault's areas, as its `.daftar.toml` has them when last read.
+    pub fn areas(&self) -> Areas {
+        self.focus.borrow().0.clone()
+    }
+
+    /// Reads the areas again; a focus on an area that went is cleared.
+    /// True when the areas changed.
+    pub fn reload_areas(&self) -> bool {
+        let areas = Areas::in_vault(&self.root);
+        let mut focus = self.focus.borrow_mut();
+        if focus.0 == areas {
+            return false;
+        }
+        let kept = focus.1.as_ref().and_then(|scope| areas.kept(scope.id()));
+        *focus = (areas, kept);
+        true
+    }
+
+    /// The focus: an area, No area, or none.
+    pub fn focus(&self) -> Option<Scope> {
+        self.focus.borrow().1.clone()
+    }
+
+    /// Sets the focus; one on an area the vault does not have is none.
+    pub fn set_focus(&self, scope: Option<Scope>) {
+        let mut focus = self.focus.borrow_mut();
+        focus.1 = scope.and_then(|scope| focus.0.kept(scope.id()));
+    }
+
+    /// The name of the area in focus, if any.
+    pub fn focus_name(&self) -> Option<String> {
+        let focus = self.focus.borrow();
+        focus.1.as_ref().map(|scope| focus.0.name_of(scope))
+    }
+
+    /// The listed tasks of the notes in the focus: what Today, Upcoming and the board show.
+    pub fn focused_tasks(&self) -> Vec<VaultTask> {
+        let tasks = self.listed_tasks();
+        let focus = self.focus.borrow();
+        match &focus.1 {
+            None => tasks,
+            Some(scope) => focus.0.narrowed(scope, &tasks, &self.index()),
+        }
+    }
+
+    /// The work items of the notes the lists show and the focus keeps: Ready, Waiting and Epics.
+    pub fn focused_work(&self) -> WorkItems {
+        let focus = self.focus.borrow();
+        let excluded = self.excluded.borrow();
+        let Some(scope) = &focus.1 else { return self.work_of(|path| !excluded.contains(path)) };
+        let jobs = JobNotes::of(&self.index());
+        self.work_of(|path| !excluded.contains(path) && focus.0.holds(scope, path, &jobs))
+    }
+
+    /// The receipt of the last write, kept to be taken back (section 13):
+    /// what the toast says and what Undo names come from [what].
+    pub fn keep_undo(&self, what: impl FnOnce(&str) -> UndoWhat) -> Option<EditUndo> {
+        let (path, old, new) = self.last_write.borrow_mut().take()?;
+        let receipt = EditUndo::receipt(&path, &old, &new, &what(&path), &TaskStatuses::current(), Day::today())?;
+        self.undo.borrow_mut().push(receipt.clone());
+        Some(receipt)
+    }
+
+    /// Takes back the newest edit, when the lines it wrote are still where
+    /// it wrote them: `Undid Complete Task`, or why nothing was undone.
+    /// `None` when there is nothing to take back.
+    pub fn undo(&self) -> Option<Result<String, String>> {
+        let receipt = self.undo.borrow_mut().pop()?;
+        let name = Vault::title(&receipt.path);
+        let path = receipt.path.clone();
+        if file_in(&path, &self.root).is_none_or(|file| !file.is_file()) {
+            self.undo.borrow_mut().forget(&path);
+            return Some(Err(format!("{name} is not there any more; nothing was undone.")));
+        }
+        let result = VaultEdits::apply(&path, &self.root, |text| EditUndo::reverted(text, &receipt));
+        self.refresh(std::slice::from_ref(&path));
+        Some(match result {
+            Ok(()) => {
+                if self.places.last_read(&path).is_some() {
+                    self.places.mark_read(&path);
+                }
+                self.wrote();
+                Ok(format!("Undid {}", receipt.action))
+            }
+            Err(failure) => {
+                self.undo.borrow_mut().forget(&path);
+                Err(match failure {
+                    Failure::TextMoved | Failure::TaskMoved => format!("{name} changed since; nothing was undone."),
+                    Failure::Unreadable => format!("{name} could not be read; nothing was undone."),
+                    other => format!("{other}; nothing was undone."),
+                })
+            }
+        })
     }
 
     /// The open tasks' notes' tasks, without the hidden notes', for Today and the board.
@@ -375,7 +482,14 @@ impl VaultStore {
             let note = index.notes.get(path).ok_or(Failure::Unreadable)?;
             note.parsed.tasks.iter().find(|t| t.line == line).map(|t| t.text.clone())
         };
-        VaultEdits::apply(path, &self.root, |text| VaultEdits::toggle_task(text, line, status, expected.as_deref(), Day::today()))?;
+        self.last_write.borrow_mut().take();
+        let mut texts = None;
+        VaultEdits::apply(path, &self.root, |text| {
+            let new = VaultEdits::toggle_task(text, line, status, expected.as_deref(), Day::today())?;
+            texts = Some((text.to_string(), new.clone()));
+            Ok(new)
+        })?;
+        *self.last_write.borrow_mut() = texts.map(|(old, new)| (path.to_string(), old, new));
         self.refresh(&[path.to_string()]);
         if self.places.last_read(path).is_some() {
             self.places.mark_read(path);
@@ -437,7 +551,16 @@ impl VaultStore {
         if !self.index().notes.contains_key(path) || file_in(path, &self.root).is_none() {
             return Err(Failure::Unreadable);
         }
-        let result = VaultEdits::apply(path, &self.root, edit);
+        self.last_write.borrow_mut().take();
+        let mut texts = None;
+        let result = VaultEdits::apply(path, &self.root, |text| {
+            let new = edit(text)?;
+            texts = Some((text.to_string(), new.clone()));
+            Ok(new)
+        });
+        if result.is_ok() {
+            *self.last_write.borrow_mut() = texts.map(|(old, new)| (path.to_string(), old, new));
+        }
         self.refresh(&[path.to_string()]);
         // The app's own change does not make the note "updated since you read".
         if result.is_ok() && self.places.last_read(path).is_some() {

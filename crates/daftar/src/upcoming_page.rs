@@ -45,8 +45,9 @@ impl UpcomingPage {
             self.content.remove(&child);
         }
         let today = Day::today();
-        let upcoming = Upcoming::new(&store.listed_tasks(), today);
+        let upcoming = Upcoming::new(&store.focused_tasks(), today);
         let header = PageHeader::new("Upcoming", None);
+        header.set_focus(store.focus_name().as_deref());
         header.set_summary(&daftar_core::PageHeader::summary(&PageFacts::Upcoming { tasks: upcoming.count() }));
         self.content.append(&header.widget);
         let work = store.work();
@@ -56,7 +57,11 @@ impl UpcomingPage {
         let end = Upcoming::last_day(today).adding_days(1).date().and_time(NaiveTime::MIN);
         let events = jobs.upcoming(start, Some(end));
         if upcoming.is_empty() && events.is_empty() {
-            self.content.append(&empty_state(&EmptyStates::upcoming().writable(!store.read_only()), false, None));
+            let state = match store.focus_name() {
+                Some(area) if !Upcoming::new(&store.listed_tasks(), today).is_empty() => EmptyStates::narrowed("upcoming", &area),
+                _ => EmptyStates::upcoming().writable(!store.read_only()),
+            };
+            self.content.append(&empty_state(&state, false, None));
         }
         let mut days: Vec<Day> = upcoming.days.iter().map(|d| d.day).collect();
         days.extend(events.iter().filter_map(|a| a.next.map(|next| Day::from(next.date()))));

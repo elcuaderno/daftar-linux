@@ -117,7 +117,9 @@ impl Window {
             ("shortcuts", Window::show_shortcuts as fn(&Window)),
             ("copy-link", Window::copy_link),
             ("copy-path", Window::copy_path),
-            ("inbox", Window::open_inbox),
+            ("inbox", Window::show_inbox),
+            ("inbox-note", Window::open_inbox),
+            ("updates", Window::show_updates),
             ("upcoming", Window::show_upcoming),
             ("tasks", Window::show_tasks),
         ] {

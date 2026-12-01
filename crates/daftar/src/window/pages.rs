@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
-use daftar_core::{CountFacts, Day, Destination, Inbox, JobKeys, JobSearch, PlaceCounts, TaskView, Vault};
+use daftar_core::{CountFacts, Day, Destination, Inbox, JobKeys, JobSearch, PlaceCounts, TaskView};
 
 use super::{Tab, Window};
 use crate::work_lists::List;
@@ -22,7 +22,9 @@ impl Window {
     /// A place's titles: the tab says [place], and the window's title the
     /// vault's name, since the page's own header names the place (section 12.1).
     pub(super) fn set_place_titles(&self, tab: &Rc<Tab>, place: &str) {
-        self.set_titles(tab, &self.vault_name(), "");
+        // The focus's area is the window's subtitle (section 6.4).
+        let focus = self.store.borrow().as_ref().and_then(|store| store.focus_name()).unwrap_or_default();
+        self.set_titles(tab, &self.vault_name(), &focus);
         if tab.group.is_focused(tab)
             && let Some(page) = tab.group.page.borrow().as_ref()
         {
@@ -60,20 +62,57 @@ impl Window {
         let _ = WidgetExt::activate_action(&self.window, action, None);
     }
 
-    /// Ctrl+1: the inbox note (`scratchpad.note`, else `Scratchpad.md`) at
-    /// its end, in the editor, until the Inbox page of wave 2.
+    /// The inbox note's path: `scratchpad.note`, else `Scratchpad.md`.
+    fn inbox_path(&self) -> String {
+        Inbox::path(self.settings.borrow().file.string("scratchpad.note").as_deref())
+    }
+
+    /// Ctrl+1: the Inbox page, the items of the inbox note (section 3.4).
+    pub(super) fn show_inbox(&self) {
+        let Some(store) = self.store.borrow().clone() else { return };
+        if !self.leave_editor() {
+            return;
+        }
+        let tab = self.tab();
+        tab.inbox.show(&store, &self.inbox_path());
+        *tab.crumb.borrow_mut() = None;
+        self.set_place_titles(&tab, "Inbox");
+        tab.stack.set_visible_child_name("inbox");
+        self.split.set_show_content(true);
+    }
+
+    /// Updates: the notes changed on disk since they were read (section 3.6).
+    pub(super) fn show_updates(&self) {
+        let Some(store) = self.store.borrow().clone() else { return };
+        if !self.leave_editor() {
+            return;
+        }
+        let tab = self.tab();
+        tab.updates.show(&store);
+        *tab.crumb.borrow_mut() = None;
+        self.set_place_titles(&tab, "Updates");
+        tab.stack.set_visible_child_name("updates");
+        self.split.set_show_content(true);
+    }
+
+    /// The note at [path] opened at [line] in the editor, as the Inbox's rows open it.
+    pub(super) fn open_in_editor(&self, path: &str, line: usize) {
+        self.open_line(path, line);
+        if !self.read_only.get() && !self.tab().editing() {
+            self.toggle_edit();
+        }
+    }
+
+    /// The Inbox's Open Scratchpad: the inbox note at its end, in the editor.
     pub(super) fn open_inbox(&self) {
         let Some(store) = self.store.borrow().clone() else { return };
-        let path = Inbox::path(self.settings.borrow().file.string("scratchpad.note").as_deref());
+        let path = self.inbox_path();
         let Some(text) = store.index().files.contains(&path).then(|| store.text(&path)).flatten() else {
             self.notice(&format!("No inbox yet: Capture writes to {path}."));
             return;
         };
         let last = text.trim_end_matches(['\n', '\r']).split('\n').count().saturating_sub(1);
-        self.open_line(&path, last);
-        if !self.read_only.get() && !self.tab().editing() {
-            self.toggle_edit();
-        }
+        self.open_in_editor(&path, last);
     }
 
     /// The place a `daftar://open?path=` link names; one Linux has not
@@ -85,7 +124,8 @@ impl Window {
             return;
         }
         match place {
-            Destination::Inbox => self.open_inbox(),
+            Destination::Inbox => self.show_inbox(),
+            Destination::Updates => self.show_updates(),
             Destination::Today => self.show_today(),
             Destination::Upcoming => self.show_upcoming(),
             Destination::Tasks => self.show_tasks(),
@@ -103,6 +143,8 @@ impl Window {
         let settings = daftar_core::Settings::read(&store.root);
         let keys = JobKeys::of(settings.file());
         let jobs = JobSearch::new(&index, &keys, |_| true);
+        let (areas, focus) = (store.areas(), store.focus());
+        let statuses = daftar_core::TaskStatuses::current();
         let facts = CountFacts {
             today: Day::today(),
             index: &index,
@@ -112,13 +154,20 @@ impl Window {
             job_keys: &keys,
             cards_due: 0,
             updated: store.updated_since_read().len(),
+            areas: &areas,
+            focus: focus.as_ref(),
+            statuses: &statuses,
         };
         let inbox = Inbox::path(self.settings.borrow().file.string("scratchpad.note").as_deref());
         let text = index.files.contains(&inbox).then(|| store.text(&inbox)).flatten();
         let counts = PlaceCounts::new(&facts, text.as_deref());
         drop(index);
-        self.places.set_layout(&daftar_core::Sidebar::of(&self.settings.borrow().file));
+        self.places.set_layout(&daftar_core::Sidebar::of(&self.settings.borrow().file), &areas, &store.index(), Some(&store.root));
         self.places.set_counts(&counts);
+        self.places.set_focus(focus.as_ref());
+        let layout = daftar_core::Sidebar::of(&self.settings.borrow().file);
+        self.sidebar.set_updates_count(counts.updates);
+        self.sidebar.set_updates_shown(!layout.hides(&daftar_core::SidebarPlace::Updates));
         self.select_place(&self.tab());
     }
 
@@ -129,15 +178,58 @@ impl Window {
         }
         let shown = tab.showing();
         let place = match shown.as_deref() {
-            Some(page @ ("today" | "upcoming" | "board" | "epics")) => Some(page),
+            Some(page @ ("today" | "upcoming" | "board" | "epics" | "inbox" | "updates")) => Some(page),
             Some(page) if page == List::Ready.page() || page == List::Waiting.page() => Some(page),
-            Some("reader" | "editor") if tab.current().is_some_and(|path| self.is_inbox(&path)) => Some("inbox"),
             _ => None,
         };
         self.places.select(place);
     }
 
-    fn is_inbox(&self, path: &str) -> bool {
-        Vault::is_note(path) && path == Inbox::path(self.settings.borrow().file.string("scratchpad.note").as_deref())
+    /// Hide from Sidebar and Show Hidden Places (section 2.6): `sidebar.hidden`
+    /// written where a setting is written, and the sidebar drawn again.
+    pub(super) fn add_place_actions(&self) {
+        let hide = gtk::gio::SimpleAction::new("hide-place", Some(gtk::glib::VariantTy::STRING));
+        let this = self.clone();
+        hide.connect_activate(move |_, target| {
+            let Some(id) = target.and_then(gtk::glib::Variant::get::<String>) else { return };
+            let mut hidden = daftar_core::Sidebar::of(&this.settings.borrow().file).hidden;
+            if !hidden.contains(&id) {
+                hidden.push(id.clone());
+            }
+            this.write_hidden(hidden, &format!("{} hidden from the sidebar", this.place_title(&id)));
+        });
+        self.window.add_action(&hide);
+        let show = gtk::gio::SimpleAction::new("show-hidden-places", Some(gtk::glib::VariantTy::STRING));
+        let this = self.clone();
+        show.connect_activate(move |_, target| {
+            let Some(section) = target.and_then(gtk::glib::Variant::get::<String>) else { return };
+            let hidden = daftar_core::Sidebar::of(&this.settings.borrow().file).hidden;
+            let kept: Vec<String> = hidden
+                .into_iter()
+                .filter(|id| daftar_core::SidebarPlace::parse(id).is_none_or(|place| place.section().title() != section))
+                .collect();
+            this.write_hidden(kept, &format!("The hidden places of {section} are shown"));
+        });
+        self.window.add_action(&show);
+    }
+
+    fn place_title(&self, id: &str) -> String {
+        let areas = self.store.borrow().as_ref().map_or_default(|store| store.areas());
+        match daftar_core::SidebarPlace::parse(id) {
+            Some(daftar_core::SidebarPlace::Area(Some(area))) => areas.get(&area).map_or(area, |a| a.name.clone()),
+            Some(place) => place.title().to_string(),
+            None => id.to_string(),
+        }
+    }
+
+    fn write_hidden(&self, hidden: Vec<String>, said: &str) {
+        let written = self.settings.borrow_mut().set("sidebar.hidden", daftar_core::Value::Strings(hidden));
+        match written {
+            Ok(()) => {
+                self.window.upcast_ref::<gtk::Widget>().announce(said, gtk::AccessibleAnnouncementPriority::Medium);
+                self.refresh_places();
+            }
+            Err(error) => self.notice(&format!("The sidebar was not changed: {error}")),
+        }
     }
 }

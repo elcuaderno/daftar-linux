@@ -175,7 +175,10 @@ impl Window {
         }
         let Some(path) = self.note_to_write(&tab) else { return };
         match store.sort_tasks(&path) {
-            Ok(true) => self.written(&tab),
+            Ok(true) => {
+                self.written(&tab);
+                self.offer_undo(store.keep_undo(|path| daftar_core::UndoWhat::Sorted(Vault::title(path))));
+            }
             Ok(false) => self.toasts.add_toast(crate::toast("The tasks are in order already.")),
             Err(error) => self.toasts.add_toast(crate::toast(&format!("The tasks could not be sorted: {error}."))),
         }
@@ -207,7 +210,7 @@ impl Window {
             let path = if folder.is_empty() { name } else { format!("{folder}/{name}") };
             (if store.index().files.contains(&path) { path } else { String::new() }, None)
         };
-        let (save, this) = (self.clone(), self.clone());
+        let (save, this, writer) = (self.clone(), self.clone(), store.clone());
         crate::task_edit::present_new(
             &self.window,
             store,
@@ -219,7 +222,7 @@ impl Window {
                 if tab.current().as_deref() == Some(written) {
                     this.written(&tab);
                 }
-                this.toasts.add_toast(crate::toast(&format!("Added the task to {}.", Vault::title(written))));
+                this.offer_undo(writer.keep_undo(|path| daftar_core::UndoWhat::Added(Vault::title(path))));
             },
         );
     }
@@ -346,6 +349,6 @@ impl Window {
     /// The sidebar's list of notes changed since they were read.
     pub(super) fn refresh_updated(&self) {
         let Some(store) = self.store.borrow().clone() else { return };
-        self.sidebar.set_updated(&store.updated_since_read());
+        self.sidebar.set_updates_count(store.updated_since_read().len());
     }
 }
