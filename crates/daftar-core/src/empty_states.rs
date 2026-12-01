@@ -371,6 +371,27 @@ impl EmptyStates {
         )
     }
 
+    /// Updates, with no note changed since it was read.
+    pub fn updates() -> EmptyState {
+        EmptyState::new("updates", "All read", "No note changed since you last read it.", None)
+    }
+
+    /// A list the focus on [area] (its name) leaves empty, which without the
+    /// focus would not be; [icon] is the place's.
+    pub fn narrowed(icon: &'static str, area: &str) -> EmptyState {
+        EmptyState::new(icon, format!("Nothing in {area}"), format!("The focus shows {area} only."), Some(EmptyAction::ClearFocus))
+    }
+
+    /// Settings' search for [query] that found no setting.
+    pub fn settings_search(query: &str) -> EmptyState {
+        EmptyState::new(
+            "search",
+            format!("No setting matches {}", quoted(query)),
+            "A key Daftar has no control for may still be set in .daftar.toml.",
+            Some(EmptyAction::OpenDaftarToml),
+        )
+    }
+
     /// Android's Notes before the vault's first sync ended.
     pub fn not_synced() -> EmptyState {
         EmptyState::new("vault", "Not synced yet", "Pull down to sync, or wait for the first sync to finish.", None)
@@ -403,6 +424,48 @@ mod tests {
         let statuses = TaskStatuses::from_settings(&own).unwrap();
         let work = WorkItems::new(&index, &statuses, &WorkSettings::default(), |_| true);
         (root, work)
+    }
+
+    #[test]
+    fn the_wave_two_places_have_their_empty_states() {
+        let updates = EmptyStates::updates();
+        assert_eq!(
+            (updates.title.as_str(), updates.line.as_str(), updates.action),
+            ("All read", "No note changed since you last read it.", None)
+        );
+        let narrowed = EmptyStates::narrowed("ready", "HatchUp");
+        assert_eq!((narrowed.title.as_str(), narrowed.line.as_str()), ("Nothing in HatchUp", "The focus shows HatchUp only."));
+        assert_eq!(narrowed.action, Some(EmptyAction::ClearFocus));
+        let search = EmptyStates::settings_search(" zzz ");
+        assert_eq!(search.title, "No setting matches “zzz”");
+        assert_eq!(search.line, "A key Daftar has no control for may still be set in .daftar.toml.");
+        assert_eq!(search.action, Some(EmptyAction::OpenDaftarToml));
+    }
+
+    /// Ready empty under a focus, while another area has a ready task, says
+    /// what the focus hides; with nothing ready anywhere it is All clear.
+    #[test]
+    fn the_focus_says_what_it_hides() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Tasks")).unwrap();
+        std::fs::write(root.path().join("Tasks/Personal.md"), "- [ ] Call the bank\n").unwrap();
+        let index = Vault::index(root.path(), None);
+        let areas = crate::areas::Areas::of("[areas.hatchup]\nname = \"HatchUp\"\ntasks = [\"Tasks/HatchUp.md\"]\n");
+        let jobs = crate::areas::JobNotes::of(&index);
+        let focus = crate::areas::Scope::Area("hatchup".into());
+        let statuses = TaskStatuses::default();
+        let narrowed = WorkItems::new(&index, &statuses, &WorkSettings::default(), |p| areas.holds(&focus, p, &jobs));
+        let all = WorkItems::new(&index, &statuses, &WorkSettings::default(), |_| true);
+        let today = day("2026-12-01");
+        let state = if narrowed.ready(today).is_empty() && !all.ready(today).is_empty() {
+            EmptyStates::narrowed("ready", &areas.name_of(&focus))
+        } else {
+            EmptyStates::ready_of(&narrowed, today)
+        };
+        assert_eq!((state.title.as_str(), state.action), ("Nothing in HatchUp", Some(EmptyAction::ClearFocus)));
+        let empty = tempfile::tempdir().unwrap();
+        let none = WorkItems::new(&Vault::index(empty.path(), None), &statuses, &WorkSettings::default(), |_| true);
+        assert_eq!(EmptyStates::ready_of(&none, today).title, "All clear");
     }
 
     #[test]

@@ -64,6 +64,9 @@ pub struct QueryTask {
     pub waiting: Option<String>,
     /// The name of the epic note it belongs to; the vault's to say.
     pub epic: Option<String>,
+    /// The area of its note (`docs/specs/redesign.md`, section 2.3): its
+    /// id, its name and its place in the areas' order; `None` is No area.
+    pub area: Option<(String, String, usize)>,
 }
 
 impl QueryTask {
@@ -100,6 +103,7 @@ impl QueryTask {
             blocking: false,
             waiting: None,
             epic: None,
+            area: None,
         }
     }
 
@@ -142,6 +146,7 @@ impl From<&VaultTask> for QueryTask {
             blocking: false,
             waiting: task.task.waiting.clone(),
             epic: None,
+            area: None,
         }
     }
 }
@@ -149,13 +154,15 @@ impl From<&VaultTask> for QueryTask {
 type Filter = Box<dyn Fn(&QueryTask, Day) -> bool + Send + Sync>;
 type Comparison = Box<dyn Fn(&QueryTask, &QueryTask) -> Ordering + Send + Sync>;
 type Grouper = Box<dyn Fn(&QueryTask) -> String + Send + Sync>;
+/// How a group sorts, where it is not by its title: `group by area` goes by the areas' order.
+type GroupOrder = Option<Box<dyn Fn(&QueryTask) -> String + Send + Sync>>;
 type DateField = fn(&QueryTask) -> Option<String>;
 
 #[derive(Default)]
 pub struct TasksQuery {
     filters: Vec<Filter>,
     sorts: Vec<Comparison>,
-    groupers: Vec<Grouper>,
+    groupers: Vec<(Grouper, GroupOrder)>,
     pub limit: Option<usize>,
     /// The lines this could not read, as written.
     pub not_understood: Vec<String>,
@@ -172,6 +179,7 @@ static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?i)id (is|includes)
 static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?i)(waiting|epic) (includes|does not include)\s+(.+)$").unwrap());
 static STATUS_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?i)status\.name (is|is not|includes|does not include)\s+(.+)$").unwrap());
+static AREA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?i)area (is not|is)\s+(.+)$").unwrap());
 static REASON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?i)reason (includes|does not include)\s+(.+)$").unwrap());
 static HAS_DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?i)(has|no) (due|scheduled|done|happens) date$").unwrap());
 static DATE: LazyLock<Regex> =
@@ -206,7 +214,7 @@ impl TasksQuery {
             .filter_map(|t| {
                 let task = view(&t);
                 self.filters.iter().all(|f| f(&task, today)).then(|| {
-                    let groups = self.groups(&task);
+                    let groups = self.group_keys(&task);
                     (t, task, groups)
                 })
             })
@@ -228,7 +236,12 @@ impl TasksQuery {
     /// The groups a task is listed under, outermost first. A group may be
     /// named "" -- no heading, grouped by heading -- and has no title.
     pub fn groups(&self, task: &QueryTask) -> Vec<String> {
-        self.groupers.iter().map(|group| group(task)).collect()
+        self.groupers.iter().map(|(group, _)| group(task)).collect()
+    }
+
+    /// What the groups sort by: each group's order, else its title.
+    fn group_keys(&self, task: &QueryTask) -> Vec<String> {
+        self.groupers.iter().map(|(group, order)| order.as_ref().map_or_else(|| group(task), |order| order(task))).collect()
     }
 
     /// Reads the body of the fence. [file] is the path of the note the query
@@ -269,15 +282,22 @@ impl TasksQuery {
     }
 }
 
-fn group(spec: &str) -> Option<Grouper> {
+fn group(spec: &str) -> Option<(Grouper, GroupOrder)> {
     match spec.trim().to_lowercase().as_str() {
-        "epic" => return Some(Box::new(|task| task.epic.clone().unwrap_or_else(|| "No epic".into()))),
-        "waiting" => {
-            return Some(Box::new(|task| {
-                task.waiting.as_deref().map_or_else(|| "Someone".into(), crate::work_items::WorkItems::waiting_name)
-            }));
+        "area" => {
+            return Some((
+                Box::new(|task| task.area.as_ref().map_or_else(|| "No area".into(), |(_, name, _)| name.clone())),
+                Some(Box::new(|task| format!("{:06}", task.area.as_ref().map_or(usize::MAX >> 44, |(_, _, rank)| *rank)))),
+            ));
         }
-        "status.category" => return Some(Box::new(|task| task.category.map_or_default(TaskCategory::name).to_string())),
+        "epic" => return Some((Box::new(|task| task.epic.clone().unwrap_or_else(|| "No epic".into())), None)),
+        "waiting" => {
+            return Some((
+                Box::new(|task| task.waiting.as_deref().map_or_else(|| "Someone".into(), crate::work_items::WorkItems::waiting_name)),
+                None,
+            ));
+        }
+        "status.category" => return Some((Box::new(|task| task.category.map_or_default(TaskCategory::name).to_string()), None)),
         _ => {}
     }
     let source = if spec.to_lowercase().starts_with("function ") {
@@ -287,11 +307,14 @@ fn group(spec: &str) -> Option<Grouper> {
         NAMED_GROUPS.iter().find(|(name, _)| *name == wanted)?.1
     };
     let expression = TaskExpression::parse(source)?;
-    Some(Box::new(move |task| match expression.evaluate(task) {
-        Value::Null => String::new(),
-        Value::List(items) => items.iter().map(Value::display).collect::<Vec<_>>().join(", "),
-        value => value.display(),
-    }))
+    Some((
+        Box::new(move |task| match expression.evaluate(task) {
+            Value::Null => String::new(),
+            Value::List(items) => items.iter().map(Value::display).collect::<Vec<_>>().join(", "),
+            value => value.display(),
+        }),
+        None,
+    ))
 }
 
 fn placeholders(line: &str, file: Option<&str>) -> Option<String> {
@@ -381,6 +404,17 @@ fn filter(line: &str) -> Option<Filter> {
         let negate = caps[2].to_lowercase().starts_with("does not");
         let wanted = caps[3].trim().to_lowercase();
         return Some(Box::new(move |task, _| field(task).unwrap_or("").to_lowercase().contains(&wanted) != negate));
+    }
+    if let Some(caps) = AREA.captures(text) {
+        let negate = caps[1].eq_ignore_ascii_case("is not");
+        let wanted = caps[2].trim().to_lowercase();
+        return Some(Box::new(move |task, _| {
+            let found = match &task.area {
+                None => wanted == "none" || wanted == "no area",
+                Some((id, name, _)) => *id == wanted || name.to_lowercase() == wanted,
+            };
+            found != negate
+        }));
     }
     if let Some(caps) = STATUS_NAME.captures(text) {
         let relation = caps[1].to_lowercase();

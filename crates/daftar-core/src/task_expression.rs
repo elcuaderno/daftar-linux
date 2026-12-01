@@ -73,6 +73,7 @@ impl TaskExpression {
             "isBlocking" => Box::new(|t| Value::Bool(t.blocking)),
             "waiting" => Box::new(|t| t.waiting.clone().map_or(Value::Null, Value::String)),
             "epic" => Box::new(|t| t.epic.clone().map_or(Value::Null, Value::String)),
+            "area" => Box::new(|t| t.area.as_ref().map_or(Value::Null, |(id, _, _)| Value::String(id.clone()))),
             "description" => Box::new(|t| Value::String(t.text.clone())),
             "heading" => Box::new(|t| if t.section.trim().is_empty() { Value::Null } else { Value::String(t.section.clone()) }),
             "hasHeading" => Box::new(|t| Value::Bool(!t.section.trim().is_empty())),

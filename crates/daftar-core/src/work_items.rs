@@ -277,6 +277,8 @@ pub struct WorkItems {
     at: HashMap<(String, usize), usize>,
     /// The IDs some open task waits on.
     awaited: HashSet<String>,
+    /// Each note's area, as a query sees it: its id, name and order.
+    area_of: HashMap<String, (String, String, usize)>,
 }
 
 impl WorkItems {
@@ -316,6 +318,7 @@ impl WorkItems {
             by_id: HashMap::new(),
             at: HashMap::new(),
             awaited: HashSet::new(),
+            area_of: HashMap::new(),
         };
         for path in paths {
             let note = &index.notes[path];
@@ -643,6 +646,24 @@ impl WorkItems {
         }
     }
 
+    /// The same items, whose queries know each note's area (`area is`,
+    /// `group by area`, `task.area`).
+    #[must_use]
+    pub fn with_areas(mut self, areas: &crate::areas::Areas, index: &VaultIndex) -> WorkItems {
+        let jobs = crate::areas::JobNotes::of(index);
+        let mut seen: HashSet<&str> = HashSet::new();
+        for task in &self.tasks {
+            if !seen.insert(task.path.as_str()) {
+                continue;
+            }
+            if let Some(area) = areas.area_of_with(&task.path, &jobs) {
+                let rank = areas.list().iter().position(|a| a.id == area.id).unwrap_or(0);
+                self.area_of.insert(task.path.clone(), (area.id.clone(), area.name.clone(), rank));
+            }
+        }
+        self
+    }
+
     /// [i] as a query sees it, with its blocks and epic.
     pub fn query_task(&self, i: usize) -> QueryTask {
         let task = &self.tasks[i];
@@ -655,6 +676,7 @@ impl WorkItems {
             blocked: self.is_blocked(i),
             blocking: self.is_blocking(i),
             epic: self.epic(i).map(|epic| epic.name.clone()),
+            area: self.area_of.get(&task.path).cloned(),
             ..QueryTask::from(task)
         }
     }
@@ -1008,5 +1030,38 @@ mod tests {
             let _ = (work.epic(i), work.is_blocked(i), work.is_blocking(i), work.query_task(i));
         }
         let _ = (work.ready(day("2026-12-01")), work.waiting(), work.board());
+    }
+
+    /// docs/specs/redesign.md, section 16.2: a query reads a task's area.
+    #[test]
+    fn the_query_knows_areas() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Tasks")).unwrap();
+        for (name, text) in [("HatchUp", "- [ ] h\n"), ("Personal", "- [ ] p\n"), ("Teaching", "- [ ] t\n")] {
+            std::fs::write(root.path().join(format!("Tasks/{name}.md")), text).unwrap();
+        }
+        let index = Vault::index(root.path(), None);
+        let areas = crate::areas::Areas::of(crate::areas::tests::VAULT_AREAS);
+        let work = WorkItems::new(&index, &TaskStatuses::default(), &WorkSettings::default(), |_| true).with_areas(&areas, &index);
+        let run = |source: &str| -> Vec<String> {
+            let query = TasksQuery::parse(source, None);
+            assert!(query.not_understood.is_empty(), "{source}");
+            query
+                .run(work.tasks().to_vec(), Day::parse("2026-12-01").unwrap(), |t| work.query_view(t))
+                .into_iter()
+                .map(|t| t.task.text)
+                .collect()
+        };
+        assert_eq!(run("area is hatchup"), ["h"]);
+        assert_eq!(run("area is not none"), ["h", "p"]);
+        assert_eq!(run("area is Personal"), ["p"]);
+        assert_eq!(run("filter by function task.area === 'hatchup'"), ["h"]);
+        let query = TasksQuery::parse("group by area", None);
+        let groups: Vec<String> = query
+            .run(work.tasks().to_vec(), Day::parse("2026-12-01").unwrap(), |t| work.query_view(t))
+            .iter()
+            .map(|t| query.groups(&work.query_view(t))[0].clone())
+            .collect();
+        assert_eq!(groups, ["HatchUp", "Personal", "No area"]);
     }
 }

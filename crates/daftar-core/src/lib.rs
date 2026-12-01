@@ -6,6 +6,7 @@
 //! and on Android (`notes-droid`). The three apps share no code; when a rule
 //! changes in one, change it in the others.
 
+pub mod areas;
 pub mod base_expression;
 pub mod bases;
 pub mod bookmarks;
@@ -100,6 +101,7 @@ pub mod work_items;
 pub mod yaml;
 pub mod yaml_format;
 
+pub use areas::{Area, AreaProblem, Areas, JobNotes, Scope};
 pub use base_expression::{BaseExpr, BaseParseError, BaseParser, BaseSpan, BaseValue};
 pub use bases::{Base, BaseCell, BaseEngine, BaseFilter, BaseGroup, BaseImage, BaseLayout, BaseRow, BaseTable, BaseView, CellPart, Stat};
 pub use bookmarks::{BookmarkEntry, Bookmarks, BookmarksFailure};

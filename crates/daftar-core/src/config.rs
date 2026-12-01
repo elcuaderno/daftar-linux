@@ -404,6 +404,23 @@ image = ""
 # hidden = []
 # tags_folded = true
 
+# Today, from the vault's .daftar.toml: "short" keeps the meetings, what is
+# to do today, the job search's next event and what slipped or waits;
+# "full" shows every section, each its own card.
+# [today]
+# layout = "short"
+
+# An area, from the vault's .daftar.toml: a client, the job search or
+# personal life, which the focus narrows the task lists to. It names its
+# task notes and its folders; jobs = true takes the job search's notes.
+# [areas.hatchup]
+# name = "HatchUp"
+# tasks = ["Tasks/HatchUp.md"]
+# folders = ["Companies/Hatchup"]
+# icon = "rocket"
+# color = "orange"
+# order = 1
+
 [scratchpad]
 # Ctrl+Alt+S: today's scratch note, `<folder>/YYYY-MM-DD.md`, made empty
 # when it is not there and opened in the editor.

@@ -6,6 +6,9 @@
 
 use chrono::Datelike;
 
+use std::collections::HashMap;
+
+use crate::areas::{Areas, JobNotes, Scope};
 use crate::commands::CommandTable;
 use crate::config::ConfigFile;
 use crate::day::Day;
@@ -13,6 +16,7 @@ use crate::due_tasks::DueTasks;
 use crate::inbox::Inbox;
 use crate::job_search::{JobKeys, JobSearch};
 use crate::settings::Platform;
+use crate::task_status::TaskStatuses;
 use crate::vault::{VaultIndex, VaultTask};
 use crate::work_items::WorkItems;
 
@@ -380,6 +384,10 @@ pub struct PlaceCounts {
     pub review_dot: bool,
     /// The notes changed since they were last read.
     pub updates: usize,
+    /// Each area's open tasks, in the areas' order, whatever the focus.
+    pub areas: Vec<usize>,
+    /// The open tasks of the notes no area claims.
+    pub no_area: usize,
 }
 
 /// What the counts are read from: the vault's index and its tasks as the
@@ -396,28 +404,45 @@ pub struct CountFacts<'a> {
     pub cards_due: usize,
     /// The notes changed on disk since they were last read.
     pub updated: usize,
+    pub areas: &'a Areas,
+    /// The focus, which narrows Today's and Tasks' counts.
+    pub focus: Option<&'a Scope>,
+    pub statuses: &'a TaskStatuses,
 }
 
 impl PlaceCounts {
     /// The counts of [facts], with the inbox note's [inbox] text (`None`
     /// when there is no inbox note, which is 0).
     pub fn new(facts: &CountFacts, inbox: Option<&str>) -> PlaceCounts {
-        let due = DueTasks::new(facts.tasks, facts.today);
+        let jobs = JobNotes::of(facts.index);
+        let mut held: HashMap<String, bool> = HashMap::new();
+        let mut holds = |path: &str| -> bool {
+            match facts.focus {
+                None => true,
+                Some(scope) => *held.entry(path.to_string()).or_insert_with(|| facts.areas.holds(scope, path, &jobs)),
+            }
+        };
+        let narrowed: Vec<VaultTask> = facts.tasks.iter().filter(|t| holds(&t.path)).cloned().collect();
+        let due = DueTasks::new(&narrowed, facts.today);
         let going = facts
             .jobs
             .applications
             .iter()
             .filter(|a| !a.closed && !facts.job_keys.waiting.iter().any(|stage| stage.eq_ignore_ascii_case(&a.stage)))
             .count();
+        let work = facts.work.tasks();
+        let (areas, no_area) = facts.areas.open_counts(facts.tasks, facts.index, facts.statuses);
         PlaceCounts {
             inbox: inbox.map_or(0, |text| Inbox::items(text).len()),
             today: due.overdue.len() + due.today.len(),
-            tasks: facts.work.ready(facts.today).iter().map(|group| group.tasks.len()).sum(),
-            waiting: facts.work.waiting().iter().map(|group| group.tasks.len()).sum(),
+            tasks: facts.work.ready(facts.today).iter().flat_map(|group| group.tasks.iter()).filter(|&&i| holds(&work[i].path)).count(),
+            waiting: facts.work.waiting().iter().flat_map(|group| group.tasks.iter()).filter(|&&i| holds(&work[i].path)).count(),
             job_search: going,
             review: facts.cards_due,
             review_dot: weekly_review_in(facts.index, facts.today).is_none(),
             updates: facts.updated,
+            areas,
+            no_area,
         }
     }
 }
@@ -551,6 +576,10 @@ mod tests {
     }
 
     fn counts(root: &tempfile::TempDir, jobs: &str) -> PlaceCounts {
+        counts_in(root, jobs, "", None)
+    }
+
+    fn counts_in(root: &tempfile::TempDir, jobs: &str, areas: &str, focus: Option<&Scope>) -> PlaceCounts {
         let index = Vault::index(root.path(), None);
         let own =
             OwnSettings::new("[tasks.statuses.waiting]\nsymbol = \"w\"\nname = \"Waiting\"\nnext = \"x\"\ntype = \"ON_HOLD\"\n", None);
@@ -569,6 +598,9 @@ mod tests {
             job_keys: &keys,
             cards_due: 0,
             updated: 2,
+            areas: &Areas::of(areas),
+            focus,
+            statuses: &statuses,
         };
         PlaceCounts::new(&facts, inbox.as_deref())
     }
@@ -588,10 +620,37 @@ mod tests {
         ];
         let root = vault(&files);
         let found = counts(&root, "");
-        assert_eq!(found, PlaceCounts { inbox: 3, today: 2, tasks: 5, waiting: 1, job_search: 1, review: 0, review_dot: true, updates: 2 });
+        assert_eq!(
+            found,
+            PlaceCounts {
+                inbox: 3,
+                today: 2,
+                tasks: 5,
+                waiting: 1,
+                job_search: 1,
+                review: 0,
+                review_dot: true,
+                updates: 2,
+                areas: vec![],
+                no_area: 6
+            }
+        );
+        let hatchup = counts_in(&root, "", "[areas.hatchup]\ntasks = [\"Tasks/HatchUp.md\"]\n", None);
+        assert_eq!((hatchup.areas.as_slice(), hatchup.no_area), ([6].as_slice(), 0));
         assert_eq!(counts(&root, "[jobs]\nwaiting = [\"applied\", \"screening\"]\n").job_search, 0);
         let reviewed = vault(&[("Tasks/HatchUp.md", TASKS), ("Reviews/2026-11-21 to 2026-11-27.md", "# Week\n")]);
         let found = counts(&reviewed, "");
         assert_eq!((found.inbox, found.review_dot), (0, false));
+    }
+
+    #[test]
+    fn the_focus_narrows_the_work_counts() {
+        let root = vault(&[("Scratchpad.md", INBOX), ("Tasks/HatchUp.md", TASKS), ("Tasks/Baly.md", "- [ ] z 📅 2026-12-01\n")]);
+        let areas = "[areas.hatchup]\ntasks = [\"Tasks/HatchUp.md\"]\norder = 1\n\n[areas.baly]\ntasks = [\"Tasks/Baly.md\"]\norder = 2\n";
+        let all = counts_in(&root, "", areas, None);
+        let focused = counts_in(&root, "", areas, Some(&Scope::Area("hatchup".into())));
+        assert_eq!((all.today, focused.today), (3, 2));
+        assert_eq!((all.tasks, focused.tasks), (6, 5));
+        assert_eq!((focused.areas.as_slice(), focused.inbox, all.inbox), ([6, 1].as_slice(), 3, 3));
     }
 }

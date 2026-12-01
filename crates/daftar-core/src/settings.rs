@@ -215,6 +215,7 @@ const ALLOWED: &[(&str, Rule)] = &[
     // docs/specs/redesign.md.
     ("sidebar.hidden", Rule::List),
     ("sidebar.tags_folded", Rule::Bool),
+    ("today.layout", Rule::Choice(&["short", "full"])),
 ];
 
 /// What a key of a section with names in it must be: a task status
@@ -243,6 +244,17 @@ fn named_rule(key: &str) -> Option<Rule> {
             _ => None,
         };
     }
+    if let Some(name) = area_key(key) {
+        return match name {
+            "name" => Some(Rule::Name),
+            "icon" => Some(Rule::Text),
+            "tasks" | "folders" => Some(Rule::List),
+            "jobs" => Some(Rule::Bool),
+            "color" => Some(Rule::Choice(&crate::areas::COLORS)),
+            "order" => Some(Rule::Int(-1000, 1000)),
+            _ => None,
+        };
+    }
     let name = crate::notification_rules::id_of(key).and_then(|_| key.rsplit_once('.')).map(|(_, name)| name)?;
     match name {
         "note" => Some(Rule::InVault),
@@ -254,6 +266,13 @@ fn named_rule(key: &str) -> Option<Rule> {
         name if crate::notification_rules::KEYS.contains(&name) => Some(Rule::Text),
         _ => None,
     }
+}
+
+/// The key's name in `areas.<id>.<name>` (`docs/specs/redesign.md`, section 2.1).
+fn area_key(key: &str) -> Option<&str> {
+    let rest = key.strip_prefix("areas.")?;
+    let dot = crate::config::last_dot(rest)?;
+    (dot > 0).then(|| &rest[dot + 1..])
 }
 
 /// The keys at the top of `config.toml`, never the vault's to say.
@@ -424,6 +443,18 @@ impl Settings {
     /// Whether a vault may hold [key] at all: it is on the list.
     pub fn may_hold(key: &str) -> bool {
         ALLOWED.iter().any(|(allowed, _)| *allowed == key)
+    }
+
+    /// Whether [key] is this device's alone and never goes to a vault: a
+    /// key at the top of `config.toml`, `okf.actor`, or a key of the app's
+    /// own sections the list refuses (it names a program, or leaves the
+    /// computer).
+    pub fn is_device_only(key: &str) -> bool {
+        if TOP.contains(&key) || key == "okf.actor" {
+            return true;
+        }
+        let section = key.split('.').next().unwrap_or("");
+        SECTIONS.contains(&section) && !OPEN_SECTIONS.contains(&section) && !Self::may_hold(key) && !VAULT_ONLY.contains(&key)
     }
 
     /// Whether this device keeps [key] for itself: `vault_settings` is
@@ -816,6 +847,23 @@ mod tests {
 
     /// docs/specs/redesign.md, section 2.6: `[sidebar]` is the vault's, in
     /// its shared section or this platform's table.
+    /// docs/specs/redesign.md, sections 2.1 and 2.7: the areas and Today's
+    /// layout are the vault's, each value checked.
+    #[test]
+    fn the_areas_and_todays_layout_come_from_the_vault() {
+        let settings = Settings::resolved(
+            "[today]\nlayout = \"full\"\n\n[areas.hatchup]\nname = \"HatchUp\"\ntasks = [\"Tasks/HatchUp.md\"]\norder = 1\ncolor = \"teal\"\n",
+            "",
+        );
+        assert!(
+            settings.is_from_vault("today.layout")
+                && settings.is_from_vault("areas.hatchup.tasks")
+                && settings.is_from_vault("areas.hatchup.order")
+        );
+        assert!(!settings.is_from_vault("areas.hatchup.color") && settings.refused().is_empty());
+        assert!(!Settings::resolved("[today]\nlayout = \"compact\"\n", "").is_from_vault("today.layout"));
+    }
+
     #[test]
     fn the_sidebar_comes_from_the_vault() {
         let vault = "[sidebar]\nhidden = [\"upcoming\", \"area:baly\"]\ntags_folded = false\n";
