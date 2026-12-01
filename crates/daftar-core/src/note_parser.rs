@@ -84,7 +84,10 @@ impl NoteParser {
         let mut section = String::new();
         // The lines the next one may be indented under, each with its depth
         // and, for a task, its line: a sub-task's parent is the nearest task here.
+        // They are all in one quote: a line in another (more or fewer `>`)
+        // is under none of them, as the archive ends a tree at a `>`.
         let mut open_items: Vec<(usize, Option<usize>)> = Vec::new();
+        let mut open_quote = 0;
         for (index, raw) in lines.iter().enumerate().skip(front.line_count) {
             // Each pattern runs only on a line that has the marks it needs:
             // a regular expression on every line was most of the time a
@@ -144,6 +147,11 @@ impl NoteParser {
                 }
             }
             let depth = TaskLine::depth(&line);
+            let quote = line.chars().take_while(|c| matches!(c, ' ' | '\t' | '>')).filter(|c| *c == '>').count();
+            if quote != open_quote {
+                open_items.clear();
+                open_quote = quote;
+            }
             while open_items.last().is_some_and(|(above, _)| *above >= depth) {
                 open_items.pop();
             }
@@ -371,6 +379,13 @@ A link to [[Inbox#Today|today]] and ![[diagram.png|300]], a [doc](Notes/Other%20
         let note = NoteParser::parse("---\nup: \"[[Parent]]\"\n---\nbody");
         assert_eq!(note.links[0].target, "Parent");
         assert_eq!(note.links[0].line, 1);
+    }
+
+    #[test]
+    fn a_task_in_a_quote_is_no_sub_task_of_one_outside() {
+        let note = NoteParser::parse("- [x] Ship ✅ 2026-11-01\n\n> - [ ] Write the post\n>     - [ ] Draft\n- [ ] After\n    - [ ] Under");
+        let parents: Vec<Option<usize>> = note.tasks.iter().map(|t| t.parent).collect();
+        assert_eq!(parents, [None, None, Some(2), None, Some(4)]);
     }
 
     #[test]
