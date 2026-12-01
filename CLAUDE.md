@@ -106,6 +106,7 @@ A folder's overview is the reader's request for `Folder/` (a trailing slash): `F
 - **Quick capture works with no window of notes.** `daftar --capture` registers the application: in a running Daftar it activates `app.capture` there and exits; else it is the app, with only the capture window. `QuickCapture::capture` (core) reads the file again at the write and keeps every line; the CLI's `capture` is the same call.
 - **The week notes in `Calendar/` are read-only here.** The phone writes them whole at every change.
 - **Colors are Daftar's:** naz on dark, Daylight on light, in `web/src/reader.css`; the window follows `appearance.theme` through `adw::StyleManager`, and the page follows the window.
+- **The text follows the system's text scale.** GTK scales sizes in points by `gtk-xft-dpi` (GNOME's Large Text) but not px, so the reader and the editor draw at `AppSettings::text_px`, `appearance.text_size` times `settings::text_scale`, and every window draws its notes again when the scale changes.
 - **The app id is `me.parham1995.notes`**, the Mac app's bundle id, for the desktop entry, the icon and the window class.
 
 ## Testing the app

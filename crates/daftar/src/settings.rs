@@ -269,6 +269,13 @@ impl AppSettings {
         self.file.int("appearance.text_size").unwrap_or(16)
     }
 
+    /// The size the reader and the editor draw the text at, in px:
+    /// `appearance.text_size` times the system's text scale, so a note
+    /// grows with the rest of the window under Large Text.
+    pub fn text_px(&self) -> i64 {
+        scaled(self.text_size(), text_scale())
+    }
+
     /// The dark theme's palette is naz with its colour strength capped
     /// (`appearance.dark_palette = "naz-soft"`, docs/specs/look.md).
     pub fn soft_palette(&self) -> bool {
@@ -346,6 +353,26 @@ impl AppSettings {
         };
         (format!("{text}, \"Persian Fallback\", sans-serif"), format!("{mono}, \"Persian Fallback\", monospace"))
     }
+}
+
+/// The system's text scale: GNOME's Large Text and the text scaling
+/// factor set `gtk-xft-dpi`, which GTK applies to every size in points but
+/// not to the px of the reader and the editor. 1 at 96 dpi.
+pub fn text_scale() -> f64 {
+    gtk::Settings::default().map_or(1.0, |settings| scale_of(settings.gtk_xft_dpi()))
+}
+
+/// The scale of an `gtk-xft-dpi` value (1024 times the dpi; 0 or less for
+/// none), kept between half and three times.
+pub fn scale_of(xft_dpi: i32) -> f64 {
+    if xft_dpi <= 0 { 1.0 } else { (f64::from(xft_dpi) / 1024.0 / 96.0).clamp(0.5, 3.0) }
+}
+
+/// [size] px at [scale], to the nearest px.
+pub fn scaled(size: i64, scale: f64) -> i64 {
+    #[expect(clippy::cast_precision_loss, clippy::cast_possible_truncation, reason = "a text size is a few dozen px")]
+    let px = (size as f64 * scale).round() as i64;
+    px
 }
 
 #[cfg(test)]
@@ -517,5 +544,17 @@ mod tests {
         assert!(of("[appearance]\nremote_images = \"maybe\"\n"));
         assert!(of("[appearance]\nremote_images = true\n"));
         assert!(!of("[appearance]\nremote_images = false\n"));
+    }
+
+    /// The reader and the editor follow the system's text scale
+    /// (`gtk-xft-dpi`): 96 dpi is the size set, Large Text is a quarter more.
+    #[test]
+    fn the_text_follows_the_systems_text_scale() {
+        assert!((scale_of(-1) - 1.0).abs() < f64::EPSILON);
+        assert!((scale_of(96 * 1024) - 1.0).abs() < f64::EPSILON);
+        assert!((scale_of(120 * 1024) - 1.25).abs() < f64::EPSILON);
+        assert!((scale_of(10_000 * 1024) - 3.0).abs() < f64::EPSILON);
+        assert_eq!(scaled(16, 1.25), 20);
+        assert_eq!(scaled(15, 1.0), 15);
     }
 }

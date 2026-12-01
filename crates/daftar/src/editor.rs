@@ -681,7 +681,7 @@ impl Editor {
     /// code, at the reader's size, with Obsidian's line height.
     fn apply_fonts(&self) {
         let settings = self.settings.borrow();
-        let size = settings.text_size();
+        let size = settings.text_px();
         let (text, _) = settings.font_css();
         let code = settings.file.string("appearance.code_font").filter(|f| !f.is_empty()).unwrap_or_else(|| "monospace".into());
         self.font_css.load_from_string(&format!("textview.daftar-editor {{ font-family: {text}; font-size: {size}px; }}"));
@@ -713,7 +713,7 @@ impl Editor {
     fn measure(&self) {
         let (size, width, blocks) = {
             let settings = self.settings.borrow();
-            (settings.text_size() as f64, settings.text_width() as f64, settings.block_width() as f64)
+            (settings.text_px() as f64, settings.text_width() as f64, settings.block_width() as f64)
         };
         // The pane without the margin's marks: the room for text.
         let pane = self.view.hadjustment().map_or(0.0, |h| h.page_size());
@@ -1660,7 +1660,7 @@ impl Editor {
         let (family, size) = {
             let settings = self.settings.borrow();
             let code = settings.file.string("appearance.code_font").filter(|f| !f.is_empty()).unwrap_or_else(|| "monospace".into());
-            (code, settings.text_size())
+            (code, settings.text_px())
         };
         if let Some(background) = floats.views.iter().find_map(|view| view.background.clone()) {
             self.float_css.load_from_string(&format!(".daftar-vim-float {{ background-color: {background}; }}"));

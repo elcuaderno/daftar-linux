@@ -488,7 +488,7 @@ impl Editor {
         let (font, code, size, soft) = {
             let settings = self.settings.borrow();
             let code = settings.file.string("appearance.code_font").filter(|f| !f.is_empty()).unwrap_or_else(|| "monospace".into());
-            (settings.font_css().0, code, settings.text_size() as f64, settings.soft_palette())
+            (settings.font_css().0, code, settings.text_px() as f64, settings.soft_palette())
         };
         let opens = path.filter(|_| card.body != PreviewBody::Missing);
         self.card.show(

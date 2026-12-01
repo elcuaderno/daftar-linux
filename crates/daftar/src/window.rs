@@ -498,6 +498,16 @@ impl Window {
         }
         this.add_actions();
         this.follow_config();
+        // Large Text and the text scaling factor: the notes grow with the window's text.
+        if let Some(system) = gtk::Settings::default() {
+            let follower = this.clone();
+            let handler = RefCell::new(Some(system.connect_gtk_xft_dpi_notify(move |_| follower.reload_readers())));
+            this.window.connect_destroy(move |_| {
+                if let Some(handler) = handler.take() {
+                    system.disconnect(handler);
+                }
+            });
+        }
         vaults::register(&this);
         let first = this.new_tab();
         window.present();
