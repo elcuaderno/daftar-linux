@@ -530,7 +530,9 @@ fn layout(dialog: &adw::PreferencesDialog, place: &Placer, root: Option<&Path>) 
             }
             for row in settings_panes::rows(Platform::Linux).into_iter().filter(|r| r.page == page && r.section == section) {
                 if row.kind == Kind::Listed {
-                    group.add(&listed_row(row, &vault_text));
+                    let listed = listed_row(row, &vault_text);
+                    place.put(row.key, &listed);
+                    group.add(&listed);
                     filled = true;
                     continue;
                 }
@@ -558,24 +560,26 @@ fn search_page(dialog: &adw::PreferencesDialog, place: &Placer, pages: Vec<(Page
     let top = adw::PreferencesGroup::new();
     top.add(&entry);
     page.add(&top);
-    let results = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+    let results = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).visible(false).build();
+    // No match is the empty state on the page, not a row of the list.
+    let nothing = adw::Bin::new();
     let holder = adw::PreferencesGroup::new();
     holder.add(&results);
+    holder.add(&nothing);
     page.add(&holder);
     dialog.add(&page);
     let widgets: Vec<(String, gtk::Widget)> = place.rows.borrow().clone();
+    let results_weak = results.downgrade();
     let (dialog_weak, pages) = (dialog.downgrade(), Rc::new(pages));
     entry.connect_search_changed(move |entry| {
         results.remove_all();
+        nothing.set_child(gtk::Widget::NONE);
         let query = entry.text().to_string();
-        if query.trim().is_empty() {
-            return;
-        }
-        let found = settings_panes::find(&query, Platform::Linux);
-        if found.is_empty() {
+        let found = if query.trim().is_empty() { vec![] } else { settings_panes::find(&query, Platform::Linux) };
+        results.set_visible(!found.is_empty());
+        if found.is_empty() && !query.trim().is_empty() {
             let state = daftar_core::EmptyStates::settings_search(&query);
-            results.append(&crate::empty_state::empty_state(&state, true, None));
-            return;
+            nothing.set_child(Some(&crate::empty_state::empty_state(&state, true, None)));
         }
         for row in found {
             let line = adw::ActionRow::builder().title(row.title).subtitle(row.place()).activatable(true).build();
@@ -587,14 +591,35 @@ fn search_page(dialog: &adw::PreferencesDialog, place: &Placer, pages: Vec<(Page
                     dialog.set_visible_page(shown);
                 }
                 if let Some(target) = target.clone() {
-                    gtk::glib::idle_add_local_once(move || {
-                        target.grab_focus();
-                    });
+                    reveal(target);
                 }
             });
             results.append(&line);
         }
     });
+    // Enter opens the first result, Down goes into the list.
+    {
+        let results = results_weak.clone();
+        entry.connect_activate(move |_| {
+            if let Some(first) = results.upgrade().and_then(|list| list.row_at_index(0)) {
+                first.activate();
+            }
+        });
+    }
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key != gtk::gdk::Key::Down {
+            return gtk::glib::Propagation::Proceed;
+        }
+        match results_weak.upgrade().and_then(|list| list.row_at_index(0)) {
+            Some(first) => {
+                first.grab_focus();
+                gtk::glib::Propagation::Stop
+            }
+            None => gtk::glib::Propagation::Proceed,
+        }
+    });
+    entry.add_controller(keys);
     let controller = gtk::ShortcutController::new();
     controller.set_scope(gtk::ShortcutScope::Managed);
     let (dialog_weak, page_weak, entry_weak) = (dialog.downgrade(), page.downgrade(), entry.downgrade());
@@ -610,6 +635,33 @@ fn search_page(dialog: &adw::PreferencesDialog, place: &Placer, pages: Vec<(Page
     ));
     dialog.add_controller(controller);
 }
+
+/// Takes the eye to [target] once its page is on screen (section 14.4):
+/// scrolled into view, given the focus, and marked for two seconds.
+fn reveal(target: gtk::Widget) {
+    let mut tries = 0;
+    gtk::glib::timeout_add_local(std::time::Duration::from_millis(30), move || {
+        tries += 1;
+        if !target.is_mapped() && tries < 40 {
+            return gtk::glib::ControlFlow::Continue;
+        }
+        if let Some(viewport) = target.ancestor(gtk::Viewport::static_type()).and_downcast::<gtk::Viewport>() {
+            viewport.scroll_to(&target, None);
+        }
+        target.grab_focus();
+        target.add_css_class("daftar-found");
+        let marked = target.downgrade();
+        gtk::glib::timeout_add_local_once(FOUND_MARK, move || {
+            if let Some(target) = marked.upgrade() {
+                target.remove_css_class("daftar-found");
+            }
+        });
+        gtk::glib::ControlFlow::Break
+    });
+}
+
+/// How long a setting found by the search stays marked.
+const FOUND_MARK: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Settings › Files: the names hidden in any folder, and showing them anyway.
 fn files_group(place: &Placer, settings: &Rc<RefCell<AppSettings>>, write: impl Fn(&str, Value) + Clone + 'static, hooks: Rc<Hooks>) {
@@ -1189,5 +1241,37 @@ mod tests {
         assert_eq!(setting_for(Path::new("/home/x/org/Attachments/sea.jpg"), Some(vault), home), "Attachments/sea.jpg");
         assert_eq!(setting_for(Path::new("/home/x/Pictures/a.png"), Some(vault), home), "~/Pictures/a.png");
         assert_eq!(setting_for(Path::new("/srv/a.png"), None, home), "/srv/a.png");
+    }
+
+    /// docs/specs/redesign.md, 14.4: a found setting far down its page is
+    /// scrolled into view, takes the focus and is marked. Needs a display:
+    /// `xvfb-run -a cargo test -p daftar -- --ignored a_found_setting`.
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_found_setting_is_scrolled_to_focused_and_marked() {
+        use crate::vault_checks::tests::{on_a_loop_of_its_own, wait};
+        on_a_loop_of_its_own(|context| {
+            gtk::init().unwrap();
+            adw::init().unwrap();
+            let page = adw::PreferencesPage::new();
+            let group = adw::PreferencesGroup::builder().title("Many").build();
+            let rows: Vec<adw::SwitchRow> = (0..60).map(|i| adw::SwitchRow::builder().title(format!("Row {i}")).build()).collect();
+            for row in &rows {
+                group.add(row);
+            }
+            page.add(&group);
+            let window = gtk::Window::builder().default_width(600).default_height(400).child(&page).build();
+            window.present();
+            let last = rows.last().unwrap().clone();
+            assert!(wait(context, || last.is_mapped() || page.height() > 0));
+            reveal(last.clone().upcast());
+            assert!(wait(context, || last.has_css_class("daftar-found")));
+            assert!(last.has_focus() || last.is_focus(), "the found row has the focus");
+            assert!(wait(context, || {
+                let bounds = last.compute_bounds(&page).unwrap();
+                bounds.y() >= 0.0 && bounds.y() + bounds.height() <= page.height() as f32 + 1.0
+            }));
+            window.close();
+        });
     }
 }

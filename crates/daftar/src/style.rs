@@ -199,6 +199,7 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-capture .capture-error { color: @daftar_red; }\n\
          .daftar-crumbs .daftar-crumb { padding: 0 5px; min-height: 22px; }\n\
          .daftar-crumbs .daftar-crumb-note { color: @daftar_accent; }\n\
+         .daftar-found { background-color: alpha(@daftar_accent, 0.18); box-shadow: inset 3px 0 @daftar_accent; transition: background-color 400ms ease-out, box-shadow 400ms ease-out; }\n\
          .daftar-drop { background-color: alpha(@daftar_accent, 0.2); border-radius: 6px; }\n\
          .daftar-vim-float { border-radius: 6px; box-shadow: 0 4px 16px alpha(black, 0.25); }\n\
          .daftar-vim-float > label { border-radius: 6px; }\n",
