@@ -301,7 +301,7 @@ fn fill_legend(legend: &gtk::Box, graph: &NoteGraph) {
         let item = gtk::Box::builder().spacing(5).build();
         item.append(&dot);
         item.append(&gtk::Label::builder().label(if group.is_empty() { "Vault root" } else { group }).css_classes(["caption"]).build());
-        item.append(&gtk::Label::builder().label(count.to_string()).css_classes(["caption", "dim-label", "numeric"]).build());
+        item.append(&gtk::Label::builder().label(count.to_string()).css_classes(["caption", "dimmed", "numeric"]).build());
         legend.append(&item);
     }
 }

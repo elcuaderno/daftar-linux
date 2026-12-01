@@ -156,7 +156,7 @@ impl Places {
                 .xalign(0.0)
                 .margin_start(14)
                 .margin_top(6)
-                .css_classes(["caption-heading", "dim-label"])
+                .css_classes(["caption-heading", "dimmed"])
                 .build();
             header.set_accessible_role(gtk::AccessibleRole::Heading);
             menu_on(&header, &section_menu(section));
@@ -171,7 +171,7 @@ impl Places {
                 line.append(
                     &gtk::Label::builder().label(&title).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build(),
                 );
-                let count = gtk::Label::builder().visible(false).css_classes(["dim-label", "numeric"]).build();
+                let count = gtk::Label::builder().visible(false).css_classes(["dimmed", "numeric"]).build();
                 line.append(&count);
                 let (name, target) = action(&id);
                 let row = gtk::ListBoxRow::builder().child(&line).action_name(name).build();

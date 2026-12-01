@@ -95,7 +95,7 @@ impl Popup {
                         .label(&choice.subtitle)
                         .xalign(0.0)
                         .ellipsize(gtk::pango::EllipsizeMode::End)
-                        .css_classes(["dim-label", "caption"])
+                        .css_classes(["dimmed", "caption"])
                         .build(),
                 );
             }

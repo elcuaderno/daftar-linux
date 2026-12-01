@@ -29,7 +29,7 @@ pub fn rename_tag(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, tag: &s
     let new = adw::EntryRow::builder().title("New name").activates_default(true).build();
     list.append(&old);
     list.append(&new);
-    let note = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dim-label"]).build();
+    let note = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dimmed"]).build();
     let extra = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
     extra.append(&list);
     extra.append(&note);
@@ -124,7 +124,7 @@ pub fn replace_in_vault(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, f
     let word = option("Whole word", false);
     let regex = option("Regular expression", false);
     let skip_code = option("Skip code", true);
-    let status = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dim-label"]).build();
+    let status = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dimmed"]).build();
     let results = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
     let scroller = gtk::ScrolledWindow::builder().child(&results).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
     let body = gtk::Box::builder()

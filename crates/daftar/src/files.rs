@@ -439,7 +439,7 @@ pub fn present(
         Action::Trash { .. } => {}
     }
     if let Some(note) = link_note {
-        extra.append(&gtk::Label::builder().label(&note).xalign(0.0).wrap(true).css_classes(["dim-label"]).build());
+        extra.append(&gtk::Label::builder().label(&note).xalign(0.0).wrap(true).css_classes(["dimmed"]).build());
     }
     if extra.first_child().is_some() {
         dialog.set_extra_child(Some(&extra));

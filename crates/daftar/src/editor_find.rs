@@ -30,7 +30,7 @@ impl FindBar {
         let previous = gtk::Button::builder().icon_name("go-up-symbolic").tooltip_text("Find Previous").build();
         let next = gtk::Button::builder().icon_name("go-down-symbolic").tooltip_text("Find Next").build();
         let close = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Close").css_classes(["flat"]).build();
-        let count = gtk::Label::builder().css_classes(["dim-label", "numeric", "caption"]).build();
+        let count = gtk::Label::builder().css_classes(["dimmed", "numeric", "caption"]).build();
         let find_row = gtk::Box::builder().spacing(6).build();
         let arrows = gtk::Box::builder().css_classes(["linked"]).build();
         arrows.append(&previous);

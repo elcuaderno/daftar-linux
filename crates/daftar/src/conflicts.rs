@@ -46,7 +46,7 @@ pub fn present(parent: &impl IsA<gtk::Widget>, git: Rc<GitSync>, hooks: Hooks) {
     let dialog = adw::Dialog::builder().title("Sync Conflicts").content_width(980).content_height(660).build();
     let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
     let detail = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).hexpand(true).build();
-    let remaining = gtk::Label::builder().css_classes(["dim-label"]).build();
+    let remaining = gtk::Label::builder().css_classes(["dimmed"]).build();
     let finish = gtk::Button::builder().label("Finish Sync").css_classes(["suggested-action", "pill"]).build();
     let state = Rc::new(State {
         git,
@@ -74,7 +74,7 @@ pub fn present(parent: &impl IsA<gtk::Widget>, git: Rc<GitSync>, hooks: Hooks) {
             .label("These files changed on the remote and on this computer. Choose what to keep; the sync waits until you finish.")
             .xalign(0.0)
             .wrap(true)
-            .css_classes(["dim-label"])
+            .css_classes(["dimmed"])
             .build(),
     );
     header.append(&words);
@@ -220,7 +220,7 @@ impl State {
                     .label(self.status(file))
                     .xalign(0.0)
                     .ellipsize(gtk::pango::EllipsizeMode::End)
-                    .css_classes(["caption", "dim-label"])
+                    .css_classes(["caption", "dimmed"])
                     .build(),
             );
             line.append(&words);
@@ -334,7 +334,7 @@ impl State {
                     .label(format!("Conflict {} of {count}", number + 1))
                     .xalign(0.0)
                     .hexpand(true)
-                    .css_classes(["caption-heading", "dim-label"])
+                    .css_classes(["caption-heading", "dimmed"])
                     .build(),
             );
             {
@@ -347,7 +347,7 @@ impl State {
             hunk.append(&head);
             let before = context(&parts, at);
             if !before.is_empty() {
-                hunk.append(&gtk::Label::builder().label(&before).xalign(0.0).wrap(true).css_classes(["monospace", "dim-label"]).build());
+                hunk.append(&gtk::Label::builder().label(&before).xalign(0.0).wrap(true).css_classes(["monospace", "dimmed"]).build());
             }
             let sides = gtk::Box::builder().spacing(10).homogeneous(true).build();
             sides.append(&side("On the remote", &conflict.remote, "t-blue", matches!(chosen, Some(Choice::Remote | Choice::Both))));
@@ -373,7 +373,7 @@ impl State {
         } else {
             "One side deleted this file and the other changed it. Keep one side: keeping a deletion deletes the file."
         };
-        self.detail.append(&gtk::Label::builder().label(why).xalign(0.0).wrap(true).css_classes(["dim-label"]).build());
+        self.detail.append(&gtk::Label::builder().label(why).xalign(0.0).wrap(true).css_classes(["dimmed"]).build());
         let sides = gtk::Box::builder().spacing(10).homogeneous(true).build();
         sides.append(&side("On the remote", what(file.remote), "t-blue", chosen == Some(Resolution::KeepRemote)));
         sides.append(&side("Your change", what(file.mine), "t-accent", chosen == Some(Resolution::KeepMine)));
@@ -510,7 +510,7 @@ fn side(title: &str, text: &str, tint: &str, kept: bool) -> gtk::Box {
         body.add_css_class("kept");
     }
     if shown.is_empty() {
-        body.add_css_class("dim-label");
+        body.add_css_class("dimmed");
     }
     column.append(&body);
     column

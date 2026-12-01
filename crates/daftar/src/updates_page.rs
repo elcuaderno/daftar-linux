@@ -67,7 +67,7 @@ impl UpdatesPage {
                 .subtitle(glib::markup_escape_text(path.rsplit_once('/').map_or("", |(folder, _)| folder)))
                 .activatable(true)
                 .build();
-            row.add_suffix(&gtk::Label::builder().label(crate::sidebar::ago(now - modified)).css_classes(["dim-label", "numeric"]).build());
+            row.add_suffix(&gtk::Label::builder().label(crate::sidebar::ago(now - modified)).css_classes(["dimmed", "numeric"]).build());
             let read = gtk::Button::builder()
                 .icon_name("object-select-symbolic")
                 .tooltip_text("Mark as Read")

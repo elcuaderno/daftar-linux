@@ -298,7 +298,7 @@ impl Window {
         };
         let read_only_badge = gtk::Label::builder()
             .label("Read-only")
-            .css_classes(["caption", "dim-label"])
+            .css_classes(["caption", "dimmed"])
             .tooltip_text("This vault is read-only on this computer. Daftar pulls and never writes.")
             .visible(false)
             .build();

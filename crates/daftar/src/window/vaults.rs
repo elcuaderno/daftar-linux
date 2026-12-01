@@ -100,7 +100,7 @@ impl Window {
             } else {
                 ""
             };
-            row.add_suffix(&gtk::Label::builder().label(state).css_classes(["dim-label", "caption"]).build());
+            row.add_suffix(&gtk::Label::builder().label(state).css_classes(["dimmed", "caption"]).build());
             row.set_sensitive(!entry.is_missing() && !entry.in_use);
             let (this, dialog, path) = (self.clone(), dialog.clone(), entry.path.clone());
             row.connect_activated(move |_| {

@@ -79,7 +79,7 @@ impl TitleBar {
         content.append(
             &gtk::Label::builder()
                 .label(name)
-                .css_classes(["dim-label"])
+                .css_classes(["dimmed"])
                 .ellipsize(gtk::pango::EllipsizeMode::Middle)
                 .max_width_chars(18)
                 .build(),
@@ -168,7 +168,7 @@ fn note_crumb(title: &str) -> gtk::MenuButton {
 
 fn separator() -> gtk::Image {
     let image = gtk::Image::from_icon_name("go-next-symbolic");
-    image.add_css_class("dim-label");
+    image.add_css_class("dimmed");
     image.set_pixel_size(10);
     image
 }

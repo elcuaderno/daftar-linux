@@ -295,7 +295,7 @@ fn show(
                     .label(&row.subtitle)
                     .xalign(0.0)
                     .ellipsize(gtk::pango::EllipsizeMode::End)
-                    .css_classes(["dim-label", "caption"])
+                    .css_classes(["dimmed", "caption"])
                     .build();
                 let lines = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).margin_top(4).margin_bottom(4).build();
                 lines.append(&title);

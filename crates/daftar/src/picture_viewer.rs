@@ -43,7 +43,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, files: Vec<PathBuf>, at: usize) {
     let picture = gtk::Picture::builder().can_shrink(true).build();
     let scroller = gtk::ScrolledWindow::builder().child(&picture).hexpand(true).vexpand(true).build();
     let title = adw::WindowTitle::new("", "");
-    let label = gtk::Label::builder().width_chars(5).css_classes(["dim-label", "numeric"]).build();
+    let label = gtk::Label::builder().width_chars(5).css_classes(["dimmed", "numeric"]).build();
     let viewer = Rc::new(Viewer {
         files,
         at: Cell::new(at),

@@ -224,7 +224,7 @@ impl Editor {
         let mode_label = gtk::Label::builder().use_markup(true).visible(false).build();
         let message =
             gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["monospace"]).build();
-        let counts = gtk::Label::builder().css_classes(["dim-label", "caption", "numeric"]).build();
+        let counts = gtk::Label::builder().css_classes(["dimmed", "caption", "numeric"]).build();
         let bar = gtk::Box::builder().spacing(10).margin_start(12).margin_end(12).margin_top(4).margin_bottom(4).build();
         bar.append(&mode_label);
         bar.append(&message);

@@ -26,7 +26,7 @@ impl PageHeader {
             .xalign(0.0)
             .single_line_mode(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
-            .css_classes(["dim-label"])
+            .css_classes(["dimmed"])
             .build();
         let titles = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).valign(gtk::Align::Center).build();
         titles.append(&title);

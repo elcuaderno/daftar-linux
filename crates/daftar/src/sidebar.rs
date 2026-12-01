@@ -292,7 +292,7 @@ impl Sidebar {
 
         // Updates: one row, with how many notes a pull or another app
         // changed since they were read; its page lists them (redesign.md, 3.6).
-        let updated_count = gtk::Label::builder().visible(false).css_classes(["dim-label", "numeric"]).build();
+        let updated_count = gtk::Label::builder().visible(false).css_classes(["dimmed", "numeric"]).build();
         let updated_line = gtk::Box::builder().spacing(8).build();
         updated_line.append(&gtk::Image::from_icon_name("starred-symbolic"));
         updated_line.append(&gtk::Label::builder().label("Updates").xalign(0.0).hexpand(true).build());
@@ -313,7 +313,7 @@ impl Sidebar {
                 .xalign(0.0)
                 .margin_start(14)
                 .margin_top(6)
-                .css_classes(["caption-heading", "dim-label"])
+                .css_classes(["caption-heading", "dimmed"])
                 .build(),
         );
         let marks_scroll = gtk::ScrolledWindow::builder()
@@ -618,7 +618,7 @@ fn tag_section(shared: &Rc<Shared>) -> (gio::ListStore, gtk::Label, gtk::Box) {
         .max_content_height(260)
         .child(&list)
         .build();
-    let title = gtk::Label::builder().xalign(0.0).hexpand(true).css_classes(["caption-heading", "dim-label"]).build();
+    let title = gtk::Label::builder().xalign(0.0).hexpand(true).css_classes(["caption-heading", "dimmed"]).build();
     let arrow = gtk::Image::from_icon_name("pan-down-symbolic");
     let head_box = gtk::Box::builder().spacing(4).margin_start(8).build();
     head_box.append(&title);

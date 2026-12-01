@@ -481,7 +481,7 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
     let subtitle = gtk::Label::builder()
         .label(if new { String::new() } else { format!("{}, line {}", Vault::title(path), line + 1) })
         .xalign(0.0)
-        .css_classes(["dim-label"])
+        .css_classes(["dimmed"])
         .build();
     titles.append(&subtitle);
     head.append(&titles);
@@ -913,7 +913,7 @@ fn row(title: &str, controls: &impl IsA<gtk::Widget>) -> gtk::Box {
             .xalign(1.0)
             .valign(gtk::Align::Start)
             .margin_top(6)
-            .css_classes(["dim-label", "heading"])
+            .css_classes(["dimmed", "heading"])
             .build(),
     );
     row.append(controls);

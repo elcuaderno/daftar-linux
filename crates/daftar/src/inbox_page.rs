@@ -60,7 +60,7 @@ impl InboxPage {
         }
         for (heading, items) in groups {
             if let Some(heading) = &heading {
-                self.content.append(&gtk::Label::builder().label(heading).xalign(0.0).css_classes(["heading", "dim-label"]).build());
+                self.content.append(&gtk::Label::builder().label(heading).xalign(0.0).css_classes(["heading", "dimmed"]).build());
             }
             let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
             for item in &items {
@@ -75,7 +75,7 @@ impl InboxPage {
         let row =
             adw::ActionRow::builder().title(glib::markup_escape_text(&shown)).title_lines(1).activatable(true).tooltip_text(&shown).build();
         if let Some(heading) = heading {
-            row.add_suffix(&gtk::Label::builder().label(heading).css_classes(["dim-label", "caption"]).build());
+            row.add_suffix(&gtk::Label::builder().label(heading).css_classes(["dimmed", "caption"]).build());
         }
         let (open, path, line) = (self.open.clone(), path.to_string(), item.line);
         row.connect_activated(move |_| open(&path, line));

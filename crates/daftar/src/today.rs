@@ -396,7 +396,7 @@ impl Today {
             let (actions, work) = (self.actions.clone(), work.clone());
             append_some(&rows, list, GROUP_SHOWN + groups.waiting.len(), move |line| match line {
                 Ok(task) => task_rows::row(&actions, &work, task, "t-yellow", true).upcast(),
-                Err(who) => gtk::Label::builder().label(who).xalign(0.0).css_classes(["caption-heading", "dim-label"]).build().upcast(),
+                Err(who) => gtk::Label::builder().label(who).xalign(0.0).css_classes(["caption-heading", "dimmed"]).build().upcast(),
             });
             waiting.set_child(Some(&rows));
             card.append(&waiting);

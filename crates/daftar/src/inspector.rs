@@ -553,7 +553,7 @@ impl Inspector {
                 .wrap(true)
                 .lines(3)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
-                .css_classes(["caption", "dim-label"])
+                .css_classes(["caption", "dimmed"])
                 .build(),
         );
         let open = gtk::Button::builder().child(&lines).css_classes(["flat"]).hexpand(true).build();
@@ -639,7 +639,7 @@ fn concept_chips(concept: &daftar_core::Concept, now: chrono::DateTime<chrono::U
     let colour = match tier {
         Tier::HumanReviewed => "success",
         Tier::MachineConfirmed => "accent",
-        Tier::Unverified => "dim-label",
+        Tier::Unverified => "dimmed",
     };
     let mut chips =
         vec![(tier.title().to_string(), colour, verified.or_else(|| Some("No one confirmed the text as it is now".to_string())))];
@@ -720,7 +720,7 @@ fn show_tab(content: &gtk::Box, tab: &str) {
 fn title(text: &str, count: usize) -> gtk::Box {
     let head = gtk::Box::builder().spacing(8).margin_top(8).build();
     head.append(&gtk::Label::builder().label(text).xalign(0.0).css_classes(["heading"]).build());
-    head.append(&gtk::Label::builder().label(count.to_string()).css_classes(["dim-label", "numeric", "caption"]).build());
+    head.append(&gtk::Label::builder().label(count.to_string()).css_classes(["dimmed", "numeric", "caption"]).build());
     head
 }
 
@@ -731,7 +731,7 @@ fn set_count(head: &gtk::Box, count: usize) {
 }
 
 fn empty(text: &str) -> gtk::Label {
-    gtk::Label::builder().label(text).xalign(0.0).wrap(true).css_classes(["dim-label"]).build()
+    gtk::Label::builder().label(text).xalign(0.0).wrap(true).css_classes(["dimmed"]).build()
 }
 
 #[cfg(test)]
@@ -748,7 +748,7 @@ mod tests {
                 .map(|(text, colour, _)| format!("{text} ({colour})"))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(chips(""), ["Unverified (dim-label)"]);
+        assert_eq!(chips(""), ["Unverified (dimmed)"]);
         assert_eq!(chips("verified: { by: \"human:parham\", at: 2026-06-25 }\n"), ["Human-reviewed (success)"]);
         assert_eq!(
             chips("verified: { by: process:nightly, at: 2026-06-25 }\nstatus: draft\nstale_after: 2026-09-01\n"),
@@ -756,7 +756,7 @@ mod tests {
         );
         assert_eq!(
             chips("status: archived\nstale_after: soon\n"),
-            ["Unverified (dim-label)", "archived (warning)", "Stale: bad date (error)"]
+            ["Unverified (dimmed)", "archived (warning)", "Stale: bad date (error)"]
         );
         let concept = daftar_core::Okf::concept("type: T\nverified: { by: \"human:parham\", at: 2026-06-25 }\n").unwrap();
         assert_eq!(concept_chips(&concept, now)[0].2.as_deref(), Some("Last verified by human:parham on 2026-06-25"));

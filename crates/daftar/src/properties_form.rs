@@ -60,7 +60,7 @@ fn row(key: &str, value: &PropertyValue, kind: PropertyType) -> gtk::ListBoxRow 
         .max_width_chars(12)
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .tooltip_text(format!("{key} ({})", kind.title()))
-        .css_classes(["dim-label"])
+        .css_classes(["dimmed"])
         .build();
     line.append(&name);
     let control = control(key, value, kind);
@@ -304,5 +304,5 @@ fn adder(names: Rc<Vec<String>>, chosen: &Chosen) -> gtk::Widget {
 }
 
 fn dim(text: &str) -> gtk::Label {
-    gtk::Label::builder().label(text).xalign(0.0).wrap(true).css_classes(["dim-label"]).build()
+    gtk::Label::builder().label(text).xalign(0.0).wrap(true).css_classes(["dimmed"]).build()
 }

@@ -56,7 +56,7 @@ fn present(app: &adw::Application) {
         .xalign(0.0)
         .hexpand(true)
         .ellipsize(gtk::pango::EllipsizeMode::Middle)
-        .css_classes(["dim-label"])
+        .css_classes(["dimmed"])
         .build();
     let as_task = gtk::Button::builder().label("Add as Task  Ctrl+↩").css_classes(["flat"]).build();
     let error = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).css_classes(["capture-error"]).build();

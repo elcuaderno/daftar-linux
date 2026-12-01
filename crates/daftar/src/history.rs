@@ -47,7 +47,7 @@ pub fn present(parent: &impl IsA<gtk::Widget>, root: PathBuf, path: &str, hooks:
     let dialog = adw::Dialog::builder().title("History").content_width(920).content_height(620).build();
     let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
     let detail = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).hexpand(true).vexpand(true).build();
-    let count = gtk::Label::builder().css_classes(["caption", "dim-label"]).build();
+    let count = gtk::Label::builder().css_classes(["caption", "dimmed"]).build();
     let changes = gtk::ToggleButton::builder().label("Changes").active(true).build();
     let whole = gtk::ToggleButton::builder().label("Whole Note").group(&changes).build();
     let restore = gtk::Button::builder().label("Restore This Version…").css_classes(["pill"]).sensitive(false).build();
@@ -82,7 +82,7 @@ pub fn present(parent: &impl IsA<gtk::Widget>, root: PathBuf, path: &str, hooks:
             .label(Vault::title(path))
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
-            .css_classes(["dim-label"])
+            .css_classes(["dimmed"])
             .build(),
     );
     header.append(&words);
@@ -323,7 +323,7 @@ impl State {
             && parent.path != revision.path
         {
             counts
-                .append(&gtk::Label::builder().label(format!("moved from {}", parent.path)).css_classes(["dim-label", "caption"]).build());
+                .append(&gtk::Label::builder().label(format!("moved from {}", parent.path)).css_classes(["dimmed", "caption"]).build());
         }
         self.detail.append(&counts);
         self.detail.append(&diff_view(&LineDiff::hunks(&lines, 3)));
@@ -371,7 +371,7 @@ fn row(title: &str, detail: &str, icon: &str, tint: &str, help: Option<&str>) ->
             .label(detail)
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
-            .css_classes(["caption", "dim-label"])
+            .css_classes(["caption", "dimmed"])
             .build(),
     );
     line.append(&words);
@@ -387,13 +387,13 @@ fn diff_view(hunks: &[Vec<DiffLine>]) -> gtk::ScrolledWindow {
                 .label("This commit did not change the note's text.")
                 .xalign(0.0)
                 .margin_start(10)
-                .css_classes(["dim-label"])
+                .css_classes(["dimmed"])
                 .build(),
         );
     }
     for (index, hunk) in hunks.iter().enumerate() {
         if index > 0 {
-            lines.append(&gtk::Label::builder().label("⋯").xalign(0.0).margin_start(10).css_classes(["dim-label"]).build());
+            lines.append(&gtk::Label::builder().label("⋯").xalign(0.0).margin_start(10).css_classes(["dimmed"]).build());
         }
         for line in hunk {
             lines.append(&diff_row(line));

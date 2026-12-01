@@ -61,7 +61,7 @@ fn place(problem: &Problem) -> String {
 impl ProblemsView {
     pub fn new(checks: Rc<VaultChecks>, actions: Actions) -> Rc<ProblemsView> {
         let title = gtk::Label::builder().label("Problems").css_classes(["heading"]).build();
-        let counts = gtk::Label::builder().css_classes(["dim-label", "numeric"]).build();
+        let counts = gtk::Label::builder().css_classes(["dimmed", "numeric"]).build();
         let filter_box = gtk::Box::builder().css_classes(["linked"]).build();
         let make = |filter: ProblemFilter| {
             let button = gtk::ToggleButton::builder().css_classes(["flat", "caption"]).build();
@@ -87,7 +87,7 @@ impl ProblemsView {
         header.append(&check);
         header.append(&close);
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["navigation-sidebar"]).build();
-        let empty = gtk::Label::builder().wrap(true).justify(gtk::Justification::Center).css_classes(["dim-label"]).margin_top(24).build();
+        let empty = gtk::Label::builder().wrap(true).justify(gtk::Justification::Center).css_classes(["dimmed"]).margin_top(24).build();
         let stack = gtk::Stack::new();
         stack.add_named(
             &gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&list).build(),
@@ -269,14 +269,14 @@ impl ProblemsView {
         );
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         line.append(
-            &gtk::Label::builder().label(folder).css_classes(["dim-label", "caption"]).ellipsize(gtk::pango::EllipsizeMode::Middle).build(),
+            &gtk::Label::builder().label(folder).css_classes(["dimmed", "caption"]).ellipsize(gtk::pango::EllipsizeMode::Middle).build(),
         );
         line.append(
             &gtk::Label::builder()
                 .label(counts.spoken())
                 .hexpand(true)
                 .xalign(0.0)
-                .css_classes(["dim-label", "caption", "numeric"])
+                .css_classes(["dimmed", "caption", "numeric"])
                 .build(),
         );
         if fixable {
@@ -299,7 +299,7 @@ impl ProblemsView {
         let (word, icon, color) = level(problem);
         let line = gtk::Box::builder().spacing(8).margin_start(12).build();
         line.append(&gtk::Image::builder().icon_name(icon).css_classes([color]).tooltip_text(word).build());
-        line.append(&gtk::Label::builder().label(place(problem)).width_chars(8).xalign(0.0).css_classes(["dim-label", "numeric"]).build());
+        line.append(&gtk::Label::builder().label(place(problem)).width_chars(8).xalign(0.0).css_classes(["dimmed", "numeric"]).build());
         line.append(
             &gtk::Label::builder()
                 .label(&problem.message)
@@ -309,7 +309,7 @@ impl ProblemsView {
                 .tooltip_text(&problem.message)
                 .build(),
         );
-        line.append(&gtk::Label::builder().label(&problem.code).css_classes(["dim-label", "caption", "monospace"]).build());
+        line.append(&gtk::Label::builder().label(&problem.code).css_classes(["dimmed", "caption", "monospace"]).build());
         if problem.fixable {
             let fix = gtk::Button::builder().label("Fix").sensitive(!fixing).css_classes(["flat", "caption"]).build();
             let title = Vault::title(&problem.path);
