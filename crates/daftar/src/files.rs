@@ -22,8 +22,12 @@ use crate::store::{VaultStore, file_in};
 /// What a file command does, and to what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
+    /// A note in [folder]: the form's name starts as [name], and the note
+    /// starts with [text] when no template is chosen.
     NewNote {
         folder: String,
+        name: String,
+        text: String,
     },
     NewFolder {
         parent: String,
@@ -239,7 +243,7 @@ pub fn present(
     let vault = store.root.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
     let place = |folder: &str| if folder.is_empty() { vault.clone() } else { folder.replace('/', " › ") };
     let (heading, body, primary, appearance) = match &action {
-        Action::NewNote { folder } => {
+        Action::NewNote { folder, .. } => {
             ("New Note".to_string(), format!("In {}", place(folder)), "Create", adw::ResponseAppearance::Suggested)
         }
         Action::NewFolder { parent } => {
@@ -290,7 +294,7 @@ pub fn present(
     let mut templates = if matches!(action, Action::NewNote { .. }) { store.template_notes() } else { vec![] };
     // The folder's own template (`folders."<folder>".template`) is chosen at first.
     let folder_template = match &action {
-        Action::NewNote { folder } => {
+        Action::NewNote { folder, .. } => {
             let settings = daftar_core::Settings::read(&store.root);
             daftar_core::FolderRules::of(settings.file(), &format!("{folder}/")).template.and_then(|path| {
                 let path = if path.ends_with(".md") { path } else { format!("{path}.md") };
@@ -311,8 +315,8 @@ pub fn present(
             .collect::<Vec<_>>(),
     );
     match &action {
-        Action::NewNote { folder } => {
-            let free = VaultMoves::free_name("Untitled", "md", folder, &store.index().files);
+        Action::NewNote { folder, name, .. } => {
+            let free = VaultMoves::free_name(if name.is_empty() { "Untitled" } else { name }, "md", folder, &store.index().files);
             entry.set_text(&short_name(&free));
             extra.append(&entry);
             if !templates.is_empty() {
@@ -371,10 +375,10 @@ pub fn present(
         }
         let name = entry.text().to_string();
         let result: Result<Done, String> = match &action {
-            Action::NewNote { folder } => {
+            Action::NewNote { folder, text, .. } => {
                 let body = match (template.selected() as usize).checked_sub(1).and_then(|at| templates.get(at)) {
                     Some(path) => store.filled(path, name.trim()),
-                    None => String::new(),
+                    None => text.clone(),
                 };
                 create_note(&store.root, &store.index(), &name, folder, &body)
                     .map(|path| Done { changed: BTreeSet::from([path.clone()]), open: Some(path), ..Done::default() })

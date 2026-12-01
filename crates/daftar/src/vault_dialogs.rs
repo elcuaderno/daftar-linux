@@ -97,7 +97,7 @@ struct ReplaceState {
     pending: Option<glib::SourceId>,
 }
 
-/// Find and Replace in the Vault (Ctrl+Shift+H): the matches of every note,
+/// Find and Replace in the Vault (Ctrl+Alt+F): the matches of every note,
 /// each one chosen or not, then replaced. [done] hears what was written.
 /// Find and replace in every note of the vault, or of [folder] and the
 /// folders in it when it is not empty.

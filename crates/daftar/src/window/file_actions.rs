@@ -46,7 +46,11 @@ impl Window {
         let current = self.current();
         let folder_of_current = current.as_deref().map_or("", files::parent).to_string();
         let action = match name {
-            "new-note" => Action::NewNote { folder: target.unwrap_or(folder_of_current) },
+            "new-note" => Action::NewNote {
+                folder: target.unwrap_or_else(|| new_note_folder(self.sidebar.selected_folder().as_deref(), current.as_deref())),
+                name: String::new(),
+                text: String::new(),
+            },
             "new-folder" => Action::NewFolder { parent: target.unwrap_or(folder_of_current) },
             _ => {
                 let Some(path) = target.or(current) else {
@@ -150,7 +154,7 @@ impl Window {
         }));
     }
 
-    fn files_done(&self, done: Done) {
+    pub(super) fn files_done(&self, done: Done) {
         let Some(store) = self.store.borrow().clone() else { return };
         // Each tab's note, before a move takes it from the index.
         let shown: Vec<_> = self.tabs.borrow().iter().filter_map(|tab| tab.current().map(|path| (tab.clone(), path))).collect();
@@ -222,7 +226,12 @@ impl Window {
         let reveal = gio::SimpleAction::new("reveal", Some(glib::VariantTy::STRING));
         let this = self.clone();
         reveal.connect_activate(move |_, target| {
-            let path = target.and_then(glib::Variant::get::<String>).unwrap_or_default();
+            // "" is the note on screen.
+            let path = target
+                .and_then(glib::Variant::get::<String>)
+                .filter(|path| !path.is_empty())
+                .or_else(|| this.current())
+                .unwrap_or_default();
             let Some(store) = this.store.borrow().clone() else { return };
             let Some(file) = crate::store::file_in(&path, &store.root) else { return };
             gtk::FileLauncher::new(Some(&gio::File::for_path(file))).open_containing_folder(
@@ -253,5 +262,24 @@ impl Window {
             }
             glib::Propagation::Proceed
         });
+    }
+}
+
+/// Where New Note puts a note (`docs/specs/redesign.md`, section 10.1): the
+/// folder chosen in the tree, else the open note's folder, else the root.
+pub fn new_note_folder(selected: Option<&str>, open: Option<&str>) -> String {
+    selected.map_or_else(|| open.map_or("", files::parent).to_string(), str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_current_folder_is_where_a_new_note_goes() {
+        assert_eq!(new_note_folder(Some("Companies/Acme"), Some("Tasks/Personal.md")), "Companies/Acme");
+        assert_eq!(new_note_folder(None, Some("Tasks/Personal.md")), "Tasks");
+        assert_eq!(new_note_folder(None, None), "");
+        assert_eq!(new_note_folder(None, Some("Inbox.md")), "");
     }
 }

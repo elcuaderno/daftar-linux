@@ -52,6 +52,8 @@ struct Shared {
     on_move: RefCell<Option<MoveHandler>>,
     /// A web address dropped on the sidebar: the window clips the page.
     on_link: RefCell<Option<TagHandler>>,
+    /// The folder last chosen in the tree, where New Note goes; none once a file is.
+    chosen_folder: RefCell<Option<String>>,
 }
 
 fn node_of(item: &glib::Object) -> Option<TreeNode> {
@@ -270,10 +272,11 @@ impl Sidebar {
         list.set_single_click_activate(true);
         list.add_css_class("navigation-sidebar");
         {
-            let on_open = on_open.clone();
+            let (on_open, shared) = (on_open.clone(), shared.clone());
             list.connect_activate(move |list, position| {
                 let Some(row) = list.model().and_then(|m| m.item(position)).and_downcast::<gtk::TreeListRow>() else { return };
                 let Some(node) = row.item().as_ref().and_then(node_of) else { return };
+                *shared.chosen_folder.borrow_mut() = node.is_folder().then(|| node.path.clone());
                 if node.is_folder() {
                     row.set_expanded(!row.is_expanded());
                     if let Some(note) = &node.folder_note {
@@ -386,6 +389,11 @@ impl Sidebar {
             shown_tags: RefCell::new(Vec::new()),
             shared,
         }
+    }
+
+    /// The folder last chosen in the tree, while no file was chosen after it.
+    pub fn selected_folder(&self) -> Option<String> {
+        self.shared.chosen_folder.borrow().clone()
     }
 
     /// [handler] gets a web address dropped anywhere on the sidebar.

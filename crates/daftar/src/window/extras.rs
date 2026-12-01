@@ -7,7 +7,6 @@ use gtk::{gio, glib};
 use daftar_core::{Vault, VaultEdits};
 
 use super::Window;
-use crate::palette;
 
 impl Window {
     pub(super) fn add_extra_actions(&self) {
@@ -36,41 +35,6 @@ impl Window {
                 this.conflicts();
             }
         });
-    }
-
-    /// The palette's lines for these commands.
-    pub(super) fn extra_commands(&self) -> Vec<palette::Command> {
-        let command = |title, group, action, keys| palette::Command { title, group, action, keys };
-        let mut commands = vec![
-            command(
-                if crate::read_aloud::is_speaking() { "Stop Reading Aloud" } else { "Read the Note Aloud" },
-                "Note",
-                "win.read-aloud",
-                "Ctrl+Alt+R",
-            ),
-            command("Export the Note as PDF", "Note", "win.export-pdf", "Ctrl+Shift+E"),
-            command("Quick Capture", "File", "app.capture", ""),
-            command("Clip Web Page…", "File", "win.clip", "Ctrl+Shift+L"),
-            command(if self.problems.is_open() { "Hide Problems" } else { "Show Problems" }, "View", "win.problems", "Ctrl+Shift+M"),
-            command("Format Note", "Note", "win.format-note", "Ctrl+Alt+Shift+F"),
-            command("Open Random Note", "Go", "win.random-note", "Ctrl+Shift+R"),
-            command(
-                if self.hidden_settings().1 { "Hide Hidden Files" } else { "Show Hidden Files" },
-                "View",
-                "win.show-hidden",
-                "Ctrl+Shift+.",
-            ),
-        ];
-        if neovide().is_some() {
-            commands.push(command("Open in Neovide", "Note", "win.neovide", ""));
-        }
-        if self.git.button.is_visible() {
-            commands.push(command("Show the Note's History", "Git", "win.history", "Ctrl+Alt+Y"));
-        }
-        if self.git.is_rebasing() {
-            commands.push(command("Resolve Sync Conflicts", "Git", "win.conflicts", ""));
-        }
-        commands
     }
 
     /// Ctrl+Shift+R: a note of the vault picked at random, as Obsidian's
@@ -291,6 +255,11 @@ impl Window {
             toasts.add_toast(crate::toast(text));
         });
     }
+}
+
+/// Whether Neovide is installed: Open in Neovide is offered only then.
+pub(super) fn has_neovide() -> bool {
+    neovide().is_some()
 }
 
 /// The `neovide` on $PATH, if there is one.

@@ -69,7 +69,7 @@ impl TitleBar {
             self.crumbs.append(&self.folder_crumb(&store, &folder, parts[at], "folder-symbolic"));
         }
         self.crumbs.append(&separator());
-        self.crumbs.append(&note_crumb(&store, path, title));
+        self.crumbs.append(&note_crumb(title));
     }
 
     /// A folder: its name, and a menu of what is in it, made when it opens.
@@ -155,24 +155,12 @@ fn entry(menu: &gio::Menu, node: &TreeNode, submenus: &mut Submenus) {
     }
 }
 
-/// The note: its name, bold, and the commands on the file.
-fn note_crumb(store: &Rc<VaultStore>, path: &str, title: &str) -> gtk::MenuButton {
-    let menu = gio::Menu::new();
-    let change = gio::Menu::new();
-    change.append_item(&item("Rename…", "win.rename", path));
-    change.append_item(&item("Move to…", "win.move", path));
-    let bookmarked = store.bookmarks.borrow().contains(path);
-    change.append_item(&item(if bookmarked { "Remove Bookmark" } else { "Bookmark" }, "win.bookmark", path));
-    menu.append_section(None, &change);
-    let copy = gio::Menu::new();
-    copy.append_item(&item("Copy Link", "win.copy-text", &format!("[[{}]]", Vault::title(path))));
-    copy.append_item(&item("Copy Path", "win.copy-text", path));
-    copy.append_item(&item("Show in Files", "win.reveal", path));
-    menu.append_section(None, &copy);
+/// The note: its name, bold, and the note menu (`docs/specs/redesign.md`, section 9.3).
+fn note_crumb(title: &str) -> gtk::MenuButton {
     let label = gtk::Label::builder().label(title).css_classes(["heading"]).ellipsize(gtk::pango::EllipsizeMode::End).build();
     gtk::MenuButton::builder()
         .child(&label)
-        .menu_model(&menu)
+        .menu_model(&super::menus::note_menu(false, super::extras::has_neovide()))
         .css_classes(["flat", "daftar-crumb", "daftar-crumb-note"])
         .tooltip_text("The commands on this note")
         .build()

@@ -61,6 +61,13 @@ pub fn new_note_target(folder: &str, name: &str, text: &str) -> String {
     format!("{folder}\t{name}\t{text}")
 }
 
+/// The folder, the name and the starting text of a `win.new-note-from` target.
+pub fn read_new_note_target(target: &str) -> (String, String, String) {
+    let mut parts = target.splitn(3, '\t');
+    let mut next = || parts.next().unwrap_or("").to_string();
+    (next(), next(), next())
+}
+
 /// The component for [state]; [compact] in a card or a narrow pane. A
 /// page's own action goes to [page]; with none for it, the button is left out.
 pub fn empty_state(state: &EmptyState, compact: bool, page: Option<PageAction>) -> adw::StatusPage {
@@ -110,7 +117,8 @@ mod tests {
 
     #[test]
     fn a_new_note_carries_its_folder_name_and_text() {
-        assert_eq!(new_note_target("Companies", "", "text"), "Companies\t\ttext");
+        let target = new_note_target("Companies", "", "---\njob_stage: applied\n---\n");
+        assert_eq!(read_new_note_target(&target), ("Companies".into(), String::new(), "---\njob_stage: applied\n---\n".into()));
         assert_eq!(action_of(&EmptyAction::ShowUpcoming).map(|(name, _)| name), Some("win.upcoming"));
         assert!(action_of(&EmptyAction::ClearFilter).is_none());
         assert_eq!(icon_name("cards"), "view-paged-symbolic");

@@ -1,9 +1,10 @@
 //! Editing a note: the markdown in a GtkSourceView, colored by the core's
 //! `MarkdownHighlighter` in Daftar's palette, with the Mac editor's commands
 //! on its keys: Return continues a list, Tab and Shift+Tab indent an item or
-//! go to the next cell of a table, Ctrl+B, Ctrl+I and Ctrl+Shift+H mark the
+//! go to the next cell of a table, and the Format and Structure commands of
+//! the command table (`command`: Ctrl+B, Ctrl+I and Ctrl+Shift+H mark the
 //! selection, Ctrl+K links it, Ctrl+Return ticks the task on the line,
-//! Alt+Up and Alt+Down move lines and Ctrl+Alt+Up and Down the section, `[[`
+//! Alt+Up and Alt+Down move lines and Ctrl+Alt+Page Up and Down the section), `[[`
 //! offers notes and `/` the slash bar (`editor_slash.rs`), a table is a grid
 //! with Tab, Shift+Tab and Return on its cells, and a pasted picture is
 //! saved in the vault's attachment folder. Focus mode dims every paragraph
@@ -34,7 +35,7 @@ use sourceview5::prelude::*;
 
 use daftar_core::{
     BufferMirror, Candidate, Day, EditorCommands, HtmlMarkdown, LivePreview, MarkdownTable, NoteFormat, QuickSwitcher, Return, Sections,
-    Snippet, TaskSorter, Vault, VaultMoves,
+    Snippet, TaskSorter, TextEdit, Vault, VaultMoves,
 };
 
 #[path = "editor_link_card.rs"]
@@ -985,77 +986,14 @@ impl Editor {
         let stop = |done: bool| if done { glib::Propagation::Stop } else { glib::Propagation::Proceed };
         let plain = !control && !alt && !super_;
         match key {
-            gdk::Key::Return | gdk::Key::KP_Enter if control && !shift && !alt => {
-                self.toggle_task();
-                glib::Propagation::Stop
-            }
             gdk::Key::Return | gdk::Key::KP_Enter if plain && !shift => stop(self.on_return()),
             // In a table Shift+Return is Return: a cell never holds a line break.
             gdk::Key::Return | gdk::Key::KP_Enter if plain && shift => stop(self.table_key(TableKey::Return)),
             gdk::Key::Left | gdk::Key::Right if plain && !shift => stop(self.table_arrow(key == gdk::Key::Right)),
             gdk::Key::Tab if plain && !shift => stop(self.on_tab(false)),
             gdk::Key::ISO_Left_Tab | gdk::Key::Tab if plain && shift => stop(self.on_tab(true)),
-            gdk::Key::Up | gdk::Key::Down if alt && !control && shift => {
-                let edit = EditorCommands::duplicate_lines(&self.text(), self.selection(), key == gdk::Key::Up);
-                self.replace(edit.range, &edit.text, Some(edit.selection));
-                glib::Propagation::Stop
-            }
-            gdk::Key::Up | gdk::Key::Down if alt && !control => {
-                self.move_lines(key == gdk::Key::Up);
-                glib::Propagation::Stop
-            }
-            gdk::Key::Up | gdk::Key::Down if alt && control && !shift => {
-                self.move_section(key == gdk::Key::Up);
-                glib::Propagation::Stop
-            }
             gdk::Key::BackSpace if plain => stop(self.on_backspace()),
             gdk::Key::v | gdk::Key::V if control && !alt && !shift => stop(self.paste()),
-            // The clipboard's plain text, never converted.
-            gdk::Key::v | gdk::Key::V if control && !alt && shift => {
-                self.paste_plain();
-                glib::Propagation::Stop
-            }
-            // Ctrl+Alt+1 to Ctrl+Alt+6 make the line a heading, Ctrl+Alt+0 plain text.
-            _ if control && alt && !shift && heading_level(key).is_some() => {
-                let line = self.current_line();
-                let headed = EditorCommands::heading(&self.slice(line.clone()), heading_level(key).unwrap_or(0));
-                let end = line.start + headed.chars().count();
-                self.replace(line, &headed, Some(end..end));
-                glib::Propagation::Stop
-            }
-            _ if control && !alt => match key.to_lower() {
-                gdk::Key::k if shift => {
-                    let edit = EditorCommands::delete_lines(&self.text(), self.selection());
-                    self.replace(edit.range, &edit.text, Some(edit.selection));
-                    glib::Propagation::Stop
-                }
-                gdk::Key::b if !shift => {
-                    self.wrap("**");
-                    glib::Propagation::Stop
-                }
-                gdk::Key::i if !shift => {
-                    self.wrap("*");
-                    glib::Propagation::Stop
-                }
-                gdk::Key::h if shift => {
-                    self.wrap("==");
-                    glib::Propagation::Stop
-                }
-                // Strikethrough and inline code, the Mac's Shift+Cmd+X and Shift+Cmd+C.
-                gdk::Key::x if shift => {
-                    self.wrap("~~");
-                    glib::Propagation::Stop
-                }
-                gdk::Key::c if shift => {
-                    self.wrap("`");
-                    glib::Propagation::Stop
-                }
-                gdk::Key::k if !shift => {
-                    self.insert_link();
-                    glib::Propagation::Stop
-                }
-                _ => glib::Propagation::Proceed,
-            },
             _ if plain => match key.to_unicode() {
                 Some(c) if !c.is_control() => stop(self.on_char(c)),
                 _ => glib::Propagation::Proceed,
@@ -1506,10 +1444,36 @@ impl Editor {
         false
     }
 
-    /// Ctrl+Shift+H, which the window's shortcut gives here while editing:
-    /// the selection marked `==`, or the mark taken off.
-    pub fn highlight(&self) {
-        self.wrap("==");
+    /// A command of the table's Format and Structure groups, and Paste as
+    /// Plain Text, on the text: the window's `win.editor` action gives each
+    /// here while this editor edits with no Neovim, on the keys the table
+    /// sets (`docs/specs/commands.json`). False for an id it does not know.
+    pub fn command(self: &Rc<Self>, id: &str) -> bool {
+        let lines = |edit: TextEdit| self.replace(edit.range, &edit.text, Some(edit.selection));
+        match id {
+            "format.bold" => self.wrap("**"),
+            "format.italic" => self.wrap("*"),
+            "format.highlight" => self.wrap("=="),
+            "format.strikethrough" => self.wrap("~~"),
+            "format.code" => self.wrap("`"),
+            "format.link" => self.insert_link(),
+            "format.toggle-task" => self.toggle_task(),
+            "format.line-up" | "format.line-down" => self.move_lines(id == "format.line-up"),
+            "format.duplicate-line" | "format.duplicate-line-up" => {
+                lines(EditorCommands::duplicate_lines(&self.text(), self.selection(), id == "format.duplicate-line-up"));
+            }
+            "format.delete-line" => lines(EditorCommands::delete_lines(&self.text(), self.selection())),
+            "structure.section-up" | "structure.section-down" => self.move_section(id == "structure.section-up"),
+            "edit.paste-plain" => self.paste_plain(),
+            _ => {
+                let Some(level) = heading_level(id) else { return false };
+                let line = self.current_line();
+                let headed = EditorCommands::heading(&self.slice(line.clone()), level);
+                let end = line.start + headed.chars().count();
+                self.replace(line, &headed, Some(end..end));
+            }
+        }
+        true
     }
 
     /// Ctrl+Shift+V: the clipboard's text as it is.
@@ -2148,8 +2112,12 @@ enum TableKey {
 
 /// The snippets of the slash menu, with today's date and this minute in them.
 /// The heading level a digit key with Ctrl+Alt asks for: 0 for plain text.
-fn heading_level(key: gdk::Key) -> Option<usize> {
-    key.to_unicode().and_then(|c| c.to_digit(10)).filter(|d| *d <= 6).map(|d| d as usize)
+/// The level a Format command gives the line: `format.heading-2` is 2, `format.body` 0.
+fn heading_level(id: &str) -> Option<usize> {
+    if id == "format.body" {
+        return Some(0);
+    }
+    id.strip_prefix("format.heading-")?.parse().ok().filter(|level| (1..=6).contains(level))
 }
 
 /// The clipboard's `text/html`, as a browser or an office app puts it there:

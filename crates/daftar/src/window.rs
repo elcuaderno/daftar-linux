@@ -10,9 +10,10 @@ use std::sync::Arc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use daftar_core::{SearchIndex, Value, Vault};
+use daftar_core::{Destination, SearchIndex, Value, Vault};
 
 use crate::board::{self, Board};
+use crate::command_table::tooltip;
 use crate::editor::Editor;
 use crate::epic_panel::EpicPanel;
 use crate::epics::Epics;
@@ -24,12 +25,14 @@ use crate::problems_view::ProblemsView;
 use crate::reader::{OpenIn, Reader, Request};
 use crate::settings::AppSettings;
 use crate::sidebar::Sidebar;
+use crate::sidebar_places::Places;
 use crate::store::VaultStore;
 use crate::sync::{GitSync, Run};
 use crate::task_edit;
 use crate::task_rows::RowActions;
 use crate::terminal::TerminalPane;
 use crate::today::Today;
+use crate::upcoming_page::UpcomingPage;
 use crate::vault_checks::VaultChecks;
 use crate::watcher::FileWatcher;
 use crate::work_lists::{List, WorkList};
@@ -37,6 +40,8 @@ use crate::work_lists::{List, WorkList};
 mod crumbs;
 mod extras;
 mod file_actions;
+mod menus;
+mod pages;
 mod problems;
 mod split;
 mod tab;
@@ -65,6 +70,10 @@ pub struct Window {
     /// Never empty: closing the last tab closes the window instead.
     tabs: Rc<RefCell<Vec<Rc<Tab>>>>,
     sidebar: Rc<Sidebar>,
+    /// Now and Work, above the bookmarks and the tree.
+    places: Rc<Places>,
+    /// The task view Tasks opens: the one shown last in this window.
+    last_view: Rc<Cell<daftar_core::TaskView>>,
     git: Rc<GitSync>,
     terminal: Rc<TerminalPane>,
     notifier: Rc<Notifier>,
@@ -91,6 +100,8 @@ pub struct Window {
     read_only: Rc<Cell<bool>>,
     /// "Read-only", by the vault's name in the sidebar's header.
     read_only_badge: gtk::Label,
+    /// New, at the start of the sidebar's header: its Today's Note follows the vault's period.
+    new_button: adw::SplitButton,
     /// The vault's `.daftar.toml`, followed so the settings it holds apply
     /// when a pull or an edit changes them.
     vault_monitor: Rc<RefCell<Option<gio::FileMonitor>>>,
@@ -98,11 +109,12 @@ pub struct Window {
 
 /// The actions that write a file of the vault, which a read-only vault
 /// turns off.
-const WRITING_ACTIONS: [&str; 24] = [
+const WRITING_ACTIONS: [&str; 26] = [
     "mark-verified",
     "edit",
     "save",
     "new-note",
+    "new-note-from",
     "new-folder",
     "new-task",
     "rename",
@@ -118,11 +130,12 @@ const WRITING_ACTIONS: [&str; 24] = [
     "rename-tag",
     "replace-in-folder",
     "replace-in-vault",
-    "replace-key",
     "postpone",
     "extract",
     "neovide",
     "bookmark",
+    "bookmark-note",
+    "editor",
 ];
 
 #[derive(Clone)]
@@ -199,11 +212,10 @@ impl Window {
             GitSync::new(move |text| toasts.add_toast(crate::toast(text)))
         };
         let go_back =
-            gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Back (Ctrl+[)").action_name("win.back").build();
+            gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text(tooltip("go.back")).action_name("win.back").build();
         let go_forward =
-            gtk::Button::builder().icon_name("go-next-symbolic").tooltip_text("Forward (Ctrl+])").action_name("win.forward").build();
-        let go_home =
-            gtk::Button::builder().icon_name("go-home-symbolic").tooltip_text("Home (Ctrl+Shift+D)").action_name("win.home").build();
+            gtk::Button::builder().icon_name("go-next-symbolic").tooltip_text(tooltip("go.forward")).action_name("win.forward").build();
+        let go_home = gtk::Button::builder().icon_name("go-home-symbolic").tooltip_text(tooltip("go.home")).action_name("win.home").build();
         let terminal = {
             let settings = settings.borrow();
             TerminalPane::new(
@@ -286,9 +298,11 @@ impl Window {
             let git = git.clone();
             settings.borrow_mut().on_vault_written = Some(Rc::new(move || git.edited()));
         }
+        let new_button = menus::new_button();
         let this = Window {
             read_only: Rc::default(),
             read_only_badge: read_only_badge.clone(),
+            new_button: new_button.clone(),
             vault_monitor: Rc::default(),
             window: window.clone(),
             settings,
@@ -298,6 +312,8 @@ impl Window {
             tab_view: tab_view.clone(),
             tabs: Rc::new(RefCell::new(Vec::new())),
             sidebar: sidebar.clone(),
+            places: Places::new(),
+            last_view: Rc::new(Cell::new(daftar_core::TaskView::Ready)),
             git: git.clone(),
             terminal: terminal.clone(),
             notifier: Notifier::new(),
@@ -344,21 +360,19 @@ impl Window {
         let side_header = adw::HeaderBar::new();
         let quick_open = gtk::Button::builder()
             .icon_name("system-search-symbolic")
-            .tooltip_text("Open a Note (Ctrl+P)")
+            .tooltip_text(tooltip("go.quick-open"))
             .action_name("win.quick-open")
             .build();
         side_header.pack_end(&quick_open);
         side_header.pack_start(&git.button);
+        side_header.pack_start(&new_button);
         side_header.pack_start(&read_only_badge);
-        let today_button =
-            gtk::Button::builder().icon_name("x-office-calendar-symbolic").tooltip_text("Today (Ctrl+1)").action_name("win.today").build();
-        side_header.pack_end(&today_button);
-        side_header.pack_end(
-            &gtk::Button::builder().icon_name("emoji-flags-symbolic").tooltip_text("Epics (Ctrl+7)").action_name("win.epics").build(),
-        );
         let side = adw::ToolbarView::new();
         side.add_top_bar(&side_header);
-        side.set_content(Some(&sidebar.widget));
+        let side_content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        side_content.append(&this.places.widget);
+        side_content.append(&sidebar.widget);
+        side.set_content(Some(&side_content));
         split.set_sidebar(Some(&adw::NavigationPage::builder().title("Daftar").child(&side).build()));
 
         // The notes, in tabs.
@@ -370,15 +384,20 @@ impl Window {
         header.pack_start(&history);
         header.pack_start(&go_home);
         header.pack_start(
-            &gtk::Button::builder().icon_name("tab-new-symbolic").tooltip_text("New Tab (Ctrl+T)").action_name("win.new-tab").build(),
+            &gtk::Button::builder().icon_name("tab-new-symbolic").tooltip_text(tooltip("file.new-tab")).action_name("win.new-tab").build(),
         );
-        let edit =
-            gtk::ToggleButton::builder().icon_name("document-edit-symbolic").tooltip_text("Edit (Ctrl+E)").action_name("win.edit").build();
+        header.pack_end(&this.primary_menu());
+        header.pack_end(&menus::note_menu_button());
+        let edit = gtk::ToggleButton::builder()
+            .icon_name("document-edit-symbolic")
+            .tooltip_text(tooltip("note.edit"))
+            .action_name("win.edit")
+            .build();
         header.pack_end(&edit);
         header.pack_end(
             &gtk::ToggleButton::builder()
                 .icon_name("sidebar-show-right-symbolic")
-                .tooltip_text("Inspector (Ctrl+Alt+I)")
+                .tooltip_text(tooltip("view.inspector"))
                 .action_name("win.inspector")
                 .build(),
         );
@@ -418,6 +437,13 @@ impl Window {
             let this = this.clone();
             tab_view.connect_close_page(move |_, page| this.close_page(page));
         }
+        // A tab's context menu: the tab's commands, then the note menu, on that tab.
+        tab_view.set_menu_model(Some(&menus::note_menu(true, extras::has_neovide())));
+        tab_view.connect_setup_menu(|view, page| {
+            if let Some(page) = page {
+                view.set_selected_page(page);
+            }
+        });
         {
             let this = this.clone();
             window.connect_close_request(move |_| {
@@ -529,6 +555,7 @@ impl Window {
                 })
             };
             let rows = self.row_actions();
+            let upcoming = UpcomingPage::new(rows.clone());
             let epics = {
                 let (open, moved) = (self.clone(), self.clone());
                 Epics::new(Rc::new(move |path| open.open(path, None)), Rc::new(move |path, from, to| moved.move_epic(path, from, to)))
@@ -552,13 +579,7 @@ impl Window {
                 .build();
             stack.add_named(&home.widget, Some("empty"));
             stack.add_named(
-                &gtk::Spinner::builder()
-                    .spinning(true)
-                    .width_request(32)
-                    .height_request(32)
-                    .halign(gtk::Align::Center)
-                    .valign(gtk::Align::Center)
-                    .build(),
+                &adw::Spinner::builder().width_request(32).height_request(32).halign(gtk::Align::Center).valign(gtk::Align::Center).build(),
                 Some("loading"),
             );
             // The reader, under the one line a deprecated or stale concept has.
@@ -569,6 +590,7 @@ impl Window {
             reading.append(&reader.page);
             stack.add_named(&reading, Some("reader"));
             stack.add_named(&today.widget, Some("today"));
+            stack.add_named(&upcoming.widget, Some("upcoming"));
             stack.add_named(&ready.widget, Some(List::Ready.page()));
             stack.add_named(&waiting.widget, Some(List::Waiting.page()));
             stack.add_named(&board.widget, Some("board"));
@@ -583,6 +605,7 @@ impl Window {
                 epic_panel,
                 editor,
                 today,
+                upcoming,
                 board,
                 epics,
                 ready,
@@ -627,6 +650,8 @@ impl Window {
                     && this.is_chosen(&tab)
                 {
                     this.update_history();
+                    this.select_place(&tab);
+                    this.refresh_note_actions();
                 }
             });
         }
@@ -762,6 +787,8 @@ impl Window {
         }
         self.update_history();
         self.refresh_inspector();
+        self.select_place(&tab);
+        self.refresh_note_actions();
     }
 
     /// A tab's close button, Ctrl+W or a middle click: the editor saves
@@ -834,17 +861,9 @@ impl Window {
         }
     }
 
+    /// No vault chosen yet: the empty state of the first run, whose Open Vault… picks one.
     fn choose_page(&self) -> adw::StatusPage {
-        let button =
-            gtk::Button::builder().label("Open Vault…").halign(gtk::Align::Center).css_classes(["pill", "suggested-action"]).build();
-        let this = self.clone();
-        button.connect_clicked(move |_| this.choose_vault());
-        adw::StatusPage::builder()
-            .icon_name("folder-open-symbolic")
-            .title("Open a Vault")
-            .description("The folder of an Obsidian vault. Daftar keeps it in ~/.config/daftar/config.toml.")
-            .child(&button)
-            .build()
+        crate::empty_state::empty_state(&daftar_core::EmptyStates::first_run(true), false, None)
     }
 
     fn choose_vault(&self) {
@@ -930,6 +949,8 @@ impl Window {
             *this.store.borrow_mut() = Some(store.clone());
             this.after_load(&store);
             this.refresh_updated();
+            this.refresh_places();
+            this.new_button.set_menu_model(Some(&menus::new_menu(store.periodic.period)));
             this.plan_notifications();
             let name = folder.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
             if let Some(page) = this.split.sidebar() {
@@ -950,21 +971,24 @@ impl Window {
                 this.show_home(&tab);
             }
             this.refresh_inspector();
-            // `daftar://open?path=epics` opens the Epics board.
-            let open = match open.as_deref().map(launched) {
-                Some(Launch::Epics) => {
-                    this.show_epics();
+            // `daftar://open?path=upcoming` opens Upcoming, as each place's id does.
+            let (open, link) = match open.as_deref().map(launched) {
+                Some(Launch::Place(place)) => {
+                    this.go_to(place);
                     return;
                 }
-                Some(Launch::Note(path)) => Some(path),
-                None => None,
+                Some(Launch::Note(path, link)) => (Some(path), link),
+                None => (None, false),
             };
             // A path in the vault, or a name as a link names it: `Inbox`.
-            let open = open.and_then(|p| {
+            let found = open.as_ref().and_then(|p| {
                 let index = store.index();
-                if index.files.contains(&p) { Some(p) } else { index.resolve(&p, "") }
+                if index.files.contains(p) { Some(p.clone()) } else { index.resolve(p, "") }
             });
-            match open {
+            if link && found.is_none() {
+                this.notice(&format!("No place is called “{}”.", open.as_deref().unwrap_or_default()));
+            }
+            match found {
                 Some(path) => this.open(&path, None),
                 // The tabs the last window had, when this is the only one.
                 None if change || this.window.application().is_some_and(|app| app.windows().len() == 1) => this.restore_tabs(&store),
@@ -1142,6 +1166,7 @@ impl Window {
         if let Some(action) = self.window.lookup_action("edit").and_downcast::<gio::SimpleAction>() {
             action.set_state(&on.to_variant());
         }
+        self.refresh_note_actions();
         if on {
             self.set_subtitle(&self.tab(), "Editing");
         }
@@ -1156,12 +1181,12 @@ impl Window {
         let tab = self.tab();
         tab.today.show(&store, &self.scratchpad_folder());
         *tab.crumb.borrow_mut() = None;
-        self.set_titles(&tab, "Today", "");
+        self.set_place_titles(&tab, "Today");
         tab.stack.set_visible_child_name("today");
         self.split.set_show_content(true);
     }
 
-    /// Ctrl+2: the task board, drawn from the index as it is now.
+    /// Ctrl+8: the task board, drawn from the index as it is now.
     fn show_board(&self) {
         let Some(store) = self.store.borrow().clone() else { return };
         if !self.leave_editor() {
@@ -1170,7 +1195,8 @@ impl Window {
         let tab = self.tab();
         tab.board.show(store);
         *tab.crumb.borrow_mut() = None;
-        self.set_titles(&tab, "Board", "");
+        self.set_place_titles(&tab, "Board");
+        self.last_view.set(daftar_core::TaskView::Board);
         tab.stack.set_visible_child_name("board");
         self.split.set_show_content(true);
     }
@@ -1187,7 +1213,11 @@ impl Window {
             List::Waiting => tab.waiting.show(&store),
         }
         *tab.crumb.borrow_mut() = None;
-        self.set_titles(&tab, list.title(), "");
+        self.set_place_titles(&tab, list.title());
+        self.last_view.set(match list {
+            List::Ready => daftar_core::TaskView::Ready,
+            List::Waiting => daftar_core::TaskView::Waiting,
+        });
         tab.stack.set_visible_child_name(list.page());
         self.split.set_show_content(true);
     }
@@ -1201,7 +1231,8 @@ impl Window {
         let tab = self.tab();
         tab.epics.show(store);
         *tab.crumb.borrow_mut() = None;
-        self.set_titles(&tab, "Epics", "");
+        self.set_place_titles(&tab, "Epics");
+        self.last_view.set(daftar_core::TaskView::Epics);
         tab.stack.set_visible_child_name("epics");
         self.split.set_show_content(true);
     }
@@ -1315,8 +1346,10 @@ impl Window {
     /// The page on screen drawn again after the app wrote a task.
     fn redraw_page(&self) {
         let tab = self.tab();
+        self.refresh_places();
         match tab.showing().as_deref() {
             Some("today") => self.show_today(),
+            Some("upcoming") => self.show_upcoming(),
             Some("board") => self.show_board(),
             Some("epics") => self.show_epics(),
             Some("ready") => self.show_work_list(List::Ready),
@@ -1458,8 +1491,14 @@ impl Window {
             Some(note) => format!("{word}: {} ({keys})", Vault::title(note)),
             None => format!("No {} note", word.to_lowercase().replace("previous", "earlier").replace("next", "later")),
         };
-        nav.previous.set_tooltip_text(Some(&tip(&earlier, "Previous", "Ctrl+Alt+Left")));
-        nav.next.set_tooltip_text(Some(&tip(&later, "Next", "Ctrl+Alt+Right")));
+        let key = |id: &str| {
+            crate::command_table::command(id)
+                .keys(daftar_core::settings::Platform::Linux)
+                .first()
+                .map_or_default(|k| crate::command_table::key_label(k))
+        };
+        nav.previous.set_tooltip_text(Some(&tip(&earlier, "Previous", &key("go.previous-period"))));
+        nav.next.set_tooltip_text(Some(&tip(&later, "Next", &key("go.next-period"))));
         for (name, found) in [("periodic-previous", &earlier), ("periodic-next", &later)] {
             if let Some(action) = self.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
                 action.set_enabled(found.is_some());
@@ -1658,6 +1697,18 @@ impl Window {
                 action.set_enabled(!on);
             }
         }
+        self.refresh_periodic_action();
+        self.refresh_note_actions();
+    }
+
+    /// Today's Note in a read-only vault opens the note when it is there
+    /// and is off when it would have to be made (redesign.md 10.1).
+    fn refresh_periodic_action(&self) {
+        let Some(store) = self.store.borrow().clone() else { return };
+        let exists = store.index().files.contains(&store.periodic.path_for(daftar_core::Day::today()));
+        if let Some(action) = self.window.lookup_action("periodic").and_downcast::<gio::SimpleAction>() {
+            action.set_enabled(opens_periodic(self.read_only.get(), exists));
+        }
     }
 
     /// Make This Vault Read-only: `daftar.readonly` in the clone's config.
@@ -1758,6 +1809,8 @@ impl Window {
         store.refresh(&changed.iter().cloned().collect::<Vec<_>>());
         self.checks.changed(&changed);
         self.refresh_updated();
+        self.refresh_places();
+        self.refresh_periodic_action();
         self.git.refresh();
         self.plan_notifications();
         self.refresh_inspector();
@@ -1783,6 +1836,7 @@ impl Window {
     fn follow_disk(&self, tab: &Rc<Tab>, store: &Rc<VaultStore>, changed: &BTreeSet<String>) {
         match tab.showing().as_deref() {
             Some("today") => tab.today.show(store, &self.scratchpad_folder()),
+            Some("upcoming") => tab.upcoming.show(store),
             Some("board") => tab.board.show(store.clone()),
             Some("epics") => tab.epics.show(store.clone()),
             Some("ready") => tab.ready.show(store),
@@ -1834,78 +1888,90 @@ impl Window {
         }
     }
 
-    /// Ctrl+Shift+P: every command of the window, by name.
+    /// Ctrl+Shift+P: every command of the table this window has now, by
+    /// name and alias, and one Switch to Vault for each other vault.
     fn commands(&self) {
-        let command = |title, group, action, keys| palette::Command { title, group, action, keys };
-        let mut commands = vec![
-            command("Quick Open", "Go", "win.quick-open", "Ctrl+P"),
-            command("Search the Notes", "Go", "win.search", "Ctrl+Shift+F"),
-            command("Today", "Go", "win.today", "Ctrl+1"),
-            command("Task Board", "Go", "win.board", "Ctrl+2"),
-            command("Ready", "Go", "win.ready", "Ctrl+5"),
-            command("Waiting", "Go", "win.waiting", "Ctrl+6"),
-            command("Epics", "Go", "win.epics", "Ctrl+7"),
-            command("Home", "Go", "win.home", "Ctrl+Shift+D"),
-            command("Back", "Go", "win.back", "Ctrl+["),
-            command("Forward", "Go", "win.forward", "Ctrl+]"),
-            command("New Tab", "Tab", "win.new-tab", "Ctrl+T"),
-            command("Close Tab", "Tab", "win.close-tab", "Ctrl+W"),
-            command("Split Right or Close the Split", "View", "win.split", "Ctrl+\\"),
-            command("Focus the Other Pane", "View", "win.other-pane", "Ctrl+Alt+\\"),
-            command("Edit or Read the Note", "Note", "win.edit", "Ctrl+E"),
-            command("Show the Graph", "View", "win.graph", "Ctrl+Alt+G"),
-            command("Show or Hide the Inspector", "View", "win.inspector", "Ctrl+Alt+I"),
-            command("New Note", "File", "win.new-note::", "Ctrl+N"),
-            command("New Folder", "File", "win.new-folder::", "Ctrl+Shift+N"),
-            command("Rename", "File", "win.rename::", "F2"),
-            command("Extract Selection to New Note", "Note", "win.extract", "Ctrl+Alt+X"),
-            command("Move to…", "File", "win.move::", ""),
-            command("Move to Trash", "File", "win.trash::", ""),
-            command("Bookmark or Remove the Bookmark", "File", "win.bookmark::", "Ctrl+D"),
-            command("Show or Hide the Terminal", "View", "win.terminal", "Ctrl+`"),
-            command("Find in the Note", "Note", "win.find", "Ctrl+F"),
-            command("Bigger Text", "View", "win.bigger-text", "Ctrl+="),
-            command("Smaller Text", "View", "win.smaller-text", "Ctrl+-"),
-            command("Actual Size", "View", "win.actual-size", "Ctrl+0"),
-            // It changes `editor.focus`, so it has the state in its name and no key.
-            command(
-                if self.settings.borrow().focus() { "Turn Off Focus Mode" } else { "Turn On Focus Mode" },
-                "View",
-                "win.focus-mode",
-                "",
-            ),
-            command("Switch Vault…", "File", "win.switch-vault", ""),
-            command("Open Vault…", "File", "win.open-vault", "Ctrl+Shift+O"),
-            command("Forget Vault…", "File", "win.forget-vault", ""),
-        ];
-        commands.extend(self.vault_tool_commands());
-        if self.git.button.is_visible() {
-            commands.push(command("Sync Now", "Git", "win.sync", "Ctrl+Shift+S"));
-            commands.push(command("Pull", "Git", "win.pull", ""));
+        let Some(app) = self.window.application() else { return };
+        let period = self.store.borrow().as_ref().map_or(daftar_core::Period::Day, |store| store.periodic.period);
+        let table = crate::command_table::table();
+        let mut commands: Vec<palette::Command> = table
+            .wired(daftar_core::settings::Platform::Linux)
+            .into_iter()
+            .filter(|id| self.offers(id))
+            .filter_map(|id| {
+                let action = crate::command_table::action_of(id)?;
+                let row = table.get(id)?;
+                Some(palette::Command {
+                    id: id.to_string(),
+                    title: crate::command_table::title(id, period),
+                    group: row.group.clone(),
+                    action: action.to_string(),
+                    keys: crate::command_table::keys_of(&app, action),
+                    aliases: row.aliases.clone(),
+                    on: row.toggle.then(|| self.is_on(id)),
+                })
+            })
+            .collect();
+        let home = glib::home_dir();
+        for entry in self.settings.borrow().vaults(&home).entries().into_iter().filter(|entry| !entry.in_use && !entry.is_missing()) {
+            commands.push(palette::Command {
+                id: format!("file.switch-vault:{}", entry.path.display()),
+                title: format!("Switch to Vault: {}", entry.name),
+                group: "File".into(),
+                action: format!("win.switch-to::{}", entry.path.display()),
+                aliases: vec!["vault".into()],
+                ..palette::Command::default()
+            });
         }
-        commands.extend(self.extra_commands());
-        commands.push(command("New Window", "App", "app.new-window", "Ctrl+Alt+N"));
-        commands.push(command("Settings", "App", "win.preferences", "Ctrl+,"));
-        commands.push(command("Quit", "App", "app.quit", "Ctrl+Q"));
         let (window, recent) = (self.window.clone(), self.recent_commands.clone());
         let used = recent.borrow().clone();
-        palette::present_commands(&self.window, commands, used, move |action| {
+        palette::present_commands(&self.window, commands, used, move |command| {
             {
                 let mut recent = recent.borrow_mut();
-                recent.retain(|other| other != action);
-                recent.insert(0, action.to_string());
+                recent.retain(|other| *other != command.id);
+                recent.insert(0, command.id.clone());
                 recent.truncate(8);
             }
             // `win.rename::` is an action with an empty string target: the note on screen.
-            match action.strip_suffix("::") {
-                Some(name) => {
-                    let _ = WidgetExt::activate_action(&window, name, Some(&"".to_variant()));
+            match command.action.split_once("::") {
+                Some((name, target)) => {
+                    let _ = WidgetExt::activate_action(&window, name, Some(&target.to_variant()));
                 }
                 None => {
-                    let _ = WidgetExt::activate_action(&window, action, None);
+                    let _ = WidgetExt::activate_action(&window, &command.action, None);
                 }
             }
         });
+    }
+
+    /// Whether the palette offers [id] now: a command that needs git, a
+    /// stopped sync or Neovide is there only with it.
+    fn offers(&self, id: &str) -> bool {
+        match id {
+            "file.sync" | "file.pull" | "note.history" => self.git.button.is_visible(),
+            "file.conflicts" => self.git.is_rebasing(),
+            "note.open-neovide" => extras::has_neovide(),
+            _ => true,
+        }
+    }
+
+    /// A toggle's state, for the palette's "On" or "Off".
+    fn is_on(&self, id: &str) -> bool {
+        let state = |name: &str| {
+            self.window.lookup_action(name).and_then(|action| action.state()).and_then(|state| state.get::<bool>()).unwrap_or(false)
+        };
+        match id {
+            "note.edit" => self.tab().editing(),
+            "note.bookmark" => state("bookmark-note"),
+            "edit.read-aloud" => crate::read_aloud::is_speaking(),
+            "view.inspector" => state("inspector"),
+            "view.terminal" => self.terminal.widget.is_visible(),
+            "view.problems" => self.problems.is_open(),
+            "view.split" => self.panes_of(&self.tab().group).len() > 1,
+            "view.hidden-files" => self.hidden_settings().1,
+            "view.focus-mode" => self.settings.borrow().focus(),
+            _ => false,
+        }
     }
 
     fn graph(&self) {
@@ -2039,6 +2105,7 @@ impl Window {
     }
 
     fn add_actions(&self) {
+        self.add_menu_actions();
         self.add_file_actions();
         self.add_vault_tools();
         self.add_extra_actions();
@@ -2231,6 +2298,13 @@ fn apply_theme(theme: &str) {
     adw::StyleManager::default().set_color_scheme(scheme);
 }
 
+/// Whether Today's Note is on (redesign.md 10.1): in a read-only vault it
+/// opens the note when it [exists] and is off when it would be made. New
+/// Note, New Task and New Folder are among `WRITING_ACTIONS`.
+fn opens_periodic(read_only: bool, exists: bool) -> bool {
+    !read_only || exists
+}
+
 /// The words of a note's text, its properties left out.
 fn words_of(text: &str) -> usize {
     let body = text.strip_prefix("---\n").and_then(|rest| rest.find("\n---").map(|end| &rest[end + 4..])).unwrap_or(text);
@@ -2269,21 +2343,26 @@ fn latin_shortcut_key(key: gtk::gdk::Key, keycode: u32, state: gtk::gdk::Modifie
 /// What a launch's argument opens.
 #[derive(Debug, PartialEq, Eq)]
 enum Launch {
-    Epics,
-    /// A path in the vault, or a note's name.
-    Note(String),
+    /// A place by its id (`docs/specs/redesign.md`, section 3.7).
+    Place(Destination),
+    /// A path in the vault, or a note's name; with `true` when a
+    /// `daftar://` link named it, which says so when it names nothing.
+    Note(String, bool),
 }
 
 /// What [argument] opens: a note by its path or name, or the Mac's
-/// `daftar://open?path=…` link, whose `epics` is the Epics board.
+/// `daftar://open?path=…` link, whose path is a place's id or a note.
 fn launched(argument: &str) -> Launch {
-    let Some(query) = argument.strip_prefix("daftar://open?") else { return Launch::Note(argument.to_string()) };
+    let Some(query) = argument.strip_prefix("daftar://open?") else { return Launch::Note(argument.to_string(), false) };
     let path = query
         .split('&')
         .find_map(|pair| pair.strip_prefix("path="))
         .and_then(|value| glib::Uri::unescape_string(&value.replace('+', " "), None::<&str>))
         .map_or_else(String::new, String::from);
-    if path == "epics" { Launch::Epics } else { Launch::Note(path) }
+    match Destination::parse(&path) {
+        Ok(place) => Launch::Place(place),
+        Err(_) => Launch::Note(path, true),
+    }
 }
 
 #[cfg(test)]
@@ -2291,11 +2370,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_launch_opens_a_note_or_the_epics_board() {
-        assert_eq!(launched("daftar://open?path=epics"), Launch::Epics);
-        assert_eq!(launched("daftar://open?path=Notes%2FIn%20box.md"), Launch::Note("Notes/In box.md".into()));
-        assert_eq!(launched("Notes/Inbox.md"), Launch::Note("Notes/Inbox.md".into()));
-        assert_eq!(launched("epics"), Launch::Note("epics".into()));
+    fn a_launch_opens_a_note_or_a_place() {
+        assert_eq!(launched("daftar://open?path=epics"), Launch::Place(Destination::View(daftar_core::TaskView::Epics)));
+        assert_eq!(launched("daftar://open?path=upcoming"), Launch::Place(Destination::Upcoming));
+        assert_eq!(launched("daftar://open?path=jobs"), Launch::Place(Destination::JobSearch));
+        assert_eq!(launched("daftar://open?path=drill"), Launch::Place(Destination::ReviewCards));
+        assert_eq!(launched("daftar://open?path=Notes%2FIn%20box.md"), Launch::Note("Notes/In box.md".into(), true));
+        assert_eq!(launched("daftar://open?path=nope"), Launch::Note("nope".into(), true));
+        assert_eq!(launched("Notes/Inbox.md"), Launch::Note("Notes/Inbox.md".into(), false));
+        assert_eq!(launched("epics"), Launch::Note("epics".into(), false));
+    }
+
+    #[test]
+    fn a_read_only_vault_creates_nothing() {
+        assert!(opens_periodic(true, true));
+        assert!(!opens_periodic(true, false));
+        assert!(opens_periodic(false, false));
+        for name in ["new-note", "new-note-from", "new-task", "new-folder"] {
+            assert!(WRITING_ACTIONS.contains(&name), "{name}");
+        }
     }
 
     #[test]

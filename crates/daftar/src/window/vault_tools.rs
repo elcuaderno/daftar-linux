@@ -1,6 +1,6 @@
-//! The window's commands from the Mac's 0.4.0: the periodic notes (Ctrl+3,
-//! and Ctrl+Alt+Left and Right through them), sorting a note's tasks,
-//! renaming a tag, Find and Replace in the Vault (Ctrl+Shift+H), Postpone,
+//! The window's commands from the Mac's 0.4.0: the periodic notes (Ctrl+L,
+//! and Alt+Page Up and Down through them), sorting a note's tasks,
+//! renaming a tag, Find and Replace in the Vault (Ctrl+Alt+F), Postpone,
 //! and the notes updated since they were read.
 
 use adw::prelude::*;
@@ -94,19 +94,6 @@ impl Window {
         let this = self.clone();
         replace.connect_activate(move |_, _| this.replace_in_vault(""));
         self.window.add_action(&replace);
-        // Ctrl+Shift+H: the editor's highlight while it is open, as on the
-        // Mac, where the text view takes the key first; else Replace in Vault.
-        let replace_key = gio::SimpleAction::new("replace-key", None);
-        let this = self.clone();
-        replace_key.connect_activate(move |_, _| {
-            let tab = this.tab();
-            if tab.editing() {
-                tab.editor.highlight();
-            } else {
-                this.replace_in_vault("");
-            }
-        });
-        self.window.add_action(&replace_key);
         // `path`, a tab, the line from 0, a tab and the amount's name.
         let postpone = gio::SimpleAction::new("postpone", Some(glib::VariantTy::STRING));
         let this = self.clone();
@@ -130,34 +117,7 @@ impl Window {
         self.window.add_action(&mark_read);
     }
 
-    /// The commands of this file, for the command palette.
-    pub(super) fn vault_tool_commands(&self) -> Vec<crate::palette::Command> {
-        let command = |title, group, action, keys| crate::palette::Command { title, group, action, keys };
-        let Some(store) = self.store.borrow().clone() else { return vec![] };
-        let period = store.periodic.period;
-        let (previous, next) = match period {
-            daftar_core::Period::Day => ("Previous Day's Note", "Next Day's Note"),
-            daftar_core::Period::Week => ("Previous Week's Note", "Next Week's Note"),
-            daftar_core::Period::Month => ("Previous Month's Note", "Next Month's Note"),
-            daftar_core::Period::Quarter => ("Previous Quarter's Note", "Next Quarter's Note"),
-            daftar_core::Period::Year => ("Previous Year's Note", "Next Year's Note"),
-        };
-        vec![
-            command(period.current(), "Go", "win.periodic", "Ctrl+3"),
-            command("Today's Scratchpad", "File", "win.scratchpad", "Ctrl+Alt+S"),
-            command(previous, "Go", "win.periodic-previous", "Ctrl+Alt+Left"),
-            command(next, "Go", "win.periodic-next", "Ctrl+Alt+Right"),
-            command("New Task…", "File", "win.new-task", "Ctrl+Alt+T"),
-            command("Sort Tasks (Done First)", "Note", "win.sort-tasks", ""),
-            command("Mark as Verified", "Note", "win.mark-verified", ""),
-            command("Sort Headings Under This", "Note", "win.sort-headings::", ""),
-            command("Rename a Tag…", "Edit", "win.rename-tag::", ""),
-            command("Find and Replace in the Vault", "Edit", "win.replace-in-vault", "Ctrl+Shift+H"),
-            command("Mark All as Read", "Go", "win.mark-read::", ""),
-        ]
-    }
-
-    /// Ctrl+3: the periodic note of today's period, made from the Daily
+    /// Ctrl+L: the periodic note of today's period, made from the Daily
     /// notes plugin's template when it is not there yet.
     fn open_periodic(&self) {
         let Some(store) = self.store.borrow().clone() else { return };
@@ -170,8 +130,8 @@ impl Window {
         }
     }
 
-    /// Ctrl+Alt+S: today's scratch note, made when it is not there yet, in
-    /// the editor.
+    /// Open Scratchpad: today's scratch note, made when it is not there
+    /// yet, in the editor.
     fn open_scratchpad(&self) {
         let Some(store) = self.store.borrow().clone() else { return };
         let folder = self.scratchpad_folder();
@@ -221,7 +181,7 @@ impl Window {
         }
     }
 
-    /// Ctrl+Alt+T, New Task: the task form for the note on screen, in the
+    /// Ctrl+Shift+N, New Task: the task form for the note on screen, in the
     /// section the cursor (with no editor, the reading place) is in; with no
     /// note, for today's scratchpad when it is there. The editor saves before
     /// the write, which reads the file again; the note on screen then shows it.

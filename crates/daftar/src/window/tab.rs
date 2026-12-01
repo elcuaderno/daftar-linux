@@ -1,6 +1,6 @@
 //! One tab of a window, as each of the Mac's window tabs has: one note
 //! pane, or two side by side after Split Right (the Mac's `NotePane`s).
-//! Each pane has its own reader, editor, Today, Ready, Waiting, board, Epics
+//! Each pane has its own reader, editor, Today, Upcoming, Ready, Waiting, board, Epics
 //! board and home page, its history and its title; the commands act on the
 //! tab's focused pane. The sidebar, git, the inspector and the terminal are
 //! the window's.
@@ -17,6 +17,7 @@ use crate::epics::Epics;
 use crate::home::HomePage;
 use crate::reader::Reader;
 use crate::today::Today;
+use crate::upcoming_page::UpcomingPage;
 use crate::work_lists::WorkList;
 
 /// A tab of the bar: its panes side by side in [paned], the bar's page
@@ -55,7 +56,7 @@ impl Group {
 /// A note pane: one side of a tab.
 pub(crate) struct Tab {
     /// The pane's pages: `empty` (home), `loading`, `reader`, `today`,
-    /// `ready`, `waiting`, `board`, `epics`, `editor` and `choose`.
+    /// `upcoming`, `ready`, `waiting`, `board`, `epics`, `editor` and `choose`.
     pub stack: gtk::Stack,
     pub reader: Reader,
     /// The one line above a deprecated or stale concept's text, and
@@ -67,6 +68,7 @@ pub(crate) struct Tab {
     pub epic_panel: EpicPanel,
     pub editor: Rc<Editor>,
     pub today: Rc<Today>,
+    pub upcoming: Rc<UpcomingPage>,
     pub board: Rc<Board>,
     pub epics: Rc<Epics>,
     pub ready: Rc<WorkList>,

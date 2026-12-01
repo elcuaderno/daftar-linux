@@ -3,7 +3,7 @@
 //! read from the file when the dialog opens and again before it is written,
 //! and the save is refused when it changed meanwhile. The Mac's
 //! `TaskEditSheet`. With `present_new` it makes a task instead (New Task,
-//! Ctrl+Alt+T): the same form, with the note and the section it goes in,
+//! Ctrl+Shift+N): the same form, with the note and the section it goes in,
 //! today as its created date, and ⏳ `tasks.default_scheduled` days on.
 
 use std::cell::RefCell;

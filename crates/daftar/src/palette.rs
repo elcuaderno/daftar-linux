@@ -28,12 +28,64 @@ struct Row {
     subtitle: String,
 }
 
-/// A command of the palette: the window action it runs, as `win.sync`.
+/// A command of the palette: its id in the command table, the action it
+/// runs (`win.sync`), how it shows, and the words it is found by.
+#[derive(Debug, Clone, Default)]
 pub struct Command {
-    pub title: &'static str,
-    pub group: &'static str,
-    pub action: &'static str,
-    pub keys: &'static str,
+    pub id: String,
+    pub title: String,
+    pub group: String,
+    pub action: String,
+    /// Its first key, as a person reads it; empty with none.
+    pub keys: String,
+    pub aliases: Vec<String>,
+    /// A toggle's state: the row says "On" or "Off"; `None` for any other command.
+    pub on: Option<bool>,
+}
+
+/// Words a query may carry that name nothing.
+const SMALL_WORDS: [&str; 5] = ["the", "a", "an", "of", "to"];
+
+/// How well [command] answers [query]: its title first, then its aliases,
+/// then every word of the query starting a word of either. `None` when it
+/// does not; the title's match is the positions to mark.
+fn command_match(query: &str, command: &Command) -> Option<(i64, Vec<usize>)> {
+    if let Some(hit) = Fuzzy::matches(query, &command.title) {
+        return Some((hit.score, hit.positions));
+    }
+    if let Some(score) = command.aliases.iter().filter_map(|alias| Fuzzy::matches(query, alias)).map(|hit| hit.score).max() {
+        return Some((score - 2, vec![]));
+    }
+    let fold = |text: &str| daftar_core::text::slugs::search(text);
+    let known: Vec<String> = std::iter::once(command.title.as_str())
+        .chain(command.aliases.iter().map(String::as_str))
+        .flat_map(|text| fold(text).split_whitespace().map(String::from).collect::<Vec<_>>())
+        .collect();
+    let words: Vec<String> = fold(query).split_whitespace().filter(|w| !SMALL_WORDS.contains(w)).map(String::from).collect();
+    (!words.is_empty() && words.iter().all(|word| known.iter().any(|k| k.starts_with(word.as_str())))).then_some((0, vec![]))
+}
+
+/// The commands [query] finds, the best first, as indexes into [commands]:
+/// with nothing typed, the [recent] ones (by id, the last run first) come
+/// first; a recent one ranks a little higher.
+pub fn rank_commands(query: &str, commands: &[Command], recent: &[String]) -> Vec<usize> {
+    let mut found: Vec<(i64, usize)> = commands
+        .iter()
+        .enumerate()
+        .filter_map(|(at, command)| {
+            let (score, _) = command_match(query, command)?;
+            let used = recent.iter().position(|id| *id == command.id);
+            let score = match used {
+                Some(order) if query.trim().is_empty() => i64::MAX - order as i64,
+                Some(_) => score + 3,
+                None => score,
+            };
+            Some((score, at))
+        })
+        .collect();
+    // The best match first; with no query, the palette's own order.
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    found.into_iter().map(|(_, at)| at).collect()
 }
 
 const LIMIT: usize = 50;
@@ -120,49 +172,59 @@ pub fn present(
                 .collect(),
         }
     };
-    show(parent, placeholder, query, find, on_open);
+    // A search that finds no note offers a new one by that name.
+    let empty = move |query: &str| (mode == Mode::Text && !query.trim().is_empty()).then(|| daftar_core::EmptyStates::search(query, false));
+    show(parent, placeholder, query, find, empty, on_open);
 }
 
 /// The command palette: [commands] ranked by how well their names match,
-/// as the Mac ranks them: with nothing typed, the [recent] ones (actions,
-/// the last run first) come first; a recent one ranks a little higher.
-pub fn present_commands(parent: &impl IsA<gtk::Widget>, commands: Vec<Command>, recent: Vec<String>, on_run: impl Fn(&str) + 'static) {
-    let find = move |query: &str| -> Vec<Row> {
-        let mut found: Vec<(i64, usize, Row)> = commands
-            .iter()
-            .enumerate()
-            .filter_map(|(at, command)| {
-                let hit = Fuzzy::matches(query, command.title)?;
-                let used = recent.iter().position(|action| action == command.action);
-                let positions = hit.positions.iter().copied().collect();
-                let group = if used.is_some() { "Recent" } else { command.group };
-                let subtitle = if command.keys.is_empty() { group.to_string() } else { format!("{group} · {}", command.keys) };
-                let row = Row {
-                    title: marked(command.title, &positions),
-                    subtitle: glib::markup_escape_text(&subtitle).into(),
-                    path: command.action.to_string(),
-                };
-                let score = match used {
-                    Some(order) if query.trim().is_empty() => i64::MAX - order as i64,
-                    Some(_) => hit.score + 3,
-                    None => hit.score,
-                };
-                Some((score, at, row))
-            })
-            .collect();
-        // The best match first; with no query, the palette's own order.
-        found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        found.into_iter().map(|(_, _, row)| row).collect()
+/// as the Mac ranks them. [on_run] gets the command picked.
+pub fn present_commands(parent: &impl IsA<gtk::Widget>, commands: Vec<Command>, recent: Vec<String>, on_run: impl Fn(&Command) + 'static) {
+    let commands = Rc::new(commands);
+    let find = {
+        let commands = commands.clone();
+        move |query: &str| -> Vec<Row> {
+            rank_commands(query, &commands, &recent)
+                .into_iter()
+                .map(|at| {
+                    let command = &commands[at];
+                    let positions = command_match(query, command).map_or_default(|(_, p)| p).into_iter().collect();
+                    let group = if recent.contains(&command.id) { "Recent" } else { command.group.as_str() };
+                    let mut subtitle = if command.keys.is_empty() { group.to_string() } else { format!("{group} · {}", command.keys) };
+                    if let Some(on) = command.on {
+                        subtitle.push_str(if on { " · On" } else { " · Off" });
+                    }
+                    Row {
+                        title: marked(&command.title, &positions),
+                        subtitle: glib::markup_escape_text(&subtitle).into(),
+                        path: at.to_string(),
+                    }
+                })
+                .collect()
+        }
     };
-    show(parent, "Run a command", "", find, on_run);
+    show(
+        parent,
+        "Run a command",
+        "",
+        find,
+        |_| None,
+        move |at| {
+            if let Some(command) = at.parse::<usize>().ok().and_then(|at| commands.get(at)) {
+                on_run(command);
+            }
+        },
+    );
 }
 
-/// The dialog: a field, and the rows [find] gives for what is typed in it.
+/// The dialog: a field, and the rows [find] gives for what is typed in it;
+/// with none, the empty state [empty] gives for it, if any.
 fn show(
     parent: &impl IsA<gtk::Widget>,
     placeholder: &str,
     query: &str,
     find: impl Fn(&str) -> Vec<Row> + 'static,
+    empty: impl Fn(&str) -> Option<daftar_core::EmptyState> + 'static,
     on_open: impl Fn(&str) + 'static,
 ) {
     let entry = gtk::SearchEntry::builder().placeholder_text(placeholder).hexpand(true).build();
@@ -176,13 +238,17 @@ fn show(
         .margin_start(12)
         .margin_end(12)
         .build();
+    let nothing = adw::Bin::new();
+    let results = gtk::Stack::builder().vexpand(true).build();
+    results.add_named(&scroller, Some("rows"));
+    results.add_named(&nothing, Some("empty"));
     content.append(&entry);
-    content.append(&scroller);
+    content.append(&results);
     let dialog = adw::Dialog::builder().content_width(640).content_height(460).child(&content).title(placeholder).build();
 
     let rows: Rc<RefCell<Vec<Row>>> = Rc::new(RefCell::new(Vec::new()));
     let fill = {
-        let (list, rows) = (list.clone(), rows.clone());
+        let (list, rows, dialog) = (list.clone(), rows.clone(), dialog.clone());
         move |query: &str| {
             let found = find(query);
             list.remove_all();
@@ -204,6 +270,21 @@ fn show(
                 list.append(&lines);
             }
             list.select_row(list.row_at_index(0).as_ref());
+            match empty(query).filter(|_| found.is_empty()) {
+                Some(state) => {
+                    let status = crate::empty_state::empty_state(&state, true, None);
+                    // Its button acts on the window: the dialog makes way for it.
+                    if let Some(button) = status.child().and_downcast::<gtk::Button>() {
+                        let dialog = dialog.clone();
+                        button.connect_clicked(move |_| {
+                            dialog.close();
+                        });
+                    }
+                    nothing.set_child(Some(&status));
+                    results.set_visible_child_name("empty");
+                }
+                None => results.set_visible_child_name("rows"),
+            }
             *rows.borrow_mut() = found;
         }
     };
@@ -314,6 +395,48 @@ fn snippet(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn table_commands() -> Vec<Command> {
+        let table = crate::command_table::table();
+        table
+            .wired(daftar_core::settings::Platform::Linux)
+            .into_iter()
+            .map(|id| {
+                let row = table.get(id).unwrap();
+                Command {
+                    id: id.to_string(),
+                    title: crate::command_table::title(id, daftar_core::Period::Day),
+                    group: row.group.clone(),
+                    action: crate::command_table::action_of(id).unwrap().to_string(),
+                    aliases: row.aliases.clone(),
+                    on: row.toggle.then_some(false),
+                    ..Command::default()
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_palette_finds_by_title_and_alias() {
+        let commands = table_commands();
+        let first = |query: &str, n: usize| -> Vec<String> {
+            rank_commands(query, &commands, &[]).into_iter().take(n).map(|at| commands[at].id.clone()).collect()
+        };
+        assert_eq!(first("sync", 1), ["file.sync"]);
+        assert_eq!(first("pull", 2), ["file.pull", "file.sync"]);
+        assert_eq!(first("bigger text", 1), ["view.zoom-in"]);
+        assert_eq!(first("show the graph", 1), ["note.graph"]);
+        let mut titles: Vec<&str> = commands.iter().map(|c| c.title.as_str()).collect();
+        titles.sort_unstable();
+        let count = titles.len();
+        titles.dedup();
+        assert_eq!(titles.len(), count, "two rows have one title");
+        // A toggle's title is the same on and off; its row says which.
+        let edit = commands.iter().find(|c| c.id == "note.edit").unwrap();
+        assert_eq!((edit.title.as_str(), edit.on), ("Edit Note", Some(false)));
+        // A recent command comes first with nothing typed.
+        assert_eq!(rank_commands("", &commands, &["go.board".to_string()]).first().map(|at| commands[*at].id.as_str()), Some("go.board"));
+    }
 
     #[test]
     fn matches_are_bold_and_the_rest_escaped() {

@@ -3,6 +3,7 @@
 
 mod board;
 mod capture;
+mod command_table;
 mod conflicts;
 mod daftar_cli;
 mod day_picker;
@@ -36,6 +37,7 @@ mod reader;
 mod related;
 mod settings;
 mod sidebar;
+mod sidebar_places;
 mod store;
 mod style;
 mod sync;
@@ -44,6 +46,7 @@ mod task_rows;
 mod terminal;
 mod timeline_view;
 mod today;
+mod upcoming_page;
 mod vault_change;
 mod vault_checks;
 mod vault_dialogs;
@@ -125,58 +128,8 @@ fn main() -> glib::ExitCode {
     if handed {
         return glib::ExitCode::SUCCESS;
     }
-    app.set_accels_for_action("win.history", &["<Ctrl><Alt>y"]);
-    app.set_accels_for_action("win.read-aloud", &["<Ctrl><Alt>r"]);
-    app.set_accels_for_action("win.export-pdf", &["<Ctrl><Shift>e"]);
-    app.set_accels_for_action("win.clip", &["<Ctrl><Shift>l"]);
-    app.set_accels_for_action("win.random-note", &["<Ctrl><Shift>r"]);
-    // A tab closes, and the last one closes the window. Ctrl+Tab, Ctrl+Page
-    // Up and Down and Alt+1 to 9 are the tab view's own.
-    app.set_accels_for_action("win.close-tab", &["<Ctrl>w"]);
-    app.set_accels_for_action("win.new-tab", &["<Ctrl>t"]);
-    app.set_accels_for_action("win.new-task", &["<Ctrl><Alt>t"]);
-    app.set_accels_for_action("win.split", &["<Ctrl>backslash"]);
-    app.set_accels_for_action("win.other-pane", &["<Ctrl><Alt>backslash"]);
-    app.set_accels_for_action("win.find", &["<Ctrl>f"]);
-    app.set_accels_for_action("win.find-next", &["<Ctrl>g"]);
-    app.set_accels_for_action("win.find-previous", &["<Ctrl><Shift>g"]);
-    app.set_accels_for_action("win.quick-open", &["<Ctrl>p", "<Ctrl>o"]);
-    app.set_accels_for_action("win.search", &["<Ctrl><Shift>f"]);
-    app.set_accels_for_action("win.open-vault", &["<Ctrl><Shift>o"]);
-    app.set_accels_for_action("win.home", &["<Ctrl><Shift>d", "<Alt>Home"]);
-    app.set_accels_for_action("win.today", &["<Ctrl>1"]);
-    app.set_accels_for_action("win.board", &["<Ctrl>2"]);
-    app.set_accels_for_action("win.periodic", &["<Ctrl>3"]);
-    // Ctrl+4 is kept for the weekly review (docs/specs/weekly-review.md).
-    app.set_accels_for_action("win.ready", &["<Ctrl>5"]);
-    app.set_accels_for_action("win.waiting", &["<Ctrl>6"]);
-    app.set_accels_for_action("win.epics", &["<Ctrl>7"]);
-    app.set_accels_for_action("win.scratchpad", &["<Ctrl><Alt>s"]);
-    app.set_accels_for_action("win.show-hidden", &["<Ctrl><Shift>period", "<Ctrl>greater"]);
-    app.set_accels_for_action("win.periodic-previous", &["<Ctrl><Alt>Left"]);
-    app.set_accels_for_action("win.periodic-next", &["<Ctrl><Alt>Right"]);
-    app.set_accels_for_action("win.replace-key", &["<Ctrl><Shift>h"]);
-    // The file commands act on the note on screen: an empty target.
-    app.set_accels_for_action("win.new-note::", &["<Ctrl>n"]);
-    app.set_accels_for_action("win.new-folder::", &["<Ctrl><Shift>n"]);
-    app.set_accels_for_action("win.rename::", &["F2", "<Ctrl>r"]);
-    app.set_accels_for_action("win.bookmark::", &["<Ctrl>d"]);
-    app.set_accels_for_action("win.extract", &["<Ctrl><Alt>x"]);
-    app.set_accels_for_action("win.inspector", &["<Ctrl><Alt>i"]);
-    app.set_accels_for_action("win.commands", &["<Ctrl><Shift>p"]);
-    app.set_accels_for_action("win.preferences", &["<Ctrl>comma"]);
-    app.set_accels_for_action("win.graph", &["<Ctrl><Alt>g"]);
-    app.set_accels_for_action("win.terminal", &["<Ctrl>grave"]);
-    app.set_accels_for_action("win.edit", &["<Ctrl>e"]);
-    app.set_accels_for_action("win.problems", &["<Ctrl><Shift>m"]);
-    app.set_accels_for_action("win.format-note", &["<Ctrl><Alt><Shift>f"]);
-    app.set_accels_for_action("win.save", &["<Ctrl>s"]);
-    app.set_accels_for_action("win.sync", &["<Ctrl><Shift>s"]);
-    app.set_accels_for_action("win.back", &["<Ctrl>bracketleft", "<Alt>Left"]);
-    app.set_accels_for_action("win.forward", &["<Ctrl>bracketright", "<Alt>Right"]);
-    app.set_accels_for_action("win.bigger-text", &["<Ctrl>plus", "<Ctrl>equal"]);
-    app.set_accels_for_action("win.smaller-text", &["<Ctrl>minus"]);
-    app.set_accels_for_action("win.actual-size", &["<Ctrl>0"]);
+    // Every key is the command table's (docs/specs/commands.json).
+    command_table::install_accels(&app);
     let quit = gtk::gio::SimpleAction::new("quit", None);
     let handle = app.clone();
     // Each window closes as its button closes it: the editors save, and the
@@ -187,7 +140,15 @@ fn main() -> glib::ExitCode {
         }
     });
     app.add_action(&quit);
-    app.set_accels_for_action("app.quit", &["<Ctrl>q"]);
+    let about = gtk::gio::SimpleAction::new("about", None);
+    let handle = app.clone();
+    about.connect_activate(move |_, _| show_about(handle.active_window().as_ref()));
+    app.add_action(&about);
+    let github = gtk::gio::SimpleAction::new("github", None);
+    github.connect_activate(|_, _| {
+        let _ = gtk::gio::AppInfo::launch_default_for_uri(WEBSITE, gtk::gio::AppLaunchContext::NONE);
+    });
+    app.add_action(&github);
     // A notification's actions: a meeting's web link, or the Today page.
     let open_url = gtk::gio::SimpleAction::new("open-url", Some(glib::VariantTy::STRING));
     open_url.connect_activate(|_, target| {
@@ -220,8 +181,33 @@ fn main() -> glib::ExitCode {
     let handle = app.clone();
     new_window.connect_activate(move |_, _| window::Window::present(&handle, None));
     app.add_action(&new_window);
-    app.set_accels_for_action("app.new-window", &["<Ctrl><Alt>n"]);
     app.run_with_args(&[program])
+}
+
+/// Daftar for Linux's home, which About and Open Daftar on GitHub open.
+const WEBSITE: &str = "https://github.com/parham-alvani/notes-linux";
+
+/// About Daftar (`docs/specs/redesign.md`, section 9.2): the name, the icon,
+/// the version, the developer, the website, the issues and the licence,
+/// and `daftar-cli`'s version in the debug info when it answers.
+fn show_about(parent: Option<&gtk::Window>) {
+    let cli = daftar_cli::locate()
+        .and_then(|program| std::process::Command::new(program).arg("--version").output().ok())
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
+    let about = adw::AboutDialog::builder()
+        .application_name("Daftar")
+        .application_icon(APP_ID)
+        .version(env!("CARGO_PKG_VERSION"))
+        .developer_name("Parham Alvani")
+        .website(WEBSITE)
+        .issue_url(format!("{WEBSITE}/issues"))
+        .license_type(gtk::License::Gpl30Only)
+        .build();
+    if let Some(cli) = cli {
+        about.set_debug_info(&cli);
+    }
+    about.present(parent);
 }
 
 #[cfg(test)]
