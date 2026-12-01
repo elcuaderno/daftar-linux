@@ -84,6 +84,11 @@ mod tests {
             let name = crate::empty_state::icon_name(key);
             assert!(theme.has_icon(name), "{key}: {name}");
         }
+        // Settings' pages too, which name Adwaita's own.
+        for (page, _) in daftar_core::settings_panes::pages(daftar_core::settings::Platform::Linux) {
+            let icon = theme.lookup_icon(page.icon(), &[], 16, 1, gtk::TextDirection::Ltr, gtk::IconLookupFlags::empty());
+            assert!(theme.has_icon(page.icon()) && icon.is_symbolic(), "{}", page.icon());
+        }
         // Ours, not the colored legacy icon without `-symbolic`: it is drawn in the text's color.
         for (name, _) in BUNDLED {
             let icon = theme.lookup_icon(name, &[], 16, 1, gtk::TextDirection::Ltr, gtk::IconLookupFlags::empty());

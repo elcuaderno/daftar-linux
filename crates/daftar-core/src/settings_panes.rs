@@ -117,7 +117,7 @@ impl Page {
             Page::Calendar => "x-office-calendar-symbolic",
             Page::Files => "folder-documents-symbolic",
             Page::Home => "go-home-symbolic",
-            Page::Concepts => "emblem-documents-symbolic",
+            Page::Concepts => "x-office-document-symbolic",
         }
     }
 }
