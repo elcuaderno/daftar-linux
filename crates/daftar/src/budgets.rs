@@ -93,9 +93,11 @@ fn timed(mut work: impl FnMut()) -> Duration {
 }
 
 /// A page's budget in a debug build, on a busy machine: a quiet one draws
-/// each page in about 25 ms (the board in 130), where Today took 720 ms
-/// and Ready 1.4 s before the rows past the first screens were left to
-/// idle time. The widget counts are the guard that does not depend on load.
+/// each page in about 25 ms (the board in 130, Today after a change in 75),
+/// where Today took 720 ms and Ready 1.4 s before the rows past the first
+/// screens were left to idle time. A loaded host makes these ten times
+/// slower (Today 210 ms, the board 550 ms, in a container on a Mac running
+/// other builds). The widget counts are the guard that does not depend on load.
 const PAGE: Duration = Duration::from_millis(500);
 
 fn widgets(root: &impl IsA<gtk::Widget>) -> usize {
@@ -125,12 +127,31 @@ fn budgets_of_the_pages_on_a_vault_of_3000_notes() {
         over.push(format!("Today made {made} widgets in {took:?}"));
     }
 
+    // After an edit the store works the tasks out again: the page the
+    // person waits on then is this one, not the warm one above.
+    let took = timed(|| {
+        store.forget_listed();
+        today.show(&store, "");
+    });
+    writeln!(report, "Today after a change: {took:?}").unwrap();
+    if took > PAGE {
+        over.push(format!("Today after a change took {took:?}"));
+    }
+
     let ready = crate::work_lists::WorkList::new(crate::work_lists::List::Ready, actions());
     let took = timed(|| ready.show(&store));
     let made = widgets(&ready.widget);
     writeln!(report, "Ready: {took:?}, {made} widgets").unwrap();
     if made >= 3_000 || took > PAGE {
         over.push(format!("Ready made {made} widgets in {took:?}"));
+    }
+    let took = timed(|| {
+        store.forget_listed();
+        ready.show(&store);
+    });
+    writeln!(report, "Ready after a change: {took:?}").unwrap();
+    if took > PAGE {
+        over.push(format!("Ready after a change took {took:?}"));
     }
 
     let upcoming = crate::upcoming_page::UpcomingPage::new(actions());
