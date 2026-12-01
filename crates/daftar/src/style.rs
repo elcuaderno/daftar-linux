@@ -44,19 +44,87 @@ const NAZ: [(&str, &str); 14] = [
 /// libadwaita's own class.
 pub const TINTS: [&str; 9] = ["accent", "red", "blue", "aqua", "purple", "pink", "green", "yellow", "muted"];
 
+/// How strongly a chip, a count or a day mark is tinted behind its words.
+const CHIP: f64 = 0.14;
+
+/// The least contrast of words with what is behind them (WCAG AA for text).
+const READABLE: f64 = 4.5;
+
+/// A `#rrggbb` color as red, green and blue from 0 to 1.
+fn rgb(hex: &str) -> [f64; 3] {
+    let hex = hex.trim_start_matches('#');
+    let part = |at: usize| f64::from(u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or(0)) / 255.0;
+    [part(0), part(2), part(4)]
+}
+
+fn hex([r, g, b]: [f64; 3]) -> String {
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a channel is from 0 to 255")]
+    let byte = |c: f64| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", byte(r), byte(g), byte(b))
+}
+
+/// [a] laid over [b] at [alpha]: what the eye sees of a translucent color.
+fn over(a: [f64; 3], b: [f64; 3], alpha: f64) -> [f64; 3] {
+    [0, 1, 2].map(|i| a[i] * alpha + b[i] * (1.0 - alpha))
+}
+
+/// WCAG's relative luminance.
+fn luminance(color: [f64; 3]) -> f64 {
+    let linear = |c: f64| if c <= 0.039_28 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    0.2126 * linear(color[0]) + 0.7152 * linear(color[1]) + 0.0722 * linear(color[2])
+}
+
+/// WCAG's contrast ratio of two colors, from 1 to 21.
+fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+fn color(palette: &[(&str, &str)], name: &str) -> [f64; 3] {
+    rgb(palette.iter().find(|(key, _)| *key == name).map_or("#000000", |(_, value)| *value))
+}
+
+/// The words of a [tint]: the tint itself where it reads, at 4.5:1 or more,
+/// on the page, on the sidebar's panel and on its own chip over either;
+/// else the tint moved toward the text color, the least that reads, so
+/// it keeps its hue.
+fn ink(palette: &[(&str, &str)], tint: &str) -> [f64; 3] {
+    let (own, text) = (color(palette, tint), color(palette, "text"));
+    let grounds: Vec<[f64; 3]> = ["background", "panel"].iter().map(|g| color(palette, g)).flat_map(|g| [g, over(own, g, CHIP)]).collect();
+    (0..=12)
+        .map(|step| over(text, own, f64::from(step) * 0.05))
+        .find(|ink| grounds.iter().all(|ground| contrast(*ink, *ground) >= READABLE))
+        .unwrap_or(text)
+}
+
+/// The opacity of dimmed words (`--dim-opacity`, the `.dimmed` and
+/// `.dim-label` classes, a row's subtitle): libadwaita's 55% where that
+/// reads at 4.5:1 on the page and the panel, else the least that does.
+fn dim_opacity(palette: &[(&str, &str)]) -> f64 {
+    let text = color(palette, "text");
+    let grounds = [color(palette, "background"), color(palette, "panel")];
+    (55..=100)
+        .map(|percent| f64::from(percent) / 100.0)
+        .find(|alpha| grounds.iter().all(|ground| contrast(over(text, *ground, *alpha), *ground) >= READABLE))
+        .unwrap_or(1.0)
+}
+
 fn css(palette: &[(&str, &str)]) -> String {
     let mut out = String::new();
     for (name, color) in palette {
         out.push_str(&format!("@define-color daftar_{name} {color};\n"));
+    }
+    for tint in TINTS {
+        out.push_str(&format!("@define-color daftar_ink_{tint} {};\n", hex(ink(palette, tint))));
     }
     out.push_str(&adwaita(palette));
     for tint in TINTS {
         out.push_str(&format!(
             ".daftar-card.t-{tint} {{ background-image: linear-gradient(135deg, alpha(@daftar_{tint}, 0.10), alpha(@daftar_{tint}, 0.03)); \
              border: 1px solid alpha(@daftar_{tint}, 0.25); }}\n\
-             .daftar-card.t-{tint} .card-title, .t-{tint}.tint {{ color: @daftar_{tint}; }}\n\
+             .daftar-card.t-{tint} .card-title, .t-{tint}.tint {{ color: @daftar_ink_{tint}; }}\n\
              .daftar-card.t-{tint} .card-icon {{ background-image: linear-gradient(to bottom, @daftar_{tint}, alpha(@daftar_{tint}, 0.7)); }}\n\
-             .daftar-chip.t-{tint}, .daftar-count.t-{tint}, .daftar-day.t-{tint} {{ color: @daftar_{tint}; background-color: alpha(@daftar_{tint}, 0.14); }}\n\
+             .daftar-chip.t-{tint}, .daftar-count.t-{tint}, .daftar-day.t-{tint} {{ color: @daftar_ink_{tint}; background-color: alpha(@daftar_{tint}, {CHIP}); }}\n\
              .daftar-chip.t-{tint} {{ border: 1px solid alpha(@daftar_{tint}, 0.3); }}\n\
              .t-{tint} checkbutton check {{ border-color: @daftar_{tint}; }}\n\
              .t-{tint} checkbutton check:indeterminate, .t-{tint} checkbutton check:checked {{ background-color: @daftar_{tint}; color: white; }}\n\
@@ -269,6 +337,7 @@ fn adwaita(palette: &[(&str, &str)]) -> String {
     for (name, value) in colors {
         out.push_str(&format!("  --{name}: {value};\n"));
     }
+    out.push_str(&format!("  --dim-opacity: {:.0}%;\n", dim_opacity(palette) * 100.0));
     out.push_str("}\n");
     for (name, value) in colors {
         out.push_str(&format!("@define-color {} {value};\n", name.replace('-', "_")));
@@ -284,10 +353,19 @@ pub fn install() {
     let manager = adw::StyleManager::default();
     let load = {
         let provider = provider.clone();
-        move |dark: bool| provider.load_from_string(&css(if dark { &NAZ } else { &DAYLIGHT }))
+        move |manager: &adw::StyleManager| {
+            let mut css = css(if manager.is_dark() { &NAZ } else { &DAYLIGHT });
+            // High contrast keeps libadwaita's own, stronger dimming.
+            if manager.is_high_contrast() {
+                css.push_str(":root { --dim-opacity: 90%; }\n");
+            }
+            provider.load_from_string(&css);
+        }
     };
-    load(manager.is_dark());
-    manager.connect_dark_notify(move |manager| load(manager.is_dark()));
+    load(&manager);
+    let again = load.clone();
+    manager.connect_dark_notify(move |manager| again(manager));
+    manager.connect_high_contrast_notify(move |manager| load(manager));
     gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 }
 
@@ -315,5 +393,49 @@ mod tests {
         let daylight = css(&DAYLIGHT);
         assert!(daylight.contains("--accent-bg-color: #a85200;"));
         assert!(daylight.contains("--accent-fg-color: #ffffff;"));
+    }
+
+    /// Computed contrast (WCAG 2): the text, the muted words, dimmed words
+    /// and every tint's words read at 4.5:1 or more on the page, on the
+    /// panel and on their own chip, in both palettes; a tint moved for it
+    /// keeps its hue.
+    #[test]
+    fn every_word_reads_in_both_schemes() {
+        let hue = |[r, g, b]: [f64; 3]| {
+            let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+            let d = max - min;
+            if d < 1e-9 {
+                return 0.0;
+            }
+            let h = if (max - r).abs() < 1e-9 {
+                ((g - b) / d).rem_euclid(6.0)
+            } else if (max - g).abs() < 1e-9 {
+                (b - r) / d + 2.0
+            } else {
+                (r - g) / d + 4.0
+            };
+            h * 60.0
+        };
+        for palette in [&NAZ[..], &DAYLIGHT[..]] {
+            let (text, background, panel) = (color(palette, "text"), color(palette, "background"), color(palette, "panel"));
+            assert!(contrast(text, background) >= 7.0 && contrast(text, panel) >= 7.0);
+            for ground in [background, panel] {
+                assert!(contrast(color(palette, "muted"), ground) >= READABLE);
+                let dim = dim_opacity(palette);
+                assert!(contrast(over(text, ground, dim), ground) >= READABLE, "dimmed at {dim}");
+                for tint in TINTS {
+                    let (own, ink) = (color(palette, tint), ink(palette, tint));
+                    assert!(contrast(ink, ground) >= READABLE, "{tint}");
+                    assert!(contrast(ink, over(own, ground, CHIP)) >= READABLE, "{tint} on its chip");
+                    if tint != "muted" {
+                        let turn = (hue(ink) - hue(own)).abs();
+                        assert!(turn.min(360.0 - turn) < 12.0, "{tint} keeps its hue: {turn}");
+                    }
+                }
+            }
+        }
+        // Daylight's text at libadwaita's 55% read at 3.4:1; it is dimmed less.
+        assert!(dim_opacity(&DAYLIGHT) > 0.55);
+        assert!(css(&DAYLIGHT).contains("--dim-opacity: "));
     }
 }
