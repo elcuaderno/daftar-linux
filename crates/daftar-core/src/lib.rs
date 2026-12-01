@@ -70,6 +70,7 @@ pub mod semantic;
 #[cfg(feature = "semantic")]
 pub mod semantic_model;
 pub mod settings;
+pub mod settings_panes;
 pub mod sidebar;
 pub mod soft_palette;
 pub mod string_width;
