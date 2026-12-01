@@ -60,7 +60,7 @@ category = "started"
 
 ### 3.1 Inline fields: `reason`, `waiting`, `epic`
 
-The `[reason:: …]` rules of the reasons spec (§1) become the rules of an **inline field** with any of three keys: `reason`, `waiting`, `epic`. Each key is read on its own: the first field with that key (case-insensitive) is its value, and a later one with the same key stays text. The value ends at the balancing `]`, so `[[links]]` work. The task's text, as the apps show and match it, is the description without all three fields, the spaces around each folded into one.
+The `[reason:: …]` rules of the reasons spec (§1) become the rules of an **inline field** with any of three keys: `reason`, `waiting`, `epic`. Each key is read on its own: the first field with that key (case-insensitive) is its value, and a later one with the same key stays text. A write of a field, set or cleared, removes every later field with its key, so the value written is the one read back and a cleared key leaves no later copy to be read as its value. The value ends at the balancing `]`, so `[[links]]` work. The task's text, as the apps show and match it, is the description without all three fields, the spaces around each folded into one.
 
 Writing puts the fields one space after the text, before the signifiers, always in the order `reason`, `waiting`, `epic`, whatever order they were read in:
 
@@ -297,3 +297,4 @@ Ported by name in each app, with these inputs and results (today is 2026-12-01 u
     → `Tasks/Archive/Ctx 2026.md` gets `## A` with `old` and its sub; `Tasks/Archive/Ctx 2025.md` gets `## B` with `dropped`; the source keeps `# Ctx`, `## A` with `recent` and `mixed`, and an empty `## B`; both archive notes start with `archived_from: "[[Ctx]]"` front matter. `--dry-run` writes nothing. A tree with no close day stays.
 16. `theAuditFindsTheNewProblems`: duplicate `🆔 x1` on two lines → two `task-id-duplicate`; `⛔ nope` → `task-depends-unknown`; `A 🆔 a ⛔ b` and `B 🆔 b ⛔ a` → one `task-depends-cycle`; `[x]` parent with `[ ]` child → `task-closed-parent`; a 121-character reason → `task-field-long`; an `active` epic with only done tasks → `epic-active-empty`.
 17. The robustness line: for made-up task lines, parsing the fields, finding the epic, computing blocked, and writing a field or a dependency never fail, and a write changes only the lines it names.
+18. `aWriteOfAFieldRoundTripsPastASecondFieldWithItsKey`: setting waiting `Arian` on `- [ ] A [waiting:: x] B [waiting:: y]` → `- [ ] A B [waiting:: Arian]`, read back as waiting `Arian`; clearing the epic of `- [ ] T [epic:: [[Old]]] U [epic:: [[Other]]]` → `- [ ] T U`, with no epic.
