@@ -14,6 +14,7 @@ use crate::config::ConfigFile;
 use crate::day::Day;
 use crate::note_parser::Wikilink;
 use crate::properties::{PropertyEdit, PropertySheet, PropertyValue};
+use crate::task_line::TaskIds;
 use crate::task_status::{TaskCategory, TaskStatuses, TaskType};
 use crate::tasks_query::QueryTask;
 use crate::text::standard_compare;
@@ -196,6 +197,29 @@ pub struct EpicColumn {
     pub cards: Vec<EpicCard>,
 }
 
+impl EpicCard {
+    /// The epic's panel's first line in the reader (`docs/specs/work-items.md`,
+    /// 5.5): `Epic · active · 2/5 done · 1 blocked · 1 waiting · target
+    /// 2026-12-20`, a part that is 0 or absent left out.
+    pub fn summary(&self) -> String {
+        let p = &self.progress;
+        let mut parts = vec!["Epic".to_string(), self.epic.status.clone()];
+        if p.total() > 0 {
+            parts.push(format!("{}/{} done", p.done, p.total()));
+        }
+        if p.blocked > 0 {
+            parts.push(format!("{} blocked", p.blocked));
+        }
+        if p.waiting > 0 {
+            parts.push(format!("{} waiting", p.waiting));
+        }
+        if let Some(target) = self.epic.target {
+            parts.push(format!("target {target}"));
+        }
+        parts.join(" · ")
+    }
+}
+
 /// The Epics board: a column for each open status in the settings' order,
 /// and the closed ones, which the board folds into one Closed column.
 #[derive(Debug, Clone, PartialEq)]
@@ -221,6 +245,9 @@ pub struct WaitingGroup {
     /// Indexes into `WorkItems::tasks`.
     pub tasks: Vec<usize>,
 }
+
+/// How much of a blocker's text a blocked task's row shows.
+const BLOCKER_CHARS: usize = 40;
 
 /// A heading that is one wikilink and nothing else.
 static ONE_LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[\[([^\[\]]+)\]\]$").unwrap());
@@ -420,6 +447,30 @@ impl WorkItems {
         found.sort_unstable();
         found.dedup();
         found
+    }
+
+    /// What a blocked task's row says of what holds it (`docs/specs/work-items.md`,
+    /// 4.1): `🔒` and its first open blocker's text, cut at 40 characters
+    /// with `…`, and `+N` for the other open blockers; `None` when nothing
+    /// holds it.
+    pub fn blocked_mark(&self, i: usize) -> Option<String> {
+        let blockers = self.blockers(i);
+        let text = &self.tasks[*blockers.first()?].task.text;
+        let cut = if text.chars().count() > BLOCKER_CHARS { "…" } else { "" };
+        let mut mark = format!("🔒 {}{cut}", text.chars().take(BLOCKER_CHARS).collect::<String>());
+        if blockers.len() > 1 {
+            mark.push_str(&format!(" +{}", blockers.len() - 1));
+        }
+        Some(mark)
+    }
+
+    /// A new ID for a task of the note at [path] (`docs/specs/work-items.md`,
+    /// 3.2): the note's `prefix`, drawn by [random] again until no task of
+    /// [index] has it.
+    pub fn new_id(index: &VaultIndex, path: &str, random: impl FnMut(usize) -> usize) -> String {
+        let taken: HashSet<&str> = index.notes.values().flat_map(|note| note.parsed.tasks.iter().filter_map(|t| t.id.as_deref())).collect();
+        let prefix = index.notes.get(path).and_then(|note| TaskIds::prefix(&note.parsed.properties));
+        TaskIds::draw(prefix.as_deref(), |id| taken.contains(id), random)
     }
 
     /// Open, and waiting on an open task.
@@ -692,6 +743,40 @@ mod tests {
         VaultEdits::apply("T.md", root.path(), |text| VaultEdits::toggle_task(text, 0, ' ', Some("A"), day("2026-12-01"))).unwrap();
         let work = items(&root);
         assert!(!work.is_blocked(named(&work, "B")) && !work.is_blocking(named(&work, "A")));
+    }
+
+    #[test]
+    fn a_blocked_rows_mark_names_its_first_open_blocker() {
+        let long = "Write the long migration plan for the staging cluster";
+        let note = format!("- [ ] {long} 🆔 a1\n- [ ] B 🆔 b1\n- [ ] C ⛔ a1,b1\n- [ ] D ⛔ b1\n- [x] E 🆔 e1\n- [ ] F ⛔ e1\n");
+        let root = vault(&[("T.md", &note)]);
+        let work = items(&root);
+        assert_eq!(work.blocked_mark(named(&work, "C")).as_deref(), Some("🔒 Write the long migration plan for the st… +1"));
+        assert_eq!(work.blocked_mark(named(&work, "D")).as_deref(), Some("🔒 B"));
+        assert_eq!(work.blocked_mark(named(&work, "F")), None);
+    }
+
+    #[test]
+    fn a_new_id_is_drawn_until_no_task_has_it() {
+        let root = vault(&[("T.md", "---\nprefix: \"HU!\"\n---\n- [ ] A 🆔 hu-2222\n"), ("U.md", "- [ ] B\n")]);
+        let index = Vault::index(root.path(), None);
+        // The first draw is taken: the second is used.
+        let mut draws = [0, 0, 0, 0, 1, 1, 1, 1].into_iter();
+        assert_eq!(WorkItems::new_id(&index, "T.md", |_| draws.next().unwrap()), "hu-3333");
+        let id = WorkItems::new_id(&index, "U.md", crate::RandomNote::number);
+        assert!(id.len() == 6 && id.chars().all(|c| TaskIds::ALPHABET.contains(c)), "{id}");
+    }
+
+    #[test]
+    fn an_epics_summary_leaves_out_what_is_none() {
+        let root = vault(&[
+            ("E.md", "---\ntype: epic\nstatus: active\ntarget: 2026-12-20\n---\n- [x] a\n- [ ] b ⛔ c1\n- [w] c 🆔 c1\n"),
+            ("Empty.md", "---\ntype: epic\n---\n"),
+        ]);
+        let board = items(&root).board();
+        let card = |name: &str| board.columns.iter().flat_map(|c| c.cards.iter()).find(|c| c.epic.name == name).unwrap().summary();
+        assert_eq!(card("E"), "Epic · active · 1/3 done · 1 blocked · 1 waiting · target 2026-12-20");
+        assert_eq!(card("Empty"), "Epic · backlog");
     }
 
     #[test]

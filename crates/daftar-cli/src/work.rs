@@ -125,9 +125,7 @@ pub fn task_at(root: &Path, index: &VaultIndex, spec: &str) -> Result<TaskAt, St
 /// A new ID for a task of [path]: its note's `prefix`, drawn again until
 /// no task of the vault has it.
 pub fn new_id(index: &VaultIndex, path: &str) -> String {
-    let taken: HashSet<&str> = index.notes.values().flat_map(|note| note.parsed.tasks.iter().filter_map(|t| t.id.as_deref())).collect();
-    let prefix = index.notes.get(path).and_then(|note| TaskIds::prefix(&note.parsed.properties));
-    TaskIds::draw(prefix.as_deref(), |id| taken.contains(id), RandomNote::number)
+    WorkItems::new_id(index, path, RandomNote::number)
 }
 
 /// Gives [task] an ID, or keeps its own; the ID.
@@ -236,14 +234,9 @@ pub fn epics(work: &WorkItems, all: bool, json: bool) -> Vec<String> {
 fn line(work: &WorkItems, i: usize) -> String {
     let task = &work.tasks()[i];
     let mut line = crate::task_line(task);
-    let blockers = work.blockers(i);
-    if let Some(&first) = blockers.first() {
-        let text: String = work.tasks()[first].task.text.chars().take(40).collect();
-        let cut = if work.tasks()[first].task.text.chars().count() > 40 { "…" } else { "" };
-        line.push_str(&format!(" 🔒 {text}{cut}"));
-        if blockers.len() > 1 {
-            line.push_str(&format!(" +{}", blockers.len() - 1));
-        }
+    if let Some(mark) = work.blocked_mark(i) {
+        line.push(' ');
+        line.push_str(&mark);
     }
     if let Some(epic) = work.epic(i) {
         line.push_str(&format!(" ◆ {}", epic.name));
