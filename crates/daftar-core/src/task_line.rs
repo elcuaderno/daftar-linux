@@ -183,6 +183,22 @@ const ID: &str = "🆔";
 const BLOCKED: &str = "⛔";
 const MOVED: [&str; 3] = ["📅", "⏳", "🛫"];
 
+/// A task's text as a list shows it: each wikilink by its label, else its
+/// target (`[[People/Sara|Sara]]` is `Sara`).
+pub fn plain_text(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        let Some(end) = rest[start + 2..].find("]]") else { break };
+        out.push_str(&rest[..start]);
+        let inner = &rest[start + 2..start + 2 + end];
+        out.push_str(inner.split_once('|').map_or(inner, |(_, label)| label));
+        rest = &rest[start + 2 + end + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The rules are Daftar's on Android (`TaskLine.kt`) and macOS
 /// (`TaskLine.swift`): the done date goes on the end, a repeating task
 /// leaves its next occurrence above the one just done, and every edit is a

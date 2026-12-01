@@ -588,6 +588,20 @@ impl WorkItems {
         groups
     }
 
+    /// The first day after [today] an open task that is not on hold starts
+    /// or is scheduled (`🛫`, `⏳`): when Ready has its next task.
+    pub fn next_start(&self, today: Day) -> Option<Day> {
+        (0..self.tasks.len())
+            .filter(|&i| self.is_open(i) && self.kind(i) != TaskType::OnHold)
+            .flat_map(|i| {
+                let task = &self.tasks[i].task;
+                [task.start.as_deref(), task.scheduled.as_deref()]
+            })
+            .filter_map(|day| day.and_then(Day::parse))
+            .filter(|day| *day > today)
+            .min()
+    }
+
     /// The tasks waiting on someone: open, and on hold or with a `waiting`
     /// field. By who (in any case, a wikilink by its text), `Someone` for
     /// none and last; in a group the oldest `⏳` first, then by place.
