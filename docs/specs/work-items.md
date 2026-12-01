@@ -243,6 +243,8 @@ New tools, read-only unless marked:
 | `task-field-long` | A `reason` or `waiting` value longer than `reason_max` characters. |
 | `epic-active-empty` | An open epic whose status is not the first of `epic_statuses` has no open task. |
 
+A vault turns one of them off for some notes with `[check.skip]` in its `.daftar.toml`, the rule's id to a list of notes or folders (`task-closed-parent = ["Tasks/Interviews.md"]`): a record where a closed parent with an open sub-task, or a long reason, is how it is kept on purpose. It is the audit's, not the apps': Daftar for macOS and Android run `daftar-cli check`, so they need nothing of their own.
+
 ## 12. Tests every app must have
 
 Ported by name in each app, with these inputs and results (today is 2026-12-01 unless said):

@@ -4,7 +4,7 @@ Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and
 
 The app's settings are one computer's: `$XDG_CONFIG_HOME/daftar/config.toml` on the desktop, the app's own store on Android. A vault opened on a new computer starts from the defaults, and every setting is made again by hand. This spec lets the vault carry them: the committed `.daftar.toml` at its root may hold the same sections and keys as `config.toml`, and a clone is set up by its first pull.
 
-`.daftar.toml` already holds what the vault says about itself (`[check]`, `[audit]`, `[reader]`, and `[agents]` of [a read-only vault](read-only-vault.md)). Those stay as they are. This spec adds the app's own keys beside them.
+`.daftar.toml` already holds what the vault says about itself (`[check]`, `[audit]`, `[reader]`, and `[agents]` of [a read-only vault](read-only-vault.md)). Those stay as they are. They are the audit's and a vault's own, not app settings, so they are not in the tables below: `[check]` and its `[check.skip]` (a rule's id to the notes or folders where its warnings are dropped, never its errors) are listed in the README's `check`. This spec adds the app's own keys beside them.
 
 ## 1. Which value is used
 

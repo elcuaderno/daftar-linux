@@ -464,6 +464,7 @@ impl Server {
             }),
             orphans: vault.orphans.then(|| vault.orphan_skip.clone()),
             okf: vault.okf,
+            skip: vault.skip,
         };
         let mut lines = Vec::new();
         check::run_on(&self.index, &self.root, |p| self.hidden.contains(p), &options, |line| lines.push(line));

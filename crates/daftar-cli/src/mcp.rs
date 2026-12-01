@@ -366,6 +366,7 @@ impl Server {
                     }),
                     orphans: vault.orphans.then(|| vault.orphan_skip.clone()),
                     okf: vault.okf,
+                    skip: vault.skip,
                 };
                 let mut found = Vec::new();
                 let outcome = check::run(root, |path| hidden.contains(path), &options, |line| found.push(line));
@@ -607,6 +608,7 @@ pub(crate) fn vault_brief(
         }),
         orphans: vault.orphans.then(|| vault.orphan_skip.clone()),
         okf: vault.okf,
+        skip: vault.skip,
     };
     let mut found = Vec::new();
     let outcome = check::run(root, |path| hidden.contains(path), &options, |line| found.push(line));
@@ -1373,7 +1375,7 @@ fn tools(read_only: bool) -> Vec<Value> {
         ),
         tool(
             "check_vault",
-            "The vault's audit, as `daftar-cli check`: broken links and embeds, missing headings, ambiguous links, broken callouts, unused pictures, and tasks whose status and dates disagree. The vault's own options are read from its `.daftar.toml` (`[check]`, and a `profile` such as `audit` on top); pass more only to add to them.",
+            "The vault's audit, as `daftar-cli check`: broken links and embeds, missing headings, ambiguous links, broken callouts, unused pictures, and tasks whose status and dates disagree. The vault's own options are read from its `.daftar.toml` (`[check]`, and a `profile` such as `audit` on top; `[check.skip]` turns a warning off for the notes it names); pass more only to add to them.",
             json!({
                 "profile": { "type": "string", "description": "A section of the vault's `.daftar.toml` added to its `[check]`, as `audit`" },
                 "callouts": { "type": "array", "items": { "type": "string" }, "description": "Callout types the vault adds beyond Obsidian's and Daftar's `figure` and `read`, as `--callout`" },

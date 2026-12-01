@@ -1818,6 +1818,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 }),
                 orphans,
                 okf,
+                skip: vault.skip,
             };
             if watch {
                 return watching::run(&root, |_| check::pass(&root, |path| hidden.contains(path), &options));
@@ -2424,6 +2425,28 @@ mod tests {
     fn run_in(root: &std::path::Path, arguments: &[&str]) -> Result<(), String> {
         let vault = root.to_string_lossy();
         run(Cli::try_parse_from([&["daftar-cli", "--vault", &vault], arguments].concat()).map_err(|e| e.to_string())?)
+    }
+
+    /// The pre-commit hook's audit of the staged notes (`check --strict`)
+    /// honours `[check.skip]`: a warning turned off there lets the commit
+    /// through, and one left on stops it.
+    #[test]
+    fn the_pre_commit_audit_honours_the_vaults_skipped_rules() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path();
+        let closed = "- [x] Applied ✅ 2026-11-01\n    - [ ] Follow up ⏳ 2026-12-05\n";
+        fs::create_dir_all(root.join("Tasks")).unwrap();
+        fs::write(root.join("Tasks/Interviews.md"), closed).unwrap();
+        fs::write(root.join("Tasks/Work.md"), closed).unwrap();
+        let audits = |note: &str| -> Result<(), String> {
+            let steps = hook::steps(&[note.to_string()]);
+            let strict = steps.iter().find(|s| s[..2] == ["check", "--strict"]).unwrap();
+            run_in(root, &strict.iter().map(String::as_str).collect::<Vec<_>>())
+        };
+        assert!(audits("Tasks/Interviews.md").is_err());
+        fs::write(root.join(".daftar.toml"), "[check.skip]\ntask-closed-parent = [\"Tasks/Interviews.md\"]\n").unwrap();
+        assert_eq!(audits("Tasks/Interviews.md"), Ok(()));
+        assert!(audits("Tasks/Work.md").is_err());
     }
 
     #[test]

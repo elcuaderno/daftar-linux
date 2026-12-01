@@ -41,7 +41,7 @@ A position is a line from 0, the text split at `\n`, and a character that is a *
 A note's diagnostics are published when it opens, at each change and at each save, with the version of the client's text; they are emptied when it closes.
 
 - **The lint** runs on the client's text at every change: `MarkdownLint` with the vault's `.markdownlint.jsonc` (or `.markdownlint.json`, else every rule), leaving out a note `.markdownlintignore` names. Severity 1 (error), `source` `daftar lint`, `code` the rule as `lint --json` writes it (`MD009/no-trailing-spaces`), the message its description and detail. The range is the problem's column to the end of its line, or the whole line with no column.
-- **The audit** runs on the note as saved, when it opens and at each save: `check` with the vault's `.daftar.toml` (`[check]`), only this note, without the web, the archive or the figures. Severity 1 for an error, 2 for a warning, `source` `daftar check`, `code` the kind (`dangling-link`), the range the whole line (line 1 for a finding on the whole file). Between saves the audit's findings stay where they were.
+- **The audit** runs on the note as saved, when it opens and at each save: `check` with the vault's `.daftar.toml` (`[check]`, with the warnings `[check.skip]` turns off for this note left out), only this note, without the web, the archive or the figures. Severity 1 for an error, 2 for a warning, `source` `daftar check`, `code` the kind (`dangling-link`), the range the whole line (line 1 for a finding on the whole file). Between saves the audit's findings stay where they were.
 
 ## 5. Formatting
 

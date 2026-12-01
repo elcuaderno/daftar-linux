@@ -15,7 +15,7 @@
 //! it showed. Given notes, it reads the whole vault, as a link resolves
 //! against every note, but reports on and mends those notes only.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -41,6 +41,9 @@ use crate::{figures, report};
 /// memory = true
 /// event_properties = ["job_next"]
 ///
+/// [check.skip]
+/// task-closed-parent = ["Tasks/Interviews.md", "Journal/"]
+///
 /// [audit]
 /// active = ["job_stage=applied"]
 /// quiet_days = 30
@@ -60,6 +63,38 @@ pub struct VaultOptions {
     pub orphan_skip: Vec<String>,
     /// The Open Knowledge Format's warnings on concepts (`okf-…`).
     pub okf: bool,
+    /// The warnings turned off for some notes: `[check.skip]`.
+    pub skip: Skip,
+}
+
+/// The rules a vault turns off for some notes, from `[check.skip]` (and a
+/// profile's `[audit.skip]`, added): a rule's id, the kind `check` prints,
+/// to the notes whose findings of it are dropped. A path is a note's, from
+/// the vault's folder, or a folder's, with or without its `/`, which takes
+/// every note under it. Only warnings are dropped: an error is what is broken
+/// now, which a vault mends rather than hides. A rule no finding has, or a
+/// path no note has, drops nothing.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Skip(BTreeMap<String, Vec<String>>);
+
+impl Skip {
+    /// Adds [paths] to those [rule] is turned off in.
+    pub fn add(&mut self, rule: &str, paths: Vec<String>) {
+        let kept = self.0.entry(rule.to_string()).or_default();
+        for path in paths {
+            let path = path.trim().trim_start_matches("./").to_string();
+            if !path.is_empty() && !kept.contains(&path) {
+                kept.push(path);
+            }
+        }
+    }
+
+    /// Whether a warning of [rule] on [path] is dropped.
+    pub fn covers(&self, rule: &str, path: &str) -> bool {
+        self.0
+            .get(rule)
+            .is_some_and(|paths| paths.iter().any(|skip| path == skip || path.starts_with(&format!("{}/", skip.trim_end_matches('/')))))
+    }
 }
 
 impl VaultOptions {
@@ -93,9 +128,18 @@ impl VaultOptions {
             if let Some(days) = file.int(&format!("{section}.quiet_days")) {
                 options.quiet_days = Some(days);
             }
+            let table = format!("{section}.skip.");
+            for (key, value) in file.keys() {
+                if let (Some(rule), Some(daftar_core::Value::Strings(paths))) = (key.strip_prefix(&table), value) {
+                    options.skip.add(daftar_core::config::unquoted(rule), paths);
+                }
+            }
         }
         if let Some(profile) = profile
-            && !file.text().lines().any(|line| line.trim() == format!("[{profile}]"))
+            && !file.text().lines().any(|line| {
+                let line = line.trim();
+                line == format!("[{profile}]") || line.starts_with(&format!("[{profile}."))
+            })
         {
             return Err(format!("{} has no [{profile}]", Self::FILE));
         }
@@ -155,6 +199,8 @@ pub struct Options {
     /// a stale concept, a time that is none, a status that is none of the
     /// three, an event with no actor, a link to a concept that was replaced.
     pub okf: bool,
+    /// The warnings dropped in some notes (`[check.skip]`), and not mended.
+    pub skip: Skip,
 }
 
 pub struct Outcome {
@@ -975,8 +1021,9 @@ pub fn run_on(index: &VaultIndex, root: &Path, hidden: impl Fn(&str) -> bool, op
             }
         }
     }
-    fixes.retain(|(path, ..)| chosen(path));
-    found.retain(|(path, ..)| chosen(path));
+    fixes.retain(|(path, _, kind, ..)| chosen(path) && !options.skip.covers(kind, path));
+    // A rule a vault turned off for a note drops its warnings there, never an error.
+    found.retain(|(path, _, error, kind, _)| chosen(path) && (*error || !options.skip.covers(kind, path)));
     let fixed = if options.mode == report::Mode::Json {
         // Only findings go to stdout as JSON; what was mended goes to stderr.
         mend(root, &fixes, options.dry_run, &mut |line| eprintln!("{line}"))
@@ -1219,6 +1266,7 @@ mod tests {
             memory: None,
             orphans: None,
             okf: false,
+            skip: Skip::default(),
         }
     }
 
@@ -1317,6 +1365,66 @@ mod tests {
         assert_eq!(audit.quiet_days, Some(30));
         assert!(VaultOptions::read(dir.path(), Some("nope")).is_err());
         assert_eq!(joined(vec!["a".into()], vec!["a".into(), "b".into()]), ["a", "b"]);
+    }
+
+    /// `[check.skip]` drops a rule's warnings in the notes and folders it
+    /// names and keeps them elsewhere; an error is never dropped, and a rule
+    /// or a path nothing has drops nothing.
+    #[test]
+    fn a_vault_turns_a_warning_off_for_some_notes() {
+        let closed = "- [x] Applied ✅ 2026-11-01\n    - [ ] Follow up ⏳ 2026-12-05\n";
+        let dir = vault(&[
+            ("Tasks/Interviews.md", &format!("{closed}\n![[gone.png]]\n")),
+            ("Tasks/Work.md", closed),
+            ("Journal/2026/Week.md", closed),
+            ("Journalling.md", closed),
+            (
+                ".daftar.toml",
+                "[check.skip]\ntask-closed-parent = [\"Tasks/Interviews.md\", \"Journal/\"]\nmissing-embed = [\"Tasks/Interviews.md\"]\nno-such-rule = [\"Nowhere.md\"]\n\n[audit.skip]\n\"task-closed-parent\" = [\"Tasks\"]\n",
+            ),
+        ]);
+        let vault = VaultOptions::read(dir.path(), None).unwrap();
+        assert!(vault.skip.covers("task-closed-parent", "Journal/2026/Week.md"));
+        assert!(!vault.skip.covers("task-closed-parent", "Journalling.md"));
+        let found = |skip: Skip| -> Vec<String> {
+            findings(dir.path(), &Options { skip, ..options() })
+                .into_iter()
+                .filter(|l| l.contains("task-closed-parent") || l.contains("missing-embed"))
+                .map(|l| l.split('\t').take(3).collect::<Vec<_>>().join(" "))
+                .collect()
+        };
+        assert_eq!(
+            found(Skip::default()),
+            [
+                "Journal/2026/Week.md:1 warning task-closed-parent",
+                "Journalling.md:1 warning task-closed-parent",
+                "Tasks/Interviews.md:1 warning task-closed-parent",
+                "Tasks/Interviews.md:4 error missing-embed",
+                "Tasks/Work.md:1 warning task-closed-parent",
+            ]
+        );
+        assert_eq!(
+            found(vault.skip),
+            [
+                "Journalling.md:1 warning task-closed-parent",
+                "Tasks/Interviews.md:4 error missing-embed",
+                "Tasks/Work.md:1 warning task-closed-parent",
+            ]
+        );
+        // A profile adds its own `[audit.skip]`, quoted keys too.
+        let audit = VaultOptions::read(dir.path(), Some("audit")).unwrap();
+        assert_eq!(found(audit.skip), ["Journalling.md:1 warning task-closed-parent", "Tasks/Interviews.md:4 error missing-embed"]);
+    }
+
+    /// A warning turned off for a note is not mended there by `--fix` either.
+    #[test]
+    fn a_skipped_warning_is_not_mended() {
+        let dir = vault(&[("A/Same.md", ""), ("B/Same.md", ""), ("A/Here.md", "[[Same]]\n"), ("Kept.md", "[[Same]]\n")]);
+        let mut skip = Skip::default();
+        skip.add("ambiguous-link", vec!["A/Here.md".into()]);
+        findings(dir.path(), &Options { fix: true, skip, ..options() });
+        assert_eq!(fs::read_to_string(dir.path().join("A/Here.md")).unwrap(), "[[Same]]\n");
+        assert_ne!(fs::read_to_string(dir.path().join("Kept.md")).unwrap(), "[[Same]]\n");
     }
 
     #[test]
