@@ -18,6 +18,8 @@ pub enum TaskType {
     Done,
     Cancelled,
     NonTask,
+    /// Waiting on someone: open, but not in progress (`docs/specs/work-items.md`).
+    OnHold,
 }
 
 impl TaskType {
@@ -25,6 +27,7 @@ impl TaskType {
         Some(match name {
             "TODO" => TaskType::Todo,
             "IN_PROGRESS" => TaskType::InProgress,
+            "ON_HOLD" => TaskType::OnHold,
             "DONE" => TaskType::Done,
             "CANCELLED" => TaskType::Cancelled,
             "NON_TASK" => TaskType::NonTask,
@@ -44,7 +47,67 @@ impl TaskType {
             TaskType::Done => "DONE",
             TaskType::Cancelled => "CANCELLED",
             TaskType::NonTask => "NON_TASK",
+            TaskType::OnHold => "ON_HOLD",
         }
+    }
+}
+
+/// How far along a status is, as Linear and Plane count it: the views and
+/// counts that need it read the category, never the symbol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TaskCategory {
+    Backlog,
+    Unstarted,
+    Started,
+    Completed,
+    Canceled,
+}
+
+impl TaskCategory {
+    pub const ALL: [TaskCategory; 5] =
+        [TaskCategory::Backlog, TaskCategory::Unstarted, TaskCategory::Started, TaskCategory::Completed, TaskCategory::Canceled];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            TaskCategory::Backlog => "backlog",
+            TaskCategory::Unstarted => "unstarted",
+            TaskCategory::Started => "started",
+            TaskCategory::Completed => "completed",
+            TaskCategory::Canceled => "canceled",
+        }
+    }
+
+    /// A category by its name, in any case.
+    pub fn parse(name: &str) -> Option<TaskCategory> {
+        let name = name.trim().to_lowercase();
+        Self::ALL.into_iter().find(|category| category.name() == name)
+    }
+
+    /// The category a status of [kind] has when it names none; `None` for
+    /// a status that is no task.
+    pub fn of(kind: TaskType) -> Option<TaskCategory> {
+        match kind {
+            TaskType::Todo => Some(TaskCategory::Unstarted),
+            TaskType::InProgress | TaskType::OnHold => Some(TaskCategory::Started),
+            TaskType::Done => Some(TaskCategory::Completed),
+            TaskType::Cancelled => Some(TaskCategory::Canceled),
+            TaskType::NonTask => None,
+        }
+    }
+
+    /// [given] when it fits [kind], else the type's own: an open type takes
+    /// only backlog, unstarted or started, done only completed and
+    /// cancelled only canceled.
+    pub fn fitting(kind: TaskType, given: Option<TaskCategory>) -> Option<TaskCategory> {
+        let fits = |category: TaskCategory| match kind {
+            TaskType::Todo | TaskType::InProgress | TaskType::OnHold => {
+                matches!(category, TaskCategory::Backlog | TaskCategory::Unstarted | TaskCategory::Started)
+            }
+            TaskType::Done => category == TaskCategory::Completed,
+            TaskType::Cancelled => category == TaskCategory::Canceled,
+            TaskType::NonTask => false,
+        };
+        given.filter(|category| fits(*category)).or_else(|| Self::of(kind))
     }
 }
 
@@ -54,11 +117,13 @@ pub struct TaskStatus {
     pub name: String,
     pub next: char,
     pub kind: TaskType,
+    /// How far along it is; `None` for a status that is no task.
+    pub category: Option<TaskCategory>,
 }
 
 impl TaskStatus {
     fn new(symbol: char, name: &str, next: char, kind: TaskType) -> TaskStatus {
-        TaskStatus { symbol, name: name.to_string(), next, kind }
+        TaskStatus { symbol, name: name.to_string(), next, kind, category: TaskCategory::of(kind) }
     }
 
     /// One of ` `, `x`, `/` and `-`, which every app has its own look for.
@@ -133,15 +198,19 @@ impl TaskStatuses {
             let name = get("name");
             let next = get("next").and_then(|s| s.chars().next());
             let kind = get("type").and_then(|t| TaskType::parse(&t));
+            let category = get("category").and_then(|c| TaskCategory::parse(&c));
             if let Some(known) = statuses.all.iter_mut().find(|s| s.symbol == symbol) {
                 if let Some(name) = name {
                     known.name = name;
                 }
                 known.next = next.unwrap_or(known.next);
                 known.kind = kind.unwrap_or(known.kind);
+                known.category = TaskCategory::fitting(known.kind, category);
             } else {
                 let name = name.unwrap_or_else(|| format!("[{symbol}]"));
-                statuses.all.push(TaskStatus { symbol, name, next: next.unwrap_or(' '), kind: kind.unwrap_or(TaskType::Todo) });
+                let kind = kind.unwrap_or(TaskType::Todo);
+                let category = TaskCategory::fitting(kind, category);
+                statuses.all.push(TaskStatus { symbol, name, next: next.unwrap_or(' '), kind, category });
             }
         }
         Some(statuses)
@@ -164,7 +233,7 @@ impl TaskStatuses {
                 }
                 let name = item["name"].as_str().filter(|n| !n.trim().is_empty()).map_or_else(|| format!("[{symbol}]"), str::to_string);
                 let next = one_char(&item["nextStatusSymbol"]).unwrap_or(' ');
-                all.push(TaskStatus { symbol, name, next, kind });
+                all.push(TaskStatus { symbol, name, next, kind, category: TaskCategory::of(kind) });
             }
         }
         let defaults = [
@@ -198,6 +267,19 @@ impl TaskStatuses {
             return found.kind;
         }
         if symbol == 'X' { TaskType::Done } else { TaskType::Todo }
+    }
+
+    /// The category of the status [symbol] stands for.
+    pub fn category(&self, symbol: char) -> Option<TaskCategory> {
+        match self.all.iter().find(|s| s.symbol == symbol) {
+            Some(found) => found.category,
+            None => TaskCategory::of(self.kind(symbol)),
+        }
+    }
+
+    /// The vault's first status of [kind], in the settings' order.
+    pub fn first(&self, kind: TaskType) -> Option<&TaskStatus> {
+        self.all.iter().find(|s| s.kind == kind)
     }
 
     /// The statuses of the vault open now, for the rules that are given only
@@ -264,6 +346,29 @@ mod tests {
         let renamed = TaskStatuses::from_settings(&own).unwrap();
         assert_eq!(renamed.all.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Todo", "Finished", "In Progress", "Cancelled"]);
         assert_eq!(TaskStatuses::from_settings(&crate::OwnSettings::new("[reader]\nfolded = true\n", None)), None);
+    }
+
+    #[test]
+    fn on_hold_is_open_and_started() {
+        let own = crate::OwnSettings::new(
+            "[tasks.statuses.waiting]\nsymbol = \"w\"\nname = \"Waiting\"\nnext = \"x\"\ntype = \"ON_HOLD\"\ncategory = \"started\"\n\
+             [tasks.statuses.shipped]\nsymbol = \"s\"\ntype = \"DONE\"\ncategory = \"backlog\"\n\
+             [tasks.statuses.someday]\nsymbol = \"z\"\ntype = \"TODO\"\ncategory = \"backlog\"\n",
+            None,
+        );
+        let statuses = TaskStatuses::from_settings(&own).unwrap();
+        let waiting = statuses.status('w');
+        assert_eq!((waiting.kind, waiting.category), (TaskType::OnHold, Some(TaskCategory::Started)));
+        assert!(!waiting.kind.is_closed());
+        assert_eq!(statuses.first(TaskType::OnHold).map(|s| s.symbol), Some('w'));
+        assert_eq!(statuses.category('s'), Some(TaskCategory::Completed));
+        assert_eq!(statuses.category('z'), Some(TaskCategory::Backlog));
+        // Without a category, the type's own.
+        assert_eq!(statuses.category(' '), Some(TaskCategory::Unstarted));
+        assert_eq!(statuses.category('/'), Some(TaskCategory::Started));
+        assert_eq!(statuses.category('-'), Some(TaskCategory::Canceled));
+        assert_eq!(statuses.category('?'), Some(TaskCategory::Unstarted));
+        assert_eq!(TaskStatuses::default().first(TaskType::OnHold), None);
     }
 
     #[test]

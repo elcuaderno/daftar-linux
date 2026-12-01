@@ -296,6 +296,7 @@ impl LivePreview {
         match statuses.kind(symbol) {
             TaskType::Todo => BoxLook { icon: "square", color: "list-marker" },
             TaskType::InProgress => BoxLook { icon: "square-dot", color: "accent" },
+            TaskType::OnHold => BoxLook { icon: "calendar-clock", color: "orange" },
             TaskType::Done => BoxLook { icon: "square-check-big", color: "done-color" },
             TaskType::Cancelled => BoxLook { icon: "square-x", color: "done-color" },
             TaskType::NonTask => BoxLook { icon: "square-dashed", color: "list-marker" },
@@ -333,7 +334,7 @@ impl LivePreview {
     pub fn chips(line: &str, today: Day, statuses: &TaskStatuses) -> Vec<Chip> {
         let Some(task) = Self::task_box(line) else { return Vec::new() };
         let kind = statuses.kind(task.symbol);
-        let (open, closed) = (matches!(kind, TaskType::Todo | TaskType::InProgress), kind.is_closed());
+        let (open, closed) = (matches!(kind, TaskType::Todo | TaskType::InProgress | TaskType::OnHold), kind.is_closed());
         let chars: Vec<char> = line.chars().collect();
         // A `^block` id ends the line's text: a rule stops before it.
         let end = BLOCK_ID.find(line).map_or(chars.len(), |id| line[..id.start()].chars().count());

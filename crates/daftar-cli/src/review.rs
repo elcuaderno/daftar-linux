@@ -61,7 +61,7 @@ pub fn markdown(root: &Path, index: &VaultIndex, hidden: impl Fn(&str) -> bool, 
     }
     tasks.sort_by(|a, b| (a.path, a.task.line).cmp(&(b.path, b.task.line)));
     let kind = |t: &Found| statuses.kind(t.task.status);
-    let open = |t: &&Found| matches!(kind(t), TaskType::Todo | TaskType::InProgress);
+    let open = |t: &&Found| matches!(kind(t), TaskType::Todo | TaskType::InProgress | TaskType::OnHold);
     let ahead = Week { from: today, to: today.adding_days(6) };
     let now = today.to_string();
 

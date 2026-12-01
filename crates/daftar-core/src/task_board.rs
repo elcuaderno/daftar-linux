@@ -37,6 +37,9 @@ impl Grouping {
 pub enum Drop {
     /// The status, and the reason for it, asked for when a task is cancelled.
     Status(char, Option<String>),
+    /// An `ON_HOLD` status, and who the task waits for, asked for at the
+    /// drop; `None` for no one (`docs/specs/work-items.md`, 4.3).
+    Waiting(char, Option<String>),
     /// The due date; `None` takes it away.
     Due(Option<String>),
     /// The Tasks plugin's Postpone: see `TaskLine::postponed`.
@@ -136,6 +139,12 @@ impl TaskBoard {
     /// The board of [tasks]. Done and cancelled tasks show when they closed
     /// within [closed_within] days, or all of them when it is `None`.
     pub fn columns(tasks: &[VaultTask], by: Grouping, today: Day, closed_within: Option<i64>) -> Vec<Column> {
+        Self::columns_in(&TaskStatuses::current(), tasks, by, today, closed_within)
+    }
+
+    /// `columns` with the vault's [statuses]: a Waiting column stands
+    /// between In Progress and Done when they have an `ON_HOLD` status.
+    pub fn columns_in(statuses: &TaskStatuses, tasks: &[VaultTask], by: Grouping, today: Day, closed_within: Option<i64>) -> Vec<Column> {
         let column =
             |id: &str, title: &str, tasks: Vec<VaultTask>, drop: Option<Drop>| Column { id: id.into(), title: title.into(), tasks, drop };
         match by {
@@ -145,11 +154,11 @@ impl TaskBoard {
                     None => true,
                     Some(since) => date.as_deref().and_then(Day::parse).is_some_and(|d| d >= since),
                 };
-                let (mut todo, mut doing, mut done, mut cancelled) = (vec![], vec![], vec![], vec![]);
-                let statuses = TaskStatuses::current();
+                let (mut todo, mut doing, mut waiting, mut done, mut cancelled) = (vec![], vec![], vec![], vec![], vec![]);
                 for task in tasks {
                     match statuses.kind(task.task.status) {
                         TaskType::InProgress => doing.push(task.clone()),
+                        TaskType::OnHold => waiting.push(task.clone()),
                         TaskType::Done => {
                             if recent(&task.task.done) {
                                 done.push(task.clone());
@@ -166,14 +175,20 @@ impl TaskBoard {
                 }
                 todo.sort_by(open);
                 doing.sort_by(open);
+                waiting.sort_by(open);
                 done.sort_by(|a, b| closed(a.task.done.as_deref(), b.task.done.as_deref(), a, b));
                 cancelled.sort_by(|a, b| closed(a.task.cancelled.as_deref(), b.task.cancelled.as_deref(), a, b));
-                vec![
+                let mut columns = vec![
                     column("todo", "To Do", todo, Some(Drop::Status(' ', None))),
                     column("doing", "In Progress", doing, Some(Drop::Status('/', None))),
-                    column("done", "Done", done, Some(Drop::Status('x', None))),
-                    column("cancelled", "Cancelled", cancelled, Some(Drop::Status('-', None))),
-                ]
+                ];
+                // Waiting, between In Progress and Done, only in a vault with an `ON_HOLD` status.
+                if let Some(on_hold) = statuses.first(TaskType::OnHold) {
+                    columns.push(column("waiting", "Waiting", waiting, Some(Drop::Waiting(on_hold.symbol, None))));
+                }
+                columns.push(column("done", "Done", done, Some(Drop::Status('x', None))));
+                columns.push(column("cancelled", "Cancelled", cancelled, Some(Drop::Status('-', None))));
+                columns
             }
             Grouping::Day => {
                 let (tomorrow, week) = (today.adding_days(1), today.adding_days(7));
@@ -236,6 +251,11 @@ impl TaskBoard {
                 let status = if statuses.kind(*status) == statuses.kind(fields.status) { fields.status } else { *status };
                 return TaskLine::with_status(raw, status, reason.as_deref(), &today.to_string());
             }
+            Drop::Waiting(status, waiting) => {
+                let statuses = TaskStatuses::current();
+                let status = if statuses.kind(*status) == statuses.kind(fields.status) { fields.status } else { *status };
+                return TaskLine::with_status_waiting(raw, status, None, Some(waiting.as_deref().unwrap_or("")), &today.to_string());
+            }
             Drop::Due(day) => {
                 if fields.due == *day {
                     return None;
@@ -275,15 +295,16 @@ fn rank(priority: Option<&str>) -> u8 {
 }
 
 impl VaultEdits {
-    /// The task on [line] of [text] set to exactly [status], with [reason]:
-    /// see `TaskLine::with_status`. [task] is what was shown, whose status and
-    /// words the line must still hold.
+    /// The task on [line] of [text] set to exactly [status], with [reason]
+    /// and who it is [waiting] for: see `TaskLine::with_status_waiting`.
+    /// [task] is what was shown, whose status and words the line must still hold.
     pub fn set_task_status(
         text: &str,
         line: usize,
         task: &ParsedTask,
         status: char,
         reason: Option<&str>,
+        waiting: Option<&str>,
         today: Day,
     ) -> Result<String, Failure> {
         let mut lines: Vec<String> = text.split('\n').map(String::from).collect();
@@ -294,7 +315,9 @@ impl VaultEdits {
         if now.status != task.status || now.text != task.text {
             return Err(Failure::TaskMoved);
         }
-        let Some(replacement) = TaskLine::with_status(&clean, status, reason, &today.to_string()) else { return Ok(text.to_string()) };
+        let Some(replacement) = TaskLine::with_status_waiting(&clean, status, reason, waiting, &today.to_string()) else {
+            return Ok(text.to_string());
+        };
         lines.splice(line..=line, replacement.into_iter().map(|l| if crlf { l + "\r" } else { l }));
         Ok(lines.join("\n"))
     }
@@ -354,6 +377,25 @@ mod tests {
         assert_eq!(texts(&columns[2]), ["Shipped"]);
         assert_eq!(texts(&columns[3]), ["Dropped"]);
         assert_eq!(TaskBoard::columns(&tasks, Grouping::Status, today(), None)[2].tasks.len(), 2);
+    }
+
+    #[test]
+    fn a_waiting_column_stands_before_done_in_a_vault_with_on_hold() {
+        let own = crate::OwnSettings::new("[tasks.statuses.waiting]\nsymbol = \"w\"\nname = \"Waiting\"\ntype = \"ON_HOLD\"\n", None);
+        let statuses = TaskStatuses::from_settings(&own).unwrap();
+        let tasks = [task_at("- [w] Release [waiting:: Arian]", "Tasks/Work.md", 0), task_at("- [/] Build", "Tasks/Work.md", 1)];
+        let columns = TaskBoard::columns_in(&statuses, &tasks, Grouping::Status, today(), Some(14));
+        assert_eq!(columns.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["todo", "doing", "waiting", "done", "cancelled"]);
+        assert_eq!(texts(&columns[2]), ["Release"]);
+        assert_eq!(columns[2].drop, Some(Drop::Waiting('w', None)));
+        // Without one, no Waiting column.
+        let plain = TaskBoard::columns_in(&TaskStatuses::default(), &tasks, Grouping::Status, today(), Some(14));
+        assert!(plain.iter().all(|c| c.id != "waiting"));
+        // A drop on its own status writes only who it waits for.
+        let waiting = |raw: &str, who: Option<&str>| TaskBoard::moved(raw, &Drop::Waiting(' ', who.map(String::from)), today());
+        assert_eq!(waiting("- [ ] T 📅 2026-10-27", Some("Arian")), Some(vec!["- [ ] T [waiting:: Arian] 📅 2026-10-27".to_string()]));
+        assert_eq!(waiting("- [ ] T [waiting:: Arian]", None), Some(vec!["- [ ] T".to_string()]));
+        assert_eq!(waiting("- [ ] T", None), None);
     }
 
     #[test]

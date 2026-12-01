@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 
 use crate::editor_commands::line_range;
-use crate::task_line::TaskReason;
+use crate::task_line::InlineFields;
 use crate::task_status::{TaskStatuses, TaskType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -351,8 +351,8 @@ fn style(line: &str, start: usize, before: &BlockState, after: &BlockState, out:
             push!(kind, l.at(end..line.len()));
         }
         each(&TASK_METADATA, line, |m| push!(Kind::Metadata, l.at(m.get(0).unwrap().range())));
-        if let Some(reason) = TaskReason::range(&line[end..]) {
-            push!(Kind::Metadata, l.at(end + reason.start..end + reason.end));
+        for field in InlineFields::ranges(&line[end..]) {
+            push!(Kind::Metadata, l.at(end + field.start..end + field.end));
         }
     } else if let Ok(Some(caps)) = LIST.captures(rest) {
         let marker = caps.get(1).unwrap();

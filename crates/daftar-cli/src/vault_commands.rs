@@ -119,7 +119,7 @@ pub fn set_status(root: &Path, path: &str, at: usize, symbol: &str, reason: Opti
     let text = fs::read_to_string(root.join(path)).map_err(|e| format!("{path}: {e}"))?;
     let raw = text.split('\n').nth(at).ok_or_else(|| format!("{path} has no line {}", at + 1))?;
     let task = TaskLine::parse(raw.trim_end_matches('\r'), at, "").ok_or_else(|| format!("{path}:{} is not a task", at + 1))?;
-    VaultEdits::apply(path, root, |now| VaultEdits::set_task_status(now, at, &task, status, reason, today)).map_err(|e| e.to_string())?;
+    VaultEdits::apply(path, root, |now| VaultEdits::set_task_status(now, at, &task, status, reason, None, today)).map_err(|e| e.to_string())?;
     let after = fs::read_to_string(root.join(path)).unwrap_or_default();
     let line = if after.split('\n').count() > text.split('\n').count() { at + 1 } else { at };
     Ok(after.split('\n').nth(line).unwrap_or_default().trim_end_matches('\r').to_string())

@@ -268,6 +268,7 @@ fn line_block(body: &str, depth: usize, callout: &mut Option<String>, quote: Vec
                 (_, TaskType::Done) => ("☑", theme.green),
                 (_, TaskType::Cancelled | TaskType::NonTask) => ("☒", theme.done),
                 (_, TaskType::InProgress) => ("◐", theme.accent),
+                (_, TaskType::OnHold) => ("◔", theme.orange),
                 (_, TaskType::Todo) => ("☐", theme.accent),
             };
             block.prefix.push(Span::raw(pad.clone()));

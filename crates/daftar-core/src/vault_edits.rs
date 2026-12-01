@@ -21,6 +21,8 @@ pub enum Failure {
     Unwritable(String),
     /// The vault is a read-only clone (`daftar.readonly`): nothing in it is written.
     ReadOnly,
+    /// A dependency of a task on itself.
+    BlocksItself,
 }
 
 impl fmt::Display for Failure {
@@ -31,6 +33,7 @@ impl fmt::Display for Failure {
             Failure::Unreadable => write!(f, "the note could not be read"),
             Failure::Unwritable(why) => write!(f, "the note could not be written: {why}"),
             Failure::ReadOnly => write!(f, "{}", VaultEdits::READ_ONLY),
+            Failure::BlocksItself => write!(f, "a task cannot block itself"),
         }
     }
 }
@@ -38,6 +41,15 @@ impl fmt::Display for Failure {
 impl std::error::Error for Failure {}
 
 pub struct VaultEdits;
+
+/// A task as it was read: its note, its line (from 0) and its text, which
+/// the line must still hold when it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskAt {
+    pub path: String,
+    pub line: usize,
+    pub text: String,
+}
 
 impl VaultEdits {
     /// What a refused write says, in the app and on the command line.
@@ -94,8 +106,8 @@ impl VaultEdits {
 
     /// The task on [line] of [text] written from [fields]. [before] is the
     /// task the form was opened on, which the line must still hold. A new
-    /// status is set as `TaskLine::with_status` sets it: its dates, a repeat,
-    /// and the old reason gone unless the form gave a new one.
+    /// status is set as `TaskLine::with_status_waiting` sets it: its dates, a
+    /// repeat, and the old reason and waiting gone unless the form gave new ones.
     pub fn edit_task(text: &str, line: usize, before: &TaskFields, fields: &TaskFields) -> Result<String, Failure> {
         let mut lines: Vec<String> = text.split('\n').map(String::from).collect();
         let raw = lines.get(line).ok_or(Failure::TaskMoved)?;
@@ -105,15 +117,94 @@ impl VaultEdits {
             return Err(Failure::TaskMoved);
         }
         let status = fields.status;
-        let written = TaskFields { status: before.status, reason: before.reason.clone(), ..fields.clone() };
+        let written =
+            TaskFields { status: before.status, reason: before.reason.clone(), waiting: before.waiting.clone(), ..fields.clone() };
         let edited = TaskLine::edited(clean, &written).ok_or(Failure::TaskMoved)?;
         let reason = (fields.reason != before.reason).then(|| fields.reason.clone().unwrap_or_default());
-        let replacement = match TaskLine::with_status(&edited, status, reason.as_deref(), &Day::today().to_string()) {
+        let waiting = (fields.waiting != before.waiting).then(|| fields.waiting.clone().unwrap_or_default());
+        let today = Day::today().to_string();
+        let replacement = match TaskLine::with_status_waiting(&edited, status, reason.as_deref(), waiting.as_deref(), &today) {
             Some(lines) => lines,
             None => vec![edited],
         };
         lines.splice(line..=line, replacement.into_iter().map(|l| if crlf { l + "\r" } else { l }));
         Ok(lines.join("\n"))
+    }
+
+    /// [text] with the task on [line] changed by [change], once the line
+    /// still holds the task [expected] names (`TaskLine::holds`); the text
+    /// as it is when [change] changes nothing.
+    pub fn edit_line(text: &str, line: usize, expected: &str, change: impl FnOnce(&str) -> Option<String>) -> Result<String, Failure> {
+        let mut lines: Vec<&str> = text.split('\n').collect();
+        let raw = *lines.get(line).ok_or(Failure::TaskMoved)?;
+        let clean = raw.strip_suffix('\r').unwrap_or(raw);
+        if !TaskLine::holds(clean, expected) {
+            return Err(Failure::TaskMoved);
+        }
+        let Some(changed) = change(clean) else { return Ok(text.to_string()) };
+        let changed = if raw.ends_with('\r') { changed + "\r" } else { changed };
+        lines[line] = &changed;
+        Ok(lines.join("\n"))
+    }
+
+    /// The task [task] as its note has it now: refused when its line no
+    /// longer holds it.
+    fn task_now(root: &Path, task: &TaskAt) -> Result<crate::ParsedTask, Failure> {
+        let file = Self::within(root, &task.path).ok_or(Failure::Unreadable)?;
+        let text = fs::read_to_string(file).map_err(|_| Failure::Unreadable)?;
+        let raw = text.split('\n').nth(task.line).ok_or(Failure::TaskMoved)?.trim_end_matches('\r');
+        if !TaskLine::holds(raw, &task.text) {
+            return Err(Failure::TaskMoved);
+        }
+        TaskLine::parse(raw, task.line, "").ok_or(Failure::TaskMoved)
+    }
+
+    /// Gives [task] an ID (`🆔`) drawn by [new_id], or keeps the one it
+    /// has, and answers it (`docs/specs/work-items.md`, 3.2).
+    pub fn add_task_id(root: &Path, task: &TaskAt, new_id: impl FnOnce() -> String) -> Result<String, Failure> {
+        Self::writable(root)?;
+        if let Some(id) = Self::task_now(root, task)?.id {
+            return Ok(id);
+        }
+        let id = new_id();
+        Self::apply(&task.path, root, |text| Self::edit_line(text, task.line, &task.text, |raw| TaskLine::with_id(raw, &id)))?;
+        Ok(id)
+    }
+
+    /// Makes [blocked] wait on [blocker]: the blocker gets an ID drawn by
+    /// [new_id] when it has none, and the blocked task gets that ID in its
+    /// `⛔`, each line refused when it moved. Answers the blocker's ID.
+    pub fn link_tasks(root: &Path, blocked: &TaskAt, blocker: &TaskAt, new_id: impl FnOnce() -> String) -> Result<String, Failure> {
+        Self::writable(root)?;
+        if blocked.path == blocker.path && blocked.line == blocker.line {
+            return Err(Failure::BlocksItself);
+        }
+        let has = Self::task_now(root, blocker)?.id;
+        Self::task_now(root, blocked)?;
+        let id = has.clone().unwrap_or_else(new_id);
+        let give = |text: &str| {
+            if has.is_some() {
+                Ok(text.to_string())
+            } else {
+                Self::edit_line(text, blocker.line, &blocker.text, |raw| TaskLine::with_id(raw, &id))
+            }
+        };
+        let wait = |text: &str| Self::edit_line(text, blocked.line, &blocked.text, |raw| TaskLine::with_dependency(raw, &id));
+        if blocked.path == blocker.path {
+            Self::apply(&blocked.path, root, |text| wait(&give(text)?))?;
+        } else {
+            Self::apply(&blocker.path, root, give)?;
+            Self::apply(&blocked.path, root, wait)?;
+        }
+        Ok(id)
+    }
+
+    /// Takes [id] out of [blocked]'s `⛔`, and the `⛔` with it when the
+    /// list is left empty; the blocker keeps its ID.
+    pub fn unlink_tasks(root: &Path, blocked: &TaskAt, id: &str) -> Result<(), Failure> {
+        Self::apply(&blocked.path, root, |text| {
+            Self::edit_line(text, blocked.line, &blocked.text, |raw| TaskLine::without_dependency(raw, id))
+        })
     }
 
     /// Applies [edit] to the file at [path] in [root], written in place
@@ -339,6 +430,46 @@ mod tests {
         assert_eq!(VaultEdits::edit_task(text, 0, &before, &open).unwrap(), "- [ ] Ship 📅 2026-11-02\n");
         let cleared = TaskFields { reason: None, ..before.clone() };
         assert_eq!(VaultEdits::edit_task(text, 0, &before, &cleared).unwrap(), "- [/] Ship 📅 2026-11-02\n");
+    }
+
+    fn at(path: &str, line: usize, text: &str) -> TaskAt {
+        TaskAt { path: path.into(), line, text: text.into() }
+    }
+
+    #[test]
+    fn adding_a_dependency_gives_the_blocker_an_id() {
+        let root = tempfile::tempdir().unwrap();
+        let note = "---\nprefix: hu\n---\n- [ ] A ⏳ 2026-12-02\n- [ ] B ⛔ x9 📅 2026-12-05\n";
+        fs::write(root.path().join("T.md"), note).unwrap();
+        let mut draws = [3, 0, 7, 9].into_iter();
+        let id = VaultEdits::link_tasks(root.path(), &at("T.md", 4, "B"), &at("T.md", 3, "A"), || {
+            crate::TaskIds::draw(Some("hu"), |_| false, |_| draws.next().unwrap())
+        })
+        .unwrap();
+        assert!(id.starts_with("hu-") && id.len() == 7, "{id}");
+        let text = fs::read_to_string(root.path().join("T.md")).unwrap();
+        assert_eq!(text, format!("---\nprefix: hu\n---\n- [ ] A 🆔 {id} ⏳ 2026-12-02\n- [ ] B ⛔ x9,{id} 📅 2026-12-05\n"));
+        // Again: the blocker keeps its ID and the list does not take it twice.
+        let again = VaultEdits::link_tasks(root.path(), &at("T.md", 4, "B"), &at("T.md", 3, "A"), || unreachable!()).unwrap();
+        assert_eq!(again, id);
+        assert_eq!(fs::read_to_string(root.path().join("T.md")).unwrap(), text);
+        // A task blocking itself is refused, and so is a line that moved.
+        assert_eq!(VaultEdits::link_tasks(root.path(), &at("T.md", 3, "A"), &at("T.md", 3, "A"), String::new), Err(Failure::BlocksItself));
+        assert_eq!(VaultEdits::link_tasks(root.path(), &at("T.md", 4, "B"), &at("T.md", 3, "Z"), String::new), Err(Failure::TaskMoved));
+        // Across notes, and taken away again: the blocker keeps its ID.
+        fs::write(root.path().join("U.md"), "- [ ] C\n").unwrap();
+        VaultEdits::link_tasks(root.path(), &at("U.md", 0, "C"), &at("T.md", 3, "A"), || unreachable!()).unwrap();
+        assert_eq!(fs::read_to_string(root.path().join("U.md")).unwrap(), format!("- [ ] C ⛔ {id}\n"));
+        VaultEdits::unlink_tasks(root.path(), &at("U.md", 0, "C"), &id).unwrap();
+        assert_eq!(fs::read_to_string(root.path().join("U.md")).unwrap(), "- [ ] C\n");
+        VaultEdits::unlink_tasks(root.path(), &at("T.md", 4, "B"), &id).unwrap();
+        assert!(
+            fs::read_to_string(root.path().join("T.md")).unwrap().contains(&format!("- [ ] A 🆔 {id} ⏳ 2026-12-02\n- [ ] B ⛔ x9 📅"))
+        );
+        // An ID is added once, and kept.
+        assert_eq!(VaultEdits::add_task_id(root.path(), &at("U.md", 0, "C"), || "c1".into()).unwrap(), "c1");
+        assert_eq!(VaultEdits::add_task_id(root.path(), &at("U.md", 0, "C"), || unreachable!()).unwrap(), "c1");
+        assert_eq!(fs::read_to_string(root.path().join("U.md")).unwrap(), "- [ ] C 🆔 c1\n");
     }
 
     #[test]

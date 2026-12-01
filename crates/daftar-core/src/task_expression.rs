@@ -6,6 +6,7 @@
 //! Anything else fails to parse, so the line is reported rather than guessed
 //! at. The rules are Daftar's on the phone (`TaskExpression.kt`).
 
+use crate::task_status::TaskCategory;
 use crate::tasks_query::{QueryTask, TaskState};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +66,13 @@ impl TaskExpression {
             "status.name" => Box::new(|t| Value::String(t.status_name.clone())),
             "status.symbol" => Box::new(|t| Value::String(t.symbol.to_string())),
             "reason" => Box::new(|t| t.reason.clone().map_or(Value::Null, Value::String)),
+            "status.category" => Box::new(|t| Value::String(t.category.map_or_default(TaskCategory::name).into())),
+            "id" => Box::new(|t| t.id.clone().map_or(Value::Null, Value::String)),
+            "dependsOn" => Box::new(|t| Value::List(t.depends_on.iter().cloned().map(Value::String).collect())),
+            "isBlocked" => Box::new(|t| Value::Bool(t.blocked)),
+            "isBlocking" => Box::new(|t| Value::Bool(t.blocking)),
+            "waiting" => Box::new(|t| t.waiting.clone().map_or(Value::Null, Value::String)),
+            "epic" => Box::new(|t| t.epic.clone().map_or(Value::Null, Value::String)),
             "description" => Box::new(|t| Value::String(t.text.clone())),
             "heading" => Box::new(|t| if t.section.trim().is_empty() { Value::Null } else { Value::String(t.section.clone()) }),
             "hasHeading" => Box::new(|t| Value::Bool(!t.section.trim().is_empty())),

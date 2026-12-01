@@ -205,6 +205,13 @@ const ALLOWED: &[(&str, Rule)] = &[
     ("notifications.digest_filter", Rule::List),
     ("jobs.waiting", Rule::List),
     ("jobs.closed", Rule::List),
+    // docs/specs/work-items.md.
+    ("work.archive_folder", Rule::InVault),
+    ("work.archive_after_days", Rule::Int(0, 36500)),
+    ("work.tasks_folder", Rule::InVault),
+    ("work.epic_statuses", Rule::List),
+    ("work.epic_closed", Rule::List),
+    ("work.reason_max", Rule::Int(1, 10000)),
 ];
 
 /// What a key of a section with names in it must be: a task status
@@ -217,7 +224,8 @@ fn named_rule(key: &str) -> Option<Rule> {
         return match name {
             "symbol" | "next" => Some(Rule::Char),
             "name" => Some(Rule::Name),
-            "type" => Some(Rule::Choice(&["TODO", "IN_PROGRESS", "DONE", "CANCELLED", "NON_TASK"])),
+            "type" => Some(Rule::Choice(&["TODO", "IN_PROGRESS", "ON_HOLD", "DONE", "CANCELLED", "NON_TASK"])),
+            "category" => Some(Rule::Choice(&["backlog", "unstarted", "started", "completed", "canceled"])),
             _ => None,
         };
     }

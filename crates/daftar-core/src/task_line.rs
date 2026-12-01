@@ -31,8 +31,19 @@ pub struct ParsedTask {
     pub priority: Option<String>,
     /// Why it is cancelled, or waiting: its `[reason:: …]` field.
     pub reason: Option<String>,
+    /// Who owes the next step: its `[waiting:: …]` field.
+    pub waiting: Option<String>,
+    /// The epic it is put in: its `[epic:: …]` field, as written.
+    pub epic: Option<String>,
+    /// Its `🆔`, when that is an ID.
+    pub id: Option<String>,
+    /// The IDs of its `⛔`: the tasks it waits to start on.
+    pub depends_on: Vec<String>,
     /// Indented under another item.
     pub nested: bool,
+    /// How far it is indented, in columns (a tab is 4), inside its quote
+    /// or callout: a sub-task is indented more than its parent.
+    pub depth: usize,
 }
 
 impl ParsedTask {
@@ -82,7 +93,9 @@ static SYMBOLS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(||
         ("🏁", "onCompletion"),
     ])
 });
-static VALUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9A-Za-z/,:. -]{0,32}$").unwrap());
+static VALUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9A-Za-z_/,:. -]{0,32}$").unwrap());
+/// A `⛔` list may name many tasks.
+static BLOCKED_VALUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9A-Za-z_/,:. -]{0,512}$").unwrap());
 static DATE_VALUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}$").unwrap());
 static TRAILING_TAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.*?)((?:\s*#[\p{L}\p{N}_/-]+)+)$").unwrap());
 const DATED: [&str; 6] = ["done", "created", "scheduled", "cancelled", "due", "start"];
@@ -103,7 +116,13 @@ impl TaskMetadata {
         if kind == "priority" {
             return false;
         }
-        if DATED.contains(&kind) { DATE_VALUE.is_match(value) } else { VALUE.is_match(value) }
+        if DATED.contains(&kind) {
+            DATE_VALUE.is_match(value)
+        } else if kind == "blocked" {
+            BLOCKED_VALUE.is_match(value)
+        } else {
+            VALUE.is_match(value)
+        }
     }
 
     /// The sentence and its metadata, in the order written. From the right:
@@ -158,6 +177,8 @@ static CLOSED_DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]*(?:✅
 const DONE: &str = "✅";
 const CANCELLED: &str = "❌";
 const RECUR: &str = "🔁";
+const ID: &str = "🆔";
+const BLOCKED: &str = "⛔";
 const MOVED: [&str; 3] = ["📅", "⏳", "🛫"];
 
 /// The rules are Daftar's on Android (`TaskLine.kt`) and macOS
@@ -185,10 +206,12 @@ impl TaskLine {
         let status = caps[2].chars().next()?;
         let body = if caps[3].contains('^') { BLOCK_ID.replace(&caps[3], "") } else { Cow::Borrowed(&caps[3]) };
         let (text, meta) = TaskMetadata::split(&body);
-        let (text, reason) = TaskReason::take(&text);
+        let (text, fields) = InlineFields::take(&text);
         let date = |emoji: &str| meta.iter().find(|m| m.emoji == emoji).map(|m| m.value.clone()).filter(|v| !v.is_empty());
         let prefix = &caps[1];
         let indent: String = prefix.chars().take_while(|c| matches!(c, ' ' | '\t' | '>')).collect();
+        // Inside a quote or a callout, the columns after its last `>`.
+        let depth = indent.rsplit('>').next().unwrap_or_default().chars().map(|c| if c == '\t' { 4 } else { 1 }).sum();
         Some(ParsedTask {
             line,
             status,
@@ -202,8 +225,13 @@ impl TaskLine {
             cancelled: date(CANCELLED),
             recurring: date(RECUR),
             priority: meta.iter().find(|m| TaskMetadata::kind(&m.emoji) == Some("priority")).map(|m| m.emoji.clone()),
-            reason,
+            reason: fields.reason,
+            waiting: fields.waiting,
+            epic: fields.epic,
+            id: meta.iter().find(|m| m.emoji == ID).map(|m| m.value.clone()).filter(|v| TaskIds::is_id(v)),
+            depends_on: meta.iter().find(|m| m.emoji == BLOCKED).map_or_default(|m| TaskIds::list(&m.value)),
             nested: indent.contains([' ', '\t']),
+            depth,
         })
     }
 
@@ -222,8 +250,8 @@ impl TaskLine {
             let start = found.get(0).unwrap().start();
             body.truncate(start);
         }
-        // The reason was the old status's: it goes with it.
-        let body = TaskReason::remove(&body);
+        // The reason and who it waits for were the old status's: they go with it.
+        let body = InlineFields::without(&body, &["reason", "waiting"]);
         if Self::is_closed(status) {
             let text = CLOSED_DATE.replace_all(&body, "");
             return Some(vec![format!("{prefix}[ ] {text}{id}")]);
@@ -243,26 +271,44 @@ impl TaskLine {
     /// away; to the same status only the reason changes. `None` when nothing
     /// does.
     pub fn with_status(raw: &str, status: char, reason: Option<&str>, today: &str) -> Option<Vec<String>> {
+        Self::with_status_waiting(raw, status, reason, None, today)
+    }
+
+    /// `with_status`, and who the task waits for: the old `[waiting:: …]`
+    /// goes with the old status as the reason does, unless [waiting] gives
+    /// one, and a blank one takes it away (`docs/specs/work-items.md`).
+    pub fn with_status_waiting(raw: &str, status: char, reason: Option<&str>, waiting: Option<&str>, today: &str) -> Option<Vec<String>> {
         let statuses = TaskStatuses::current();
         let mut fields = Self::fields(raw)?;
-        let given = reason.map(|r| Some(r.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|r| !r.is_empty()));
+        let one_line = |text: &str| Some(text.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
+        let given = reason.map(one_line);
+        let waiting = waiting.map(one_line);
         if status == fields.status {
-            let reason = given?;
-            if fields.reason == reason {
+            if given.is_none() && waiting.is_none() {
                 return None;
             }
-            fields.reason = reason;
-            return Self::edited(raw, &fields).map(|line| vec![line]);
+            let mut changed = fields.clone();
+            if let Some(reason) = given {
+                changed.reason = reason;
+            }
+            if let Some(waiting) = waiting {
+                changed.waiting = waiting;
+            }
+            if changed == fields {
+                return None;
+            }
+            return Self::edited(raw, &changed).map(|line| vec![line]);
         }
-        let reason = given.flatten();
+        let (reason, waiting) = (given.flatten(), waiting.flatten());
         let (from, to) = (statuses.kind(fields.status), statuses.kind(status));
         if to == TaskType::Done && !from.is_closed() {
             let mut lines = Self::toggled(raw, today)?;
-            if status != 'x' || reason.is_some() {
+            if status != 'x' || reason.is_some() || waiting.is_some() {
                 let last = lines.last_mut()?;
                 let mut done = Self::fields(last)?;
                 done.status = status;
                 done.reason = reason;
+                done.waiting = waiting;
                 *last = Self::edited(last, &done)?;
             }
             return Some(lines);
@@ -276,6 +322,7 @@ impl TaskLine {
         fields.cancelled = date(TaskType::Cancelled, &fields.cancelled);
         fields.status = status;
         fields.reason = reason;
+        fields.waiting = waiting;
         Self::edited(raw, &fields).map(|line| vec![line])
     }
 
@@ -305,7 +352,18 @@ impl TaskLine {
             parts.push(trim_end(&format!("{} {}", m.emoji, value)).to_string());
         }
         parts.retain(|p| !p.is_empty());
-        Some(vec![format!("{prefix}[ ] {}", parts.join(" ")), format!("{prefix}[x] {} {DONE} {today}", trim_end(body))])
+        // The ID and the dependencies stay with the work still to do, so a
+        // link to the task points at it and the ID stays the vault's only one.
+        let done = if meta.iter().any(|m| m.emoji == ID || m.emoji == BLOCKED) {
+            let kept = meta
+                .iter()
+                .filter(|m| m.emoji != ID && m.emoji != BLOCKED)
+                .map(|m| trim_end(&format!("{} {}", m.emoji, m.value)).to_string());
+            std::iter::once(trim_end(&text).to_string()).chain(kept).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ")
+        } else {
+            trim_end(body).to_string()
+        };
+        Some(vec![format!("{prefix}[ ] {}", parts.join(" ")), format!("{prefix}[x] {done} {DONE} {today}")])
     }
 
     /// The line a task is on now: the recorded line when it still holds the
@@ -322,8 +380,15 @@ impl TaskLine {
     pub fn fields(raw: &str) -> Option<TaskFields> {
         let caps = FIELDS_LINE.captures(raw)?;
         let (text, meta) = TaskMetadata::split(&caps[3]);
-        let (text, reason) = TaskReason::take(&text);
-        let mut fields = TaskFields { status: caps[2].chars().next()?, text, reason, ..TaskFields::default() };
+        let (text, inline) = InlineFields::take(&text);
+        let mut fields = TaskFields {
+            status: caps[2].chars().next()?,
+            text,
+            reason: inline.reason,
+            waiting: inline.waiting,
+            epic: inline.epic,
+            ..TaskFields::default()
+        };
         for m in meta {
             let value = (!m.value.is_empty()).then(|| m.value.clone());
             match m.emoji.as_str() {
@@ -346,8 +411,10 @@ impl TaskLine {
     pub fn edited(raw: &str, fields: &TaskFields) -> Option<String> {
         let caps = FIELDS_LINE.captures(raw)?;
         let mut parts = vec![trim(&fields.text).to_string()];
-        if let Some(reason) = fields.reason.as_deref().and_then(TaskReason::field) {
-            parts.push(reason);
+        for (key, value) in [("reason", &fields.reason), ("waiting", &fields.waiting), ("epic", &fields.epic)] {
+            if let Some(field) = value.as_deref().and_then(|value| InlineFields::field(key, value)) {
+                parts.push(field);
+            }
         }
         if let Some(priority) = &fields.priority {
             parts.push(priority.clone());
@@ -396,23 +463,37 @@ impl TaskLine {
     }
 }
 
-/// Why a task is in its status, cancelled or waiting: a Dataview field in
-/// its description, `[reason:: no budget left]`, after the text and before
-/// the Tasks plugin's signifiers, which the plugin keeps as part of the
-/// description. The rules are Daftar's on macOS and Android.
-pub struct TaskReason;
+/// A task's inline fields, Dataview's `[key:: value]` in its description,
+/// after the text and before the Tasks plugin's signifiers, which the
+/// plugin keeps as part of the description: `reason` (why it is in its
+/// status, cancelled or waiting), `waiting` (who owes the next step) and
+/// `epic` (the epic it is put in). The rules are Daftar's on macOS and
+/// Android (`docs/specs/task-reasons-and-statuses.md`, `docs/specs/work-items.md`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct InlineFields {
+    pub reason: Option<String>,
+    pub waiting: Option<String>,
+    pub epic: Option<String>,
+}
 
-impl TaskReason {
-    /// Where the first field is in [text], in bytes, and its value. The key
-    /// comes straight after the bracket, in any case, and the value runs to
-    /// the bracket that closes the field, so a `[[link]]` can be in it.
-    /// A field that never closes is text.
-    fn find(text: &str) -> Option<(std::ops::Range<usize>, String)> {
+impl InlineFields {
+    /// The keys, in the order the fields are written.
+    pub const KEYS: [&'static str; 3] = ["reason", "waiting", "epic"];
+
+    /// Where the first field of each of [keys] is in [text], in bytes, with
+    /// its key and value, in the text's order. The key comes straight after
+    /// the bracket, in any case, and the value runs to the bracket that
+    /// closes the field, so a `[[link]]` can be in it. A later field with a
+    /// key already found is text, and so is a field that never closes.
+    fn find<'k>(text: &str, keys: &[&'k str]) -> Vec<(&'k str, std::ops::Range<usize>, String)> {
+        let mut found: Vec<(&str, std::ops::Range<usize>, String)> = Vec::new();
         let mut from = 0;
         while let Some(at) = text[from..].find('[').map(|i| from + i) {
             from = at + 1;
             let rest = &text[at + 1..];
-            let Some(key) = rest.get(..6).filter(|k| k.eq_ignore_ascii_case("reason")) else { continue };
+            let Some(key) = keys.iter().copied().find(|key| rest.get(..key.len()).is_some_and(|k| k.eq_ignore_ascii_case(key))) else {
+                continue;
+            };
             let after = rest[key.len()..].trim_start_matches(is_blank);
             let Some(value) = after.strip_prefix("::") else { continue };
             let start = text.len() - value.len();
@@ -426,37 +507,68 @@ impl TaskReason {
                 (depth == 0).then_some(start + i)
             });
             let Some(close) = close else { continue };
-            return Some((at..close + 1, trim(&text[start..close]).to_string()));
+            from = close + 1;
+            if !found.iter().any(|(known, ..)| *known == key) {
+                found.push((key, at..close + 1, trim(&text[start..close]).to_string()));
+            }
         }
-        None
+        found
     }
 
-    /// [text] without its field, the spaces around it folded into one, and
-    /// the reason; `None` for none or an empty one.
-    pub fn take(text: &str) -> (String, Option<String>) {
+    /// [text] without its fields, the spaces around each folded into one,
+    /// and the fields; an empty one is none.
+    pub fn take(text: &str) -> (String, InlineFields) {
         if !text.contains("::") {
-            return (text.to_string(), None);
+            return (text.to_string(), InlineFields::default());
         }
-        let Some((range, value)) = Self::find(text) else { return (text.to_string(), None) };
-        let (before, after) = (trim_end(&text[..range.start]), text[range.end..].trim_start_matches(is_blank));
-        let joined = if before.is_empty() || after.is_empty() { format!("{before}{after}") } else { format!("{before} {after}") };
-        (trim(&joined).to_string(), Some(value).filter(|v| !v.is_empty()))
+        let found = Self::find(text, &Self::KEYS);
+        if found.is_empty() {
+            return (text.to_string(), InlineFields::default());
+        }
+        let mut fields = InlineFields::default();
+        for (key, _, value) in &found {
+            let value = Some(value.clone()).filter(|v| !v.is_empty());
+            match *key {
+                "reason" => fields.reason = value,
+                "waiting" => fields.waiting = value,
+                _ => fields.epic = value,
+            }
+        }
+        (Self::removing(text, found.into_iter().map(|(_, range, _)| range).collect()), fields)
     }
 
-    /// Where the field is in [text], in bytes.
-    pub fn range(text: &str) -> Option<std::ops::Range<usize>> {
-        if text.contains("::") { Self::find(text).map(|(range, _)| range) } else { None }
+    /// [text] without the first field of each of [keys].
+    pub fn without(text: &str, keys: &[&str]) -> String {
+        if !text.contains("::") {
+            return text.to_string();
+        }
+        let found = Self::find(text, keys);
+        if found.is_empty() {
+            return text.to_string();
+        }
+        Self::removing(text, found.into_iter().map(|(_, range, _)| range).collect())
     }
 
-    /// [text] without its field.
-    pub fn remove(text: &str) -> String {
-        Self::take(text).0
+    /// Where each field is in [text], in bytes, in the text's order.
+    pub fn ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+        if text.contains("::") { Self::find(text, &Self::KEYS).into_iter().map(|(_, range, _)| range).collect() } else { Vec::new() }
     }
 
-    /// The field for [value]: on one line, and with brackets that do not
-    /// balance made round, so the field still closes where it should.
-    /// `None` for a blank one.
-    pub fn field(value: &str) -> Option<String> {
+    /// [text] with [ranges] (in the text's order) taken out, the spaces
+    /// around each folded into one, trimmed.
+    fn removing(text: &str, ranges: Vec<std::ops::Range<usize>>) -> String {
+        let mut out = text.to_string();
+        for range in ranges.into_iter().rev() {
+            let (before, after) = (trim_end(&out[..range.start]), out[range.end..].trim_start_matches(is_blank));
+            out = if before.is_empty() || after.is_empty() { format!("{before}{after}") } else { format!("{before} {after}") };
+        }
+        trim(&out).to_string()
+    }
+
+    /// The field `[key:: value]`: on one line, and with brackets that do
+    /// not balance made round, so the field still closes where it should.
+    /// `None` for a blank value.
+    pub fn field(key: &str, value: &str) -> Option<String> {
         let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
         if value.is_empty() {
             return None;
@@ -471,7 +583,86 @@ impl TaskReason {
             depth >= 0
         }) && depth == 0;
         let value = if balanced { value } else { value.replace('[', "(").replace(']', ")") };
-        Some(format!("[reason:: {value}]"))
+        Some(format!("[{key}:: {value}]"))
+    }
+}
+
+/// The `[reason:: …]` field alone: see `InlineFields`.
+pub struct TaskReason;
+
+impl TaskReason {
+    /// [text] without its reason, the spaces around it folded into one,
+    /// and the reason; `None` for none or an empty one.
+    pub fn take(text: &str) -> (String, Option<String>) {
+        if !text.contains("::") {
+            return (text.to_string(), None);
+        }
+        let Some((_, range, value)) = InlineFields::find(text, &["reason"]).pop() else { return (text.to_string(), None) };
+        (InlineFields::removing(text, vec![range]), Some(value).filter(|v| !v.is_empty()))
+    }
+
+    /// Where the field is in [text], in bytes.
+    pub fn range(text: &str) -> Option<std::ops::Range<usize>> {
+        if text.contains("::") { InlineFields::find(text, &["reason"]).pop().map(|(_, range, _)| range) } else { None }
+    }
+
+    /// [text] without its field.
+    pub fn remove(text: &str) -> String {
+        Self::take(text).0
+    }
+
+    /// The field for [value]; `None` for a blank one.
+    pub fn field(value: &str) -> Option<String> {
+        InlineFields::field("reason", value)
+    }
+}
+
+/// A task's ID, `🆔`, and the IDs of its `⛔`: letters, digits, `-` and
+/// `_`. A new one is drawn at random (`docs/specs/work-items.md`, 3.2).
+pub struct TaskIds;
+
+impl TaskIds {
+    /// The characters a new ID is drawn from: no `0 1 i l o`.
+    pub const ALPHABET: &'static str = "23456789abcdefghjkmnpqrstuvwxyz";
+
+    pub fn is_id(text: &str) -> bool {
+        !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    }
+
+    /// The IDs of a `⛔` value: separated by commas, the spaces around
+    /// them left out, an empty one skipped.
+    pub fn list(value: &str) -> Vec<String> {
+        value.split(',').map(trim).filter(|id| !id.is_empty()).map(String::from).collect()
+    }
+
+    /// The prefix of a new ID in a note with [properties]: its `prefix`,
+    /// in small letters, with only `a–z` and `0–9` kept; `None` when
+    /// nothing is left.
+    pub fn prefix(properties: &[(String, Vec<String>)]) -> Option<String> {
+        let (_, values) = properties.iter().find(|(key, _)| key.trim().eq_ignore_ascii_case("prefix"))?;
+        let prefix: String = values.first()?.to_lowercase().chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).collect();
+        (!prefix.is_empty()).then_some(prefix)
+    }
+
+    /// A new ID: `<prefix>-` and 4 characters, or 6 with no prefix, drawn
+    /// again while [taken] says a task has it. [random] gives a number
+    /// under the one it is passed (`RandomNote::number`, or a fixed list in
+    /// a test); after a thousand draws taken, each draw is a character longer.
+    pub fn draw(prefix: Option<&str>, taken: impl Fn(&str) -> bool, mut random: impl FnMut(usize) -> usize) -> String {
+        let alphabet: Vec<char> = Self::ALPHABET.chars().collect();
+        let mut draws = 0;
+        loop {
+            let length = if prefix.is_some() { 4 } else { 6 } + draws / 1000;
+            let drawn: String = (0..length).map(|_| alphabet[random(alphabet.len()) % alphabet.len()]).collect();
+            let id = match prefix {
+                Some(prefix) => format!("{prefix}-{drawn}"),
+                None => drawn,
+            };
+            if !taken(&id) {
+                return id;
+            }
+            draws += 1;
+        }
     }
 }
 
@@ -607,6 +798,10 @@ pub struct TaskFields {
     pub done: Option<String>,
     /// The `[reason:: …]` field's value.
     pub reason: Option<String>,
+    /// The `[waiting:: …]` field's value.
+    pub waiting: Option<String>,
+    /// The `[epic:: …]` field's value.
+    pub epic: Option<String>,
     /// Signifiers the form does not show (🏁, ⛔, 🆔), kept as they are.
     pub other: Vec<Meta>,
 }
@@ -625,8 +820,65 @@ impl Default for TaskFields {
             cancelled: None,
             done: None,
             reason: None,
+            waiting: None,
+            epic: None,
             other: Vec::new(),
         }
+    }
+}
+
+impl TaskFields {
+    /// Its `🆔`, when that is an ID.
+    pub fn id(&self) -> Option<&str> {
+        self.other.iter().find(|m| m.emoji == ID).map(|m| m.value.as_str()).filter(|v| TaskIds::is_id(v))
+    }
+
+    /// The IDs of its `⛔`.
+    pub fn depends_on(&self) -> Vec<String> {
+        self.other.iter().find(|m| m.emoji == BLOCKED).map_or_default(|m| TaskIds::list(&m.value))
+    }
+}
+
+impl TaskLine {
+    /// [raw] with the ID [id] (`🆔`), among the signifiers after the rule;
+    /// `None` when it is no task or has a `🆔` already.
+    pub fn with_id(raw: &str, id: &str) -> Option<String> {
+        let mut fields = Self::fields(raw)?;
+        if fields.other.iter().any(|m| m.emoji == ID) {
+            return None;
+        }
+        fields.other.push(Meta::new(ID, id));
+        Self::edited(raw, &fields)
+    }
+
+    /// [raw] waiting on the task [id] too: [id] added to the end of its `⛔`
+    /// list, or a new `⛔`. `None` when it is no task, or waits on it already.
+    pub fn with_dependency(raw: &str, id: &str) -> Option<String> {
+        let mut fields = Self::fields(raw)?;
+        match fields.other.iter_mut().find(|m| m.emoji == BLOCKED) {
+            Some(meta) if TaskIds::list(&meta.value).iter().any(|known| known == id) => return None,
+            Some(meta) => meta.value = if trim(&meta.value).is_empty() { id.to_string() } else { format!("{},{id}", trim(&meta.value)) },
+            None => fields.other.push(Meta::new(BLOCKED, id)),
+        }
+        Self::edited(raw, &fields)
+    }
+
+    /// [raw] no longer waiting on the task [id]: the `⛔` goes when its list
+    /// is left empty. `None` when it is no task, or does not wait on it.
+    pub fn without_dependency(raw: &str, id: &str) -> Option<String> {
+        let mut fields = Self::fields(raw)?;
+        let at = fields.other.iter().position(|m| m.emoji == BLOCKED)?;
+        let list = TaskIds::list(&fields.other[at].value);
+        if !list.iter().any(|known| known == id) {
+            return None;
+        }
+        let kept: Vec<String> = list.into_iter().filter(|known| known != id).collect();
+        if kept.is_empty() {
+            fields.other.remove(at);
+        } else {
+            fields.other[at].value = kept.join(",");
+        }
+        Self::edited(raw, &fields)
     }
 }
 
@@ -975,6 +1227,105 @@ mod tests {
             toggled("- [/] Water [reason:: away] 🔁 every week 📅 2026-10-25", "2026-10-25"),
             ["- [ ] Water 🔁 every week 📅 2026-11-01", "- [x] Water 🔁 every week 📅 2026-10-25 ✅ 2026-10-25"]
         );
+    }
+
+    #[test]
+    fn inline_fields_are_read_by_key() {
+        let task =
+            TaskLine::parse("- [w] Ship [reason:: staging first] [waiting:: [[Alireza]]] [epic:: [[Bayat]]] ⏳ 2026-12-02", 0, "").unwrap();
+        assert_eq!(task.text, "Ship");
+        assert_eq!(task.reason.as_deref(), Some("staging first"));
+        assert_eq!(task.waiting.as_deref(), Some("[[Alireza]]"));
+        assert_eq!(task.epic.as_deref(), Some("[[Bayat]]"));
+        assert_eq!(task.scheduled.as_deref(), Some("2026-12-02"));
+        let twice = TaskLine::parse("- [ ] A [waiting:: x] B [waiting:: y]", 0, "").unwrap();
+        assert_eq!((twice.text.as_str(), twice.waiting.as_deref()), ("A B [waiting:: y]", Some("x")));
+        // Read in any order and any case; any other key stays text.
+        let (text, fields) = InlineFields::take("T [Epic:: E] [due:: soon] [WAITING :: Sara]");
+        assert_eq!(text, "T [due:: soon]");
+        assert_eq!(fields, InlineFields { reason: None, waiting: Some("Sara".into()), epic: Some("E".into()) });
+    }
+
+    #[test]
+    fn inline_fields_are_written_in_order() {
+        let raw = "- [ ] T [epic:: [[Old]]] 📅 2026-12-05";
+        let mut fields = TaskLine::fields(raw).unwrap();
+        fields.waiting = Some("Arian".into());
+        fields.epic = Some("[[E]]".into());
+        assert_eq!(TaskLine::edited(raw, &fields).as_deref(), Some("- [ ] T [waiting:: Arian] [epic:: [[E]]] 📅 2026-12-05"));
+        fields.reason = Some("first".into());
+        assert_eq!(
+            TaskLine::edited(raw, &fields).as_deref(),
+            Some("- [ ] T [reason:: first] [waiting:: Arian] [epic:: [[E]]] 📅 2026-12-05")
+        );
+        // The value rules of the reason: a bracket that does not balance is made round.
+        fields.waiting = Some("a ] b".into());
+        fields.reason = None;
+        assert!(TaskLine::edited(raw, &fields).unwrap().contains("[waiting:: a ) b]"));
+    }
+
+    #[test]
+    fn a_status_change_drops_waiting_but_keeps_the_epic() {
+        let raw = "- [w] T [waiting:: Arian] [epic:: [[E]]] ⏳ 2026-11-20";
+        assert_eq!(TaskLine::with_status(raw, '/', None, "2026-12-01").unwrap(), ["- [/] T [epic:: [[E]]] ⏳ 2026-11-20"]);
+        assert_eq!(toggled(raw, "2026-12-01"), ["- [x] T [epic:: [[E]]] ⏳ 2026-11-20 ✅ 2026-12-01"]);
+        // A change that gives one keeps it; to the same status only it changes.
+        assert_eq!(TaskLine::with_status_waiting("- [ ] T", '/', None, Some("Sara"), "2026-12-01").unwrap(), ["- [/] T [waiting:: Sara]"]);
+        assert_eq!(
+            TaskLine::with_status_waiting(raw, 'w', None, Some("Sara"), "2026-12-01").unwrap(),
+            ["- [w] T [waiting:: Sara] [epic:: [[E]]] ⏳ 2026-11-20"]
+        );
+        assert_eq!(TaskLine::with_status_waiting(raw, 'w', None, Some("Arian"), "2026-12-01"), None);
+        // The next occurrence of a repeating task keeps its epic.
+        assert_eq!(
+            toggled("- [ ] Pay [waiting:: Bank] [epic:: E] 🔁 every month 📅 2026-12-01", "2026-12-01"),
+            ["- [ ] Pay [epic:: E] 🔁 every month 📅 2027-01-01", "- [x] Pay [epic:: E] 🔁 every month 📅 2026-12-01 ✅ 2026-12-01",]
+        );
+    }
+
+    #[test]
+    fn a_new_id_takes_the_notes_prefix() {
+        let properties = |value: &str| vec![("prefix".to_string(), vec![value.to_string()])];
+        assert_eq!(TaskIds::prefix(&properties("HU!")).as_deref(), Some("hu"));
+        assert_eq!(TaskIds::prefix(&properties("!!")), None);
+        assert_eq!(TaskIds::prefix(&[]), None);
+        let id = Regex::new("^hu-[23456789abcdefghjkmnpqrstuvwxyz]{4}$").unwrap();
+        let random = || crate::RandomNote::number;
+        let six = Regex::new("^[23456789abcdefghjkmnpqrstuvwxyz]{6}$").unwrap();
+        for _ in 0..50 {
+            let drawn = TaskIds::draw(TaskIds::prefix(&properties("HU!")).as_deref(), |_| false, random());
+            assert!(id.is_match(&drawn), "{drawn}");
+            let bare = TaskIds::draw(None, |_| false, random());
+            assert!(six.is_match(&bare), "{bare}");
+        }
+        // A draw the vault has is drawn again.
+        let mut draws = [0, 0, 0, 0, 1, 1, 1, 1].into_iter();
+        assert_eq!(TaskIds::draw(Some("hu"), |id| id == "hu-2222", |_| draws.next().unwrap()), "hu-3333");
+        assert!(TaskIds::is_id("a_b-9") && !TaskIds::is_id("a b") && !TaskIds::is_id(""));
+        assert_eq!(TaskIds::list(" a1, ,zz ,"), ["a1", "zz"]);
+    }
+
+    #[test]
+    fn a_repeating_task_keeps_its_id_on_the_open_occurrence() {
+        assert_eq!(
+            toggled("- [ ] Pay 🔁 every month ⛔ a1 🆔 hu-k3f9 ⏳ 2026-12-01", "2026-12-01"),
+            ["- [ ] Pay 🔁 every month ⛔ a1 🆔 hu-k3f9 ⏳ 2027-01-01", "- [x] Pay 🔁 every month ⏳ 2026-12-01 ✅ 2026-12-01",]
+        );
+        let task = TaskLine::parse("- [ ] Pay 🔁 every month ⛔ a1, b_2 🆔 hu-k3f9 ⏳ 2026-12-01", 0, "").unwrap();
+        assert_eq!((task.id.as_deref(), task.depends_on.clone()), (Some("hu-k3f9"), vec!["a1".to_string(), "b_2".to_string()]));
+        assert_eq!(TaskLine::parse("- [ ] T 🆔 a.b", 0, "").unwrap().id, None);
+    }
+
+    #[test]
+    fn a_dependency_is_added_once_and_taken_away() {
+        assert_eq!(TaskLine::with_dependency("- [ ] B 📅 2026-12-05", "a1").as_deref(), Some("- [ ] B ⛔ a1 📅 2026-12-05"));
+        assert_eq!(TaskLine::with_dependency("- [ ] B ⛔ x9 📅 2026-12-05", "a1").as_deref(), Some("- [ ] B ⛔ x9,a1 📅 2026-12-05"));
+        assert_eq!(TaskLine::with_dependency("- [ ] B ⛔ x9, a1", "a1"), None);
+        assert_eq!(TaskLine::without_dependency("- [ ] B ⛔ x9, a1", "a1").as_deref(), Some("- [ ] B ⛔ x9"));
+        assert_eq!(TaskLine::without_dependency("- [ ] B ⛔ a1 📅 2026-12-05", "a1").as_deref(), Some("- [ ] B 📅 2026-12-05"));
+        assert_eq!(TaskLine::without_dependency("- [ ] B ⛔ a1", "zz"), None);
+        assert_eq!(TaskLine::with_id("- [ ] A ⏳ 2026-12-02", "hu-k3f9").as_deref(), Some("- [ ] A 🆔 hu-k3f9 ⏳ 2026-12-02"));
+        assert_eq!(TaskLine::with_id("- [ ] A 🆔 a1", "b2"), None);
     }
 
     #[test]

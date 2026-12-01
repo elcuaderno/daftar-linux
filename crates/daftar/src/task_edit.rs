@@ -20,6 +20,7 @@ pub fn status_tint(kind: TaskType) -> &'static str {
     match kind {
         TaskType::Todo => "t-accent",
         TaskType::InProgress => "t-purple",
+        TaskType::OnHold => "t-yellow",
         TaskType::Done => "t-green",
         TaskType::Cancelled => "t-red",
         TaskType::NonTask => "t-muted",

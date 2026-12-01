@@ -15,7 +15,7 @@ use regex::Regex;
 
 use crate::day::Day;
 use crate::task_expression::{TaskExpression, Value};
-use crate::task_status::{TaskStatuses, TaskType};
+use crate::task_status::{TaskCategory, TaskStatuses, TaskType};
 use crate::vault::VaultTask;
 
 /// The states the Tasks plugin knows a task by: its status's type.
@@ -51,6 +51,19 @@ pub struct QueryTask {
     pub scheduled: Option<String>,
     pub done: Option<String>,
     pub recurring: Option<String>,
+    /// How far along its status is; `None` for one that is no task.
+    pub category: Option<TaskCategory>,
+    /// Its `🆔`, and the IDs of its `⛔`.
+    pub id: Option<String>,
+    pub depends_on: Vec<String>,
+    /// Open, and waiting on an open task; and an open task waits on it
+    /// (`docs/specs/work-items.md`, 3.3). The vault's to say: see `WorkItems`.
+    pub blocked: bool,
+    pub blocking: bool,
+    /// Who owes the next step: its `[waiting:: …]` field.
+    pub waiting: Option<String>,
+    /// The name of the epic note it belongs to; the vault's to say.
+    pub epic: Option<String>,
 }
 
 impl QueryTask {
@@ -69,6 +82,7 @@ impl QueryTask {
                 TaskState::InProgress => "In Progress",
                 TaskState::Cancelled => "Cancelled",
                 TaskState::NonTask => "Non-task",
+                TaskState::OnHold => "On Hold",
                 TaskState::Todo => "Todo",
             }
             .into(),
@@ -79,6 +93,13 @@ impl QueryTask {
             scheduled: None,
             done: None,
             recurring: None,
+            category: TaskCategory::of(state),
+            id: None,
+            depends_on: Vec::new(),
+            blocked: false,
+            blocking: false,
+            waiting: None,
+            epic: None,
         }
     }
 
@@ -114,6 +135,13 @@ impl From<&VaultTask> for QueryTask {
             scheduled: task.task.scheduled.clone(),
             done: task.task.done.clone(),
             recurring: task.task.recurring.clone(),
+            category: status.category,
+            id: task.task.id.clone(),
+            depends_on: task.task.depends_on.clone(),
+            blocked: false,
+            blocking: false,
+            waiting: task.task.waiting.clone(),
+            epic: None,
         }
     }
 }
@@ -137,7 +165,11 @@ static LIMIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^limit (?:to )?(\d
 static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{([^}]*)\}\}").unwrap());
 static NEGATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?i)NOT\s*\(").unwrap());
 static STATUS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?i)status\.type is( not)? (todo|in[_ ]progress|done|cancelled|non[_ ]task)$").unwrap());
+    LazyLock::new(|| Regex::new(r"^(?i)status\.type is( not)? (todo|in[_ ]progress|on[_ ]hold|done|cancelled|non[_ ]task)$").unwrap());
+static CATEGORY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?i)status\.category is( not)? (backlog|unstarted|started|completed|canceled)$").unwrap());
+static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?i)id (is|includes)\s+(.+)$").unwrap());
+static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?i)(waiting|epic) (includes|does not include)\s+(.+)$").unwrap());
 static STATUS_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?i)status\.name (is|is not|includes|does not include)\s+(.+)$").unwrap());
 static REASON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?i)reason (includes|does not include)\s+(.+)$").unwrap());
@@ -238,6 +270,16 @@ impl TasksQuery {
 }
 
 fn group(spec: &str) -> Option<Grouper> {
+    match spec.trim().to_lowercase().as_str() {
+        "epic" => return Some(Box::new(|task| task.epic.clone().unwrap_or_else(|| "No epic".into()))),
+        "waiting" => {
+            return Some(Box::new(|task| {
+                task.waiting.as_deref().map_or_else(|| "Someone".into(), crate::work_items::WorkItems::waiting_name)
+            }));
+        }
+        "status.category" => return Some(Box::new(|task| task.category.map_or_default(TaskCategory::name).to_string())),
+        _ => {}
+    }
     let source = if spec.to_lowercase().starts_with("function ") {
         &spec["function ".len()..]
     } else {
@@ -297,18 +339,48 @@ fn filter(line: &str) -> Option<Filter> {
         "is not recurring" => return Some(Box::new(|task, _| task.recurring.is_none())),
         "has reason" => return Some(Box::new(|task, _| task.reason.is_some())),
         "no reason" => return Some(Box::new(|task, _| task.reason.is_none())),
+        "is blocked" => return Some(Box::new(|task, _| task.blocked)),
+        "is not blocked" => return Some(Box::new(|task, _| !task.blocked)),
+        "is blocking" => return Some(Box::new(|task, _| task.blocking)),
+        "is not blocking" => return Some(Box::new(|task, _| !task.blocking)),
+        "has id" => return Some(Box::new(|task, _| task.id.is_some())),
+        "no id" => return Some(Box::new(|task, _| task.id.is_none())),
+        "has waiting" => return Some(Box::new(|task, _| task.waiting.is_some())),
+        "no waiting" => return Some(Box::new(|task, _| task.waiting.is_none())),
+        "has epic" => return Some(Box::new(|task, _| task.epic.is_some())),
+        "no epic" => return Some(Box::new(|task, _| task.epic.is_none())),
         _ => {}
     }
     if let Some(caps) = STATUS.captures(text) {
         let wanted = match caps[2].to_lowercase().replace(' ', "_").as_str() {
             "todo" => TaskState::Todo,
             "in_progress" => TaskState::InProgress,
+            "on_hold" => TaskState::OnHold,
             "done" => TaskState::Done,
             "non_task" => TaskState::NonTask,
             _ => TaskState::Cancelled,
         };
         let negate = caps.get(1).is_some();
         return Some(Box::new(move |task, _| (task.state == wanted) != negate));
+    }
+    if let Some(caps) = CATEGORY.captures(text) {
+        let wanted = TaskCategory::parse(&caps[2]);
+        let negate = caps.get(1).is_some();
+        return Some(Box::new(move |task, _| (task.category == wanted) != negate));
+    }
+    if let Some(caps) = ID.captures(text) {
+        let exact = caps[1].eq_ignore_ascii_case("is");
+        let wanted = caps[2].trim().to_lowercase();
+        return Some(Box::new(move |task, _| {
+            task.id.as_deref().is_some_and(|id| if exact { id.to_lowercase() == wanted } else { id.to_lowercase().contains(&wanted) })
+        }));
+    }
+    if let Some(caps) = FIELD.captures(text) {
+        let field: fn(&QueryTask) -> Option<&str> =
+            if caps[1].eq_ignore_ascii_case("waiting") { |t| t.waiting.as_deref() } else { |t| t.epic.as_deref() };
+        let negate = caps[2].to_lowercase().starts_with("does not");
+        let wanted = caps[3].trim().to_lowercase();
+        return Some(Box::new(move |task, _| field(task).unwrap_or("").to_lowercase().contains(&wanted) != negate));
     }
     if let Some(caps) = STATUS_NAME.captures(text) {
         let relation = caps[1].to_lowercase();

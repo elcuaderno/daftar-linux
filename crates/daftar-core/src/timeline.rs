@@ -65,6 +65,7 @@ impl TaskTime {
 
 /// What a box on the timeline is.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::large_enum_variant, reason = "a day has a few dozen boxes, and the app matches on the task as it is")]
 pub enum Entry {
     Meeting(Meeting),
     /// The task, and its text without the time.

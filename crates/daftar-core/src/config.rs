@@ -274,7 +274,9 @@ default_scheduled = 0
 
 # A status of the vault's own, beside the four every vault has (todo,
 # done, in progress, cancelled), each in a section of the vault's
-# .daftar.toml: `type` is TODO, IN_PROGRESS, DONE, CANCELLED or NON_TASK.
+# .daftar.toml: `type` is TODO, IN_PROGRESS, ON_HOLD, DONE, CANCELLED or
+# NON_TASK, and `category` (optional) backlog, unstarted, started,
+# completed or canceled.
 # `daftar-cli migrate-obsidian` writes them from the Tasks plugin.
 # [tasks.statuses.in_review]
 # symbol = "r"
@@ -287,6 +289,20 @@ default_scheduled = 0
 # process: the job board, `daftar-cli jobs` and the audit read them.
 waiting = ["applied"]
 closed = ["rejected", "withdrawn", "declined", "closed"]
+
+# Epics, IDs, dependencies and the archive of closed work, in the vault's
+# .daftar.toml: `daftar-cli tasks archive` moves the closed trees older
+# than archive_after_days from the notes right in tasks_folder to
+# archive_folder; an epic note's `status` is one of epic_statuses, and
+# closed with one of epic_closed; the audit warns of a reason or a
+# waiting field longer than reason_max.
+# [work]
+# archive_folder = "Tasks/Archive"
+# archive_after_days = 90
+# tasks_folder = "Tasks"
+# epic_statuses = ["backlog", "planned", "active", "done", "dropped"]
+# epic_closed = ["done", "dropped"]
+# reason_max = 120
 
 [editor]
 # Away from the cursor's line, the marks (**, ==, [[ ]], #, a link's
