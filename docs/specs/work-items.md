@@ -226,7 +226,7 @@ New tools, read-only unless marked:
 - **The archive note** is created with this front matter when it does not exist, and nothing else: `archived_from: "[[<note's name>]]"`.
 - **The source note** loses the tree's lines, and blank lines that would then stand two in a row become one. A heading left with no lines under it stays.
 - `--dry-run` prints, for each note, the trees it would move and where, and writes nothing. Without it, the command prints the same and writes. It never commits.
-- **Safety:** the command reads each note, computes its result, and writes the archive notes first and the source note last; when a source note changed on disk between the read and the write, that note is skipped with a message and its archive lines are not written.
+- **Safety:** the command reads each note, computes its result, and writes the archive notes first and the source note last; when a source note changed on disk between the read and the write, that note is skipped with a message and its archive lines are not written. When an archive note cannot be written, the archive notes already written for that source note are put back as they were, the source note is not changed, and the command stops with an error.
 - IDs move with their lines, so a `⛔` to an archived task still resolves (to a closed task, which blocks nothing).
 
 ## 11. The audit

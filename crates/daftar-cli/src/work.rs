@@ -456,12 +456,47 @@ pub fn archive(
             eprintln!("daftar-cli: {path} changed while it was read; skipped, nothing of it written");
             continue;
         }
+        // Each archive note written, with what it held before (none when it
+        // was made): when a later one fails, they are put back, so nothing
+        // of this note is in two places and a run after the fix adds nothing twice.
+        let mut done: Vec<(&String, Option<String>)> = Vec::new();
+        let mut failed = None;
         for (to, trees) in &by_archive {
-            if root.join(to).is_file() {
-                VaultEdits::apply(to, root, |now| Ok(TaskArchive::merged(Some(now), &name, trees))).map_err(|e| format!("{to}: {e}"))?;
+            let written = if root.join(to).is_file() {
+                let mut before = String::new();
+                VaultEdits::apply(to, root, |now| {
+                    before = now.to_string();
+                    Ok(TaskArchive::merged(Some(now), &name, trees))
+                })
+                .map(|()| Some(before))
+                .map_err(|e| e.to_string())
             } else {
-                VaultEdits::create(to, root, &TaskArchive::merged(None, &name, trees)).map_err(|e| format!("{to}: {e}"))?;
+                VaultEdits::create(to, root, &TaskArchive::merged(None, &name, trees)).map(|()| None).map_err(|e| e.to_string())
+            };
+            match written {
+                Ok(before) => done.push((to, before)),
+                Err(e) => {
+                    failed = Some(format!("{to}: {e}"));
+                    break;
+                }
             }
+        }
+        if let Some(failed) = failed {
+            let mut kept = Vec::new();
+            for (to, before) in done.into_iter().rev() {
+                let undone = match before {
+                    Some(before) => VaultEdits::apply(to, root, |_| Ok(before)),
+                    None => VaultEdits::delete(to, root),
+                };
+                if let Err(e) = undone {
+                    kept.push(format!("{to} ({e})"));
+                }
+            }
+            return Err(if kept.is_empty() {
+                format!("{failed}; nothing of {path} was archived")
+            } else {
+                format!("{failed}; {path} is unchanged, but its trees are still in {}, so remove them there by hand", kept.join(", "))
+            });
         }
         let written =
             VaultEdits::apply(&path, root, |now| if now == text { Ok(plan.source.clone()) } else { Err(daftar_core::Failure::TextMoved) });
@@ -650,6 +685,22 @@ mod tests {
         // A subfolder's note is not read, and a second run finds nothing.
         assert_eq!(read("Tasks/Deep/Other.md"), "- [x] deep ✅ 2020-01-01\n");
         assert!(run(false).is_empty());
+    }
+
+    #[test]
+    fn an_archive_note_that_fails_leaves_none_written() {
+        // The 2026 archive note cannot be made: a folder has its name.
+        let root = vault(&[("Tasks/Ctx.md", CTX), ("Tasks/Archive/Ctx 2026.md/keep", "")]);
+        let today = Day::parse("2026-12-01").unwrap();
+        let index = Vault::index(root.path(), None);
+        let error = archive(root.path(), &index, &ExcludedFiles::default(), &[], None, false, today).unwrap_err();
+        assert!(error.contains("nothing of Tasks/Ctx.md was archived"), "{error}");
+        assert_eq!(fs::read_to_string(root.path().join("Tasks/Ctx.md")).unwrap(), CTX);
+        assert!(!root.path().join("Tasks/Archive/Ctx 2025.md").exists());
+        // An archive note that was there gets back what it held.
+        fs::write(root.path().join("Tasks/Archive/Ctx 2025.md"), "kept\n").unwrap();
+        archive(root.path(), &index, &ExcludedFiles::default(), &[], None, false, today).unwrap_err();
+        assert_eq!(fs::read_to_string(root.path().join("Tasks/Archive/Ctx 2025.md")).unwrap(), "kept\n");
     }
 
     #[test]
