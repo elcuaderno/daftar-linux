@@ -11,10 +11,18 @@ use adw::prelude::*;
 use daftar_core::{Day, EmptyStates, TaskStatuses, Vault};
 
 use crate::empty_state::empty_state;
+use crate::feed::{self, Feeder};
 use crate::page_header::PageHeader;
 use crate::store::VaultStore;
 use crate::task_rows::{self, RowActions};
 use crate::today::{card, plain};
+
+/// A line of a list: a group's card, by its title and how many it holds,
+/// or a task of it, by its index in the work items.
+enum Line {
+    Group(String, usize),
+    Task(usize),
+}
 
 /// Which list a page shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +53,8 @@ pub struct WorkList {
     content: gtk::Box,
     list: List,
     actions: RowActions,
+    /// The rows past the first screens, added while the loop is idle.
+    feeder: Feeder,
 }
 
 impl WorkList {
@@ -60,11 +70,12 @@ impl WorkList {
         let clamp = adw::Clamp::builder().maximum_size(760).child(&content).build();
         let widget =
             gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).css_classes(["daftar-page"]).build();
-        Rc::new(WorkList { widget, content, list, actions })
+        Rc::new(WorkList { widget, content, list, actions, feeder: Feeder::default() })
     }
 
     /// Draws the list again from the index.
     pub fn show(&self, store: &VaultStore) {
+        self.feeder.stop();
         while let Some(child) = self.content.first_child() {
             self.content.remove(&child);
         }
@@ -119,13 +130,28 @@ impl WorkList {
             self.content.append(&empty_state(&state.writable(!store.read_only()), false, None));
             return;
         }
-        for (title, tasks) in groups {
-            let group = card(&title, icon, tint, Some(tasks.len()));
-            for i in tasks {
-                group.append(&task_rows::row(&self.actions, &work, &work.tasks()[i], tint, true));
+        // Each group's card, then its rows: the first screens now, the rest at idle.
+        let lines: Vec<Line> = groups
+            .into_iter()
+            .flat_map(|(title, tasks)| std::iter::once(Line::Group(title, tasks.len())).chain(tasks.into_iter().map(Line::Task)))
+            .collect();
+        let (content, actions, work) = (self.content.downgrade(), self.actions.clone(), Rc::new(work));
+        let group: std::cell::RefCell<Option<gtk::Box>> = std::cell::RefCell::new(None);
+        self.feeder.feed(lines, feed::FIRST, feed::BATCH, move |line| {
+            let Some(content) = content.upgrade() else { return };
+            match line {
+                Line::Group(title, count) => {
+                    let card = card(title, icon, tint, Some(*count));
+                    content.append(&card);
+                    *group.borrow_mut() = Some(card);
+                }
+                Line::Task(i) => {
+                    if let Some(card) = group.borrow().as_ref() {
+                        card.append(&task_rows::row(&actions, &work, &work.tasks()[*i], tint, true));
+                    }
+                }
             }
-            self.content.append(&group);
-        }
+        });
     }
 }
 

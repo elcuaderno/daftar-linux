@@ -146,9 +146,10 @@ impl Today {
                 }
                 TodaySection::Slipped => {
                     let card = card("Slipped", "edit-undo-symbolic", "t-yellow", Some(groups.slipped.len()));
-                    let rows =
-                        groups.slipped.iter().map(|task| task_rows::slipped_row(&self.actions, &work, task, "t-yellow").upcast()).collect();
-                    append_some(&card, rows, SHOWN);
+                    let (actions, work) = (self.actions.clone(), work.clone());
+                    append_some(&card, groups.slipped.clone(), SHOWN, move |task| {
+                        task_rows::slipped_row(&actions, &work, task, "t-yellow").upcast()
+                    });
                     Some(card.upcast())
                 }
                 TodaySection::Waiting => {
@@ -318,27 +319,29 @@ impl Today {
                     .build(),
             );
         }
-        let rows: Vec<gtk::Widget> = listed.iter().map(|(task, part)| self.marked_row(work, task, *part).upcast()).collect();
-        append_some(&card, rows, SHOWN);
+        let (actions, work) = (self.actions.clone(), work.clone());
+        append_some(&card, listed, SHOWN, move |(task, part)| marked_row(&actions, &work, task, *part).upcast());
         card
     }
+}
 
-    /// A row of Do today, its mark in front: a red `3d late`, the purple half circle.
-    fn marked_row(&self, work: &WorkItems, task: &VaultTask, part: DoToday) -> gtk::Box {
-        let (tint, mark) = match part {
-            DoToday::Overdue(_) => ("t-red", part.mark().map(|late| ("t-red", late))),
-            DoToday::Due => ("t-accent", None),
-            DoToday::InProgress => ("t-purple", Some(("t-purple", "◐".to_string()))),
-        };
-        let row = task_rows::row(&self.actions, work, task, tint, true);
-        if let Some((tint, words)) = mark {
-            let label = gtk::Label::builder().label(&words).valign(gtk::Align::Start).css_classes(["daftar-day", tint]).build();
-            let anchor = row.first_child();
-            row.insert_child_after(&label, anchor.as_ref());
-        }
-        row
+/// A row of Do today, its mark in front: a red `3d late`, the purple half circle.
+fn marked_row(actions: &RowActions, work: &WorkItems, task: &VaultTask, part: DoToday) -> gtk::Box {
+    let (tint, mark) = match part {
+        DoToday::Overdue(_) => ("t-red", part.mark().map(|late| ("t-red", late))),
+        DoToday::Due => ("t-accent", None),
+        DoToday::InProgress => ("t-purple", Some(("t-purple", "◐".to_string()))),
+    };
+    let row = task_rows::row(actions, work, task, tint, true);
+    if let Some((tint, words)) = mark {
+        let label = gtk::Label::builder().label(&words).valign(gtk::Align::Start).css_classes(["daftar-day", tint]).build();
+        let anchor = row.first_child();
+        row.insert_child_after(&label, anchor.as_ref());
     }
+    row
+}
 
+impl Today {
     /// The job search's next booked event, and how many more are booked;
     /// or that nothing is booked.
     fn jobs(&self, part: &JobPart<'_>) -> gtk::Box {
@@ -374,21 +377,27 @@ impl Today {
         if !groups.slipped.is_empty() {
             let slipped = gtk::Expander::builder().label(format!("Slipped · {}", groups.slipped.len())).expanded(true).build();
             let rows = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-            let list: Vec<gtk::Widget> =
-                groups.slipped.iter().map(|task| task_rows::slipped_row(&self.actions, work, task, "t-yellow").upcast()).collect();
-            append_some(&rows, list, GROUP_SHOWN);
+            let (actions, work) = (self.actions.clone(), work.clone());
+            append_some(&rows, groups.slipped.clone(), GROUP_SHOWN, move |task| {
+                task_rows::slipped_row(&actions, &work, task, "t-yellow").upcast()
+            });
             slipped.set_child(Some(&rows));
             card.append(&slipped);
         }
         if groups.waiting_count() > 0 {
             let waiting = gtk::Expander::builder().label(format!("Waiting · {}", groups.waiting_count())).expanded(true).build();
             let rows = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-            let mut list: Vec<gtk::Widget> = Vec::new();
-            for (who, tasks) in &groups.waiting {
-                list.push(gtk::Label::builder().label(who).xalign(0.0).css_classes(["caption-heading", "dim-label"]).build().upcast());
-                list.extend(tasks.iter().map(|task| task_rows::row(&self.actions, work, task, "t-yellow", true).upcast::<gtk::Widget>()));
-            }
-            append_some(&rows, list, GROUP_SHOWN + groups.waiting.len());
+            // Who each group waits for, then its tasks.
+            let list: Vec<Result<VaultTask, String>> = groups
+                .waiting
+                .iter()
+                .flat_map(|(who, tasks)| std::iter::once(Err(who.clone())).chain(tasks.iter().cloned().map(Ok)))
+                .collect();
+            let (actions, work) = (self.actions.clone(), work.clone());
+            append_some(&rows, list, GROUP_SHOWN + groups.waiting.len(), move |line| match line {
+                Ok(task) => task_rows::row(&actions, &work, task, "t-yellow", true).upcast(),
+                Err(who) => gtk::Label::builder().label(who).xalign(0.0).css_classes(["caption-heading", "dim-label"]).build().upcast(),
+            });
             waiting.set_child(Some(&rows));
             card.append(&waiting);
         }
@@ -419,8 +428,8 @@ impl Today {
     /// A card of the full layout: one list of tasks.
     fn list_card(&self, title: &str, icon: &str, tasks: &[VaultTask], tint: &str, work: &Rc<WorkItems>) -> gtk::Box {
         let card = card(title, icon, tint, Some(tasks.len()));
-        let rows: Vec<gtk::Widget> = tasks.iter().map(|task| task_rows::row(&self.actions, work, task, tint, true).upcast()).collect();
-        append_some(&card, rows, SHOWN);
+        let (actions, work, tinted) = (self.actions.clone(), work.clone(), tint.to_string());
+        append_some(&card, tasks.to_vec(), SHOWN, move |task| task_rows::row(&actions, &work, task, &tinted, true).upcast());
         card
     }
 
@@ -536,14 +545,15 @@ const GROUP_SHOWN: usize = 5;
 pub const HOLIDAY_DAYS: i64 = today_layout::HOLIDAY_DAYS;
 
 /// The first [shown] of [rows] into [into], and a "Show all N" that adds the rest.
-fn append_some(into: &gtk::Box, rows: Vec<gtk::Widget>, shown: usize) {
-    let total = rows.len();
-    let mut rows = rows.into_iter();
-    for row in rows.by_ref().take(shown) {
-        into.append(&row);
+/// Appends the first [shown] of [items], each as [build] makes it, and a
+/// Show all button that makes the rest only when it is pressed: a list of
+/// thousands costs the page what it shows, not what it holds.
+fn append_some<T: 'static>(into: &gtk::Box, items: Vec<T>, shown: usize, build: impl Fn(&T) -> gtk::Widget + 'static) {
+    let total = items.len();
+    for item in items.iter().take(shown) {
+        into.append(&build(item));
     }
-    let rest: Vec<gtk::Widget> = rows.collect();
-    if rest.is_empty() {
+    if total <= shown {
         return;
     }
     let more = gtk::Button::builder().label(format!("Show all {total}")).css_classes(["flat", "caption"]).halign(gtk::Align::Start).build();
@@ -551,8 +561,8 @@ fn append_some(into: &gtk::Box, rows: Vec<gtk::Widget>, shown: usize) {
     more.connect_clicked(move |button| {
         let Some(into) = into_weak.upgrade() else { return };
         into.remove(button);
-        for row in &rest {
-            into.append(row);
+        for item in items.iter().skip(shown) {
+            into.append(&build(item));
         }
     });
     into.append(&more);

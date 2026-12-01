@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
-use daftar_core::{CountFacts, Day, Destination, Inbox, JobKeys, JobSearch, PlaceCounts, TaskView};
+use daftar_core::{Destination, Inbox, TaskView};
 
 use super::{Tab, Window};
 use crate::work_lists::List;
@@ -137,31 +137,9 @@ impl Window {
     /// The sidebar's counts, read again from the index.
     pub(super) fn refresh_places(&self) {
         let Some(store) = self.store.borrow().clone() else { return };
-        let index = store.index();
-        let work = store.work();
-        let tasks = store.listed_tasks();
-        let settings = daftar_core::Settings::read(&store.root);
-        let keys = JobKeys::of(settings.file());
-        let jobs = JobSearch::new(&index, &keys, |_| true);
+        let inbox = self.settings.borrow().file.string("scratchpad.note");
+        let counts = crate::sidebar_places::counts(&store, inbox.as_deref());
         let (areas, focus) = (store.areas(), store.focus());
-        let statuses = daftar_core::TaskStatuses::current();
-        let facts = CountFacts {
-            today: Day::today(),
-            index: &index,
-            tasks: &tasks,
-            work: &work,
-            jobs: &jobs,
-            job_keys: &keys,
-            cards_due: 0,
-            updated: store.updated_since_read().len(),
-            areas: &areas,
-            focus: focus.as_ref(),
-            statuses: &statuses,
-        };
-        let inbox = Inbox::path(self.settings.borrow().file.string("scratchpad.note").as_deref());
-        let text = index.files.contains(&inbox).then(|| store.text(&inbox)).flatten();
-        let counts = PlaceCounts::new(&facts, text.as_deref());
-        drop(index);
         self.places.set_layout(&daftar_core::Sidebar::of(&self.settings.borrow().file), &areas, &store.index(), Some(&store.root));
         self.places.set_counts(&counts);
         self.places.set_focus(focus.as_ref());

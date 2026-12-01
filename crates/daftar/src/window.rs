@@ -1675,6 +1675,10 @@ impl Window {
         if !self.settings.borrow_mut().reload() {
             return;
         }
+        // The statuses and the work settings may have changed with them.
+        if let Some(store) = self.store.borrow().as_ref() {
+            store.forget_listed();
+        }
         let (theme, interval) = {
             let settings = self.settings.borrow();
             (settings.theme(), settings.file.int("git.sync_interval").unwrap_or(0).max(0) as u32)

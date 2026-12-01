@@ -9,9 +9,10 @@ use std::rc::Rc;
 use adw::prelude::*;
 use chrono::NaiveTime;
 
-use daftar_core::{Day, EmptyStates, JobKeys, JobSearch, PageFacts, Upcoming};
+use daftar_core::{Day, EmptyStates, JobKeys, JobSearch, PageFacts, Upcoming, VaultTask};
 
 use crate::empty_state::empty_state;
+use crate::feed::{self, Feeder};
 use crate::page_header::PageHeader;
 use crate::store::VaultStore;
 use crate::task_rows::{self, RowActions};
@@ -21,6 +22,8 @@ pub struct UpcomingPage {
     pub widget: gtk::ScrolledWindow,
     content: gtk::Box,
     actions: RowActions,
+    /// The task rows past the first screens, added while the loop is idle.
+    feeder: Feeder,
 }
 
 impl UpcomingPage {
@@ -36,11 +39,12 @@ impl UpcomingPage {
         let clamp = adw::Clamp::builder().maximum_size(760).child(&content).build();
         let widget =
             gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).css_classes(["daftar-page"]).build();
-        Rc::new(UpcomingPage { widget, content, actions })
+        Rc::new(UpcomingPage { widget, content, actions, feeder: Feeder::default() })
     }
 
     /// Draws the page again from the index.
     pub fn show(&self, store: &VaultStore) {
+        self.feeder.stop();
         while let Some(child) = self.content.first_child() {
             self.content.remove(&child);
         }
@@ -50,7 +54,9 @@ impl UpcomingPage {
         header.set_focus(store.focus_name().as_deref());
         header.set_summary(&daftar_core::PageHeader::summary(&PageFacts::Upcoming { tasks: upcoming.count() }));
         self.content.append(&header.widget);
-        let work = store.work();
+        let work = Rc::new(store.work());
+        // Each day's card now; its task rows, the first screens now and the rest at idle.
+        let mut rows: Vec<(gtk::Box, VaultTask)> = Vec::new();
         // The job search's events booked from tomorrow to the seventh day.
         let jobs = JobSearch::new(&store.index(), &JobKeys::of(daftar_core::Settings::read(&store.root).file()), |_| true);
         let start = today.adding_days(1).date().and_time(NaiveTime::MIN);
@@ -78,14 +84,16 @@ impl UpcomingPage {
             for application in events.iter().filter(|a| a.next.is_some_and(|next| Day::from(next.date()) == day)) {
                 card.append(&self.event_row(application));
             }
-            for task in tasks {
-                card.append(&task_rows::row(&self.actions, &work, task, "t-aqua", true));
-            }
+            rows.extend(tasks.iter().map(|task| (card.clone(), task.clone())));
             self.content.append(&card);
         }
         if let Some(holidays) = self.holidays(today) {
             self.content.append(&holidays);
         }
+        let actions = self.actions.clone();
+        self.feeder.feed(rows, feed::FIRST, feed::BATCH, move |(card, task)| {
+            card.append(&task_rows::row(&actions, &work, task, "t-aqua", true));
+        });
     }
 
     /// A booked event of the job search: the time, the company and the next step; a click opens its preparation.

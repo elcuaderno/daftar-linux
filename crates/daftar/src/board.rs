@@ -92,7 +92,7 @@ fn grouping_name(grouping: Grouping) -> &'static str {
 }
 
 /// Cards drawn at a time in a column.
-const PAGE: usize = 100;
+const PAGE: usize = 40;
 
 /// What a key does on a focused card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

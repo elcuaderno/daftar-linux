@@ -16,10 +16,42 @@ use gtk::gio;
 
 use daftar_core::settings::Platform;
 use daftar_core::{
-    Areas, CommandTable, PlaceCounts, Scope, Sidebar, SidebarPlace as Place, SidebarSection as Section, TaskView, VaultIndex,
+    Areas, CommandTable, CountFacts, Day, Inbox, JobKeys, JobSearch, PlaceCounts, Scope, Sidebar, SidebarPlace as Place,
+    SidebarSection as Section, TaskView, VaultIndex,
 };
 
 use crate::empty_state::icon_name;
+use crate::store::VaultStore;
+
+/// What each row counts, read from [store]'s index: the tasks, the work
+/// items, the job search, the updated notes and the Inbox's items, from
+/// the scratchpad [inbox] names.
+pub fn counts(store: &VaultStore, inbox: Option<&str>) -> PlaceCounts {
+    let index = store.index();
+    let work = store.work();
+    let tasks = store.listed_tasks();
+    let settings = daftar_core::Settings::read(&store.root);
+    let keys = JobKeys::of(settings.file());
+    let jobs = JobSearch::new(&index, &keys, |_| true);
+    let (areas, focus) = (store.areas(), store.focus());
+    let statuses = daftar_core::TaskStatuses::current();
+    let facts = CountFacts {
+        today: Day::today(),
+        index: &index,
+        tasks: &tasks,
+        work: &work,
+        jobs: &jobs,
+        job_keys: &keys,
+        cards_due: 0,
+        updated: store.updated_since_read().len(),
+        areas: &areas,
+        focus: focus.as_ref(),
+        statuses: &statuses,
+    };
+    let inbox = Inbox::path(inbox);
+    let text = index.files.contains(&inbox).then(|| store.text(&inbox)).flatten();
+    PlaceCounts::new(&facts, text.as_deref())
+}
 
 /// A row: its id (`today`, `ready`), the row and its count's label.
 struct Row {

@@ -2,6 +2,8 @@
 //! repository. The sister of Daftar for macOS and Daftar for Android.
 
 mod board;
+#[cfg(test)]
+mod budgets;
 mod capture;
 mod command_table;
 mod conflicts;
@@ -19,6 +21,7 @@ mod empty_state;
 mod epic_panel;
 mod epics;
 mod export;
+mod feed;
 mod files;
 mod graph;
 mod history;

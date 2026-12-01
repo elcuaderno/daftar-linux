@@ -55,6 +55,11 @@ pub struct VaultStore {
     undo: RefCell<UndoStack>,
     /// Show All Files: the focus does not narrow the file tree.
     all_files: Cell<bool>,
+    /// The listed tasks and the work items, worked out once for the index
+    /// as it is: the sidebar's counts and the page on screen read them
+    /// after every change.
+    listed: RefCell<Option<Vec<VaultTask>>>,
+    listed_work: RefCell<Option<WorkItems>>,
 }
 
 impl VaultStore {
@@ -77,6 +82,8 @@ impl VaultStore {
             last_write: RefCell::new(None),
             undo: RefCell::new(UndoStack::default()),
             all_files: Cell::new(false),
+            listed: RefCell::new(None),
+            listed_work: RefCell::new(None),
         }
     }
 
@@ -84,6 +91,7 @@ impl VaultStore {
     /// named [names] in any folder; none when [show] is on.
     pub fn set_hidden(&self, names: &[String], show: bool) {
         *self.excluded.borrow_mut() = if show { ExcludedFiles::default() } else { ExcludedFiles::load_with_names(&self.root, names) };
+        self.forget_listed();
     }
 
     /// Whether the lists leave [path] out. A link to it still opens it.
@@ -149,6 +157,8 @@ impl VaultStore {
     /// Reads the areas again; a focus on an area that went is cleared.
     /// True when the areas changed.
     pub fn reload_areas(&self) -> bool {
+        // The work items read the vault's settings too.
+        self.forget_listed();
         let areas = Areas::in_vault(&self.root);
         let mut focus = self.focus.borrow_mut();
         if focus.0 == areas {
@@ -264,15 +274,36 @@ impl VaultStore {
 
     /// The open tasks' notes' tasks, without the hidden notes', for Today and the board.
     pub fn listed_tasks(&self) -> Vec<VaultTask> {
-        let excluded = self.excluded.borrow();
-        self.index().tasks().into_iter().filter(|task| !excluded.contains(&task.path)).collect()
+        if let Some(tasks) = self.listed.borrow().as_ref() {
+            return tasks.clone();
+        }
+        let tasks: Vec<VaultTask> = {
+            let excluded = self.excluded.borrow();
+            self.index().tasks().into_iter().filter(|task| !excluded.contains(&task.path)).collect()
+        };
+        *self.listed.borrow_mut() = Some(tasks.clone());
+        tasks
     }
 
     /// The vault's work items (`docs/specs/work-items.md`) over the notes
     /// the lists show: epics, dependencies, who each task waits for.
     pub fn work(&self) -> WorkItems {
-        let excluded = self.excluded.borrow();
-        self.work_of(|path| !excluded.contains(path))
+        if let Some(work) = self.listed_work.borrow().as_ref() {
+            return work.clone();
+        }
+        let work = {
+            let excluded = self.excluded.borrow();
+            self.work_of(|path| !excluded.contains(path))
+        };
+        *self.listed_work.borrow_mut() = Some(work.clone());
+        work
+    }
+
+    /// Forgets the tasks and the work items worked out from the index: a
+    /// note, the hidden files or the vault's settings changed.
+    pub fn forget_listed(&self) {
+        self.listed.borrow_mut().take();
+        self.listed_work.borrow_mut().take();
     }
 
     /// The vault's work items over the notes [keep] says.
@@ -661,6 +692,7 @@ impl VaultStore {
     pub fn refresh(&self, paths: &[String]) {
         let changed: BTreeSet<String> = paths.iter().cloned().collect();
         Vault::update_in_place(&mut self.index.borrow_mut(), &changed, &self.root, Some(&self.search));
+        self.forget_listed();
     }
 }
 
