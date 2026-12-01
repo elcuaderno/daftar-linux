@@ -212,6 +212,9 @@ const ALLOWED: &[(&str, Rule)] = &[
     ("work.epic_statuses", Rule::List),
     ("work.epic_closed", Rule::List),
     ("work.reason_max", Rule::Int(1, 10000)),
+    // docs/specs/redesign.md.
+    ("sidebar.hidden", Rule::List),
+    ("sidebar.tags_folded", Rule::Bool),
 ];
 
 /// What a key of a section with names in it must be: a task status
@@ -809,6 +812,23 @@ mod tests {
             assert_eq!(wrong.bool("appearance.section_bar"), Some(false));
             assert!(!wrong.is_from_vault("appearance.section_bar") && wrong.refused().is_empty());
         }
+    }
+
+    /// docs/specs/redesign.md, section 2.6: `[sidebar]` is the vault's, in
+    /// its shared section or this platform's table.
+    #[test]
+    fn the_sidebar_comes_from_the_vault() {
+        let vault = "[sidebar]\nhidden = [\"upcoming\", \"area:baly\"]\ntags_folded = false\n";
+        let settings = Settings::resolved(vault, "");
+        assert_eq!(settings.file().strings("sidebar.hidden").unwrap(), ["upcoming", "area:baly"]);
+        assert_eq!(settings.bool("sidebar.tags_folded"), Some(false));
+        assert!(settings.is_from_vault("sidebar.hidden") && settings.refused().is_empty());
+        let platform =
+            Settings::resolved_on(Platform::Linux, "[sidebar]\ntags_folded = false\n\n[linux.sidebar]\ntags_folded = true\n", "");
+        assert_eq!(platform.bool("sidebar.tags_folded"), Some(true));
+        // A value of the wrong type, and a key the table does not know, are as not there.
+        let wrong = Settings::resolved("[sidebar]\nhidden = \"upcoming\"\nwidth = 3\n", "");
+        assert!(!wrong.is_from_vault("sidebar.hidden") && wrong.refused().is_empty());
     }
 
     #[test]

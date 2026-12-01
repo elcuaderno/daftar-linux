@@ -66,6 +66,7 @@ pub mod semantic;
 #[cfg(feature = "semantic")]
 pub mod semantic_model;
 pub mod settings;
+pub mod sidebar;
 pub mod soft_palette;
 pub mod string_width;
 pub mod tag_rename;
@@ -156,6 +157,7 @@ pub use search::{Hit, SearchIndex};
 pub use sections::{Moved, Sections};
 pub use semantic::{Chunk, Embedder, Nearby, SemanticIndex};
 pub use settings::{Entry as SettingEntry, Origin, Platform, Settings, Target as SettingTarget};
+pub use sidebar::{CountFacts, Destination, Place as SidebarPlace, PlaceCounts, Section as SidebarSection, Sidebar, TaskView};
 pub use tag_rename::TagRename;
 pub use tag_tree::TagNode;
 pub use task_archive::{ArchivePlan, ArchivedTree, TaskArchive};

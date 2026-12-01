@@ -396,6 +396,14 @@ image = ""
 # show_bookmarks = false
 # show_quote = false
 
+# The sidebar, from the vault's .daftar.toml: `hidden` names the rows to
+# hide, from inbox, today, upcoming, tasks, job-search, review,
+# bookmarks, updates, files and tags, and an area as "area:<id>"; Tags
+# starts folded unless tags_folded is false.
+# [sidebar]
+# hidden = []
+# tags_folded = true
+
 [scratchpad]
 # Ctrl+Alt+S: today's scratch note, `<folder>/YYYY-MM-DD.md`, made empty
 # when it is not there and opened in the editor.
