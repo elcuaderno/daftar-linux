@@ -153,7 +153,7 @@ fn main() -> glib::ExitCode {
     app.add_action(&about);
     let github = gtk::gio::SimpleAction::new("github", None);
     github.connect_activate(|_, _| {
-        let _ = gtk::gio::AppInfo::launch_default_for_uri(WEBSITE, gtk::gio::AppLaunchContext::NONE);
+        let _ = gtk::gio::AppInfo::launch_default_for_uri(REPOSITORY, gtk::gio::AppLaunchContext::NONE);
     });
     app.add_action(&github);
     // A notification's actions: a meeting's web link, or the Today page.
@@ -191,22 +191,49 @@ fn main() -> glib::ExitCode {
     app.run_with_args(&[program])
 }
 
-/// Daftar for Linux's home, which About and Open Daftar on GitHub open.
-const WEBSITE: &str = "https://github.com/elcuaderno/daftar-linux";
+/// Daftar's website, the same for the three apps.
+const WEBSITE: &str = "https://elcuaderno.github.io";
 
-/// About Daftar (`docs/specs/redesign.md`, section 9.2): the name, the icon,
-/// the version, the developer, the website, the issues and the licence,
-/// and `daftar-cli`'s version in the debug info when it answers.
+/// The GitHub organisation that publishes Daftar.
+const ORGANISATION: &str = "https://github.com/elcuaderno";
+
+/// Daftar for Linux's repository, which Open Daftar on GitHub opens.
+const REPOSITORY: &str = "https://github.com/elcuaderno/daftar-linux";
+
+/// What the reading view bundles (`web/package.json`), each with its licence.
+const CREDITS: [(&str, &str); 6] = [
+    ("markdown-it", "MIT"),
+    ("markdown-it-footnote", "MIT"),
+    ("highlight.js", "BSD-3-Clause"),
+    ("KaTeX", "MIT"),
+    ("Mermaid", "MIT"),
+    ("Lucide", "ISC"),
+];
+
+/// About Daftar (`docs/specs/redesign.md`, section 9.2), the same content
+/// as on the Mac and the phone: the name, the icon and the version, the
+/// line, the publisher and the developer, the links, the licence, the
+/// credits, and `daftar-cli`'s version in the debug info when it answers.
 fn show_about(parent: Option<&gtk::Window>) {
     let about = adw::AboutDialog::builder()
         .application_name("Daftar")
         .application_icon(APP_ID)
         .version(env!("CARGO_PKG_VERSION"))
+        .comments("A Markdown vault in Git, native everywhere.\n\nBy El Cuaderno")
         .developer_name("Parham Alvani")
+        .copyright("© 2026 El Cuaderno")
         .website(WEBSITE)
-        .issue_url(format!("{WEBSITE}/issues"))
-        .license_type(gtk::License::Gpl30Only)
+        .license_type(gtk::License::Custom)
+        .license(format!("<a href=\"{REPOSITORY}/blob/main/LICENSE\">GPL-3.0</a>"))
         .build();
+    about.add_link("Source code", REPOSITORY);
+    // A link of its own, not `issue_url`: libadwaita labels that one "Report
+    // an Issue", and the three apps say "Report an issue".
+    about.add_link("Report an issue", &format!("{REPOSITORY}/issues/new/choose"));
+    about.add_link("El Cuaderno on GitHub", ORGANISATION);
+    for (name, licence) in CREDITS {
+        about.add_legal_section(name, None, gtk::License::Custom, Some(licence));
+    }
     about.present(parent);
     // `daftar-cli --version` runs off the main thread: the dialog is up at
     // once, and its debug info comes when the program answers.
