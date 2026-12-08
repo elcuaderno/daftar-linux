@@ -223,11 +223,13 @@ fn show_about(parent: Option<&gtk::Window>) {
         .developer_name("Parham Alvani")
         .copyright("© 2026 El Cuaderno")
         .website(WEBSITE)
-        .issue_url(format!("{REPOSITORY}/issues/new/choose"))
         .license_type(gtk::License::Custom)
         .license(format!("<a href=\"{REPOSITORY}/blob/main/LICENSE\">GPL-3.0</a>"))
         .build();
     about.add_link("Source code", REPOSITORY);
+    // A link of its own, not `issue_url`: libadwaita labels that one "Report
+    // an Issue", and the three apps say "Report an issue".
+    about.add_link("Report an issue", &format!("{REPOSITORY}/issues/new/choose"));
     about.add_link("El Cuaderno on GitHub", ORGANISATION);
     for (name, licence) in CREDITS {
         about.add_legal_section(name, None, gtk::License::Custom, Some(licence));
