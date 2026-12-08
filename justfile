@@ -52,7 +52,8 @@ release version:
     test -z "$(git status --porcelain)" || { echo "commit your changes first"; exit 1; }
     old=$(cat VERSION)
     echo "{{version}}" > VERSION
-    sed -i -E "s/^version = \"$old\"/version = \"{{version}}\"/; s/daftar-core = \{ version = \"$old\"/daftar-core = { version = \"{{version}}\"/" crates/*/Cargo.toml
+    # perl, not sed -i: BSD sed on macOS reads -E as the backup suffix.
+    perl -pi -e "s/^version = \"\Q$old\E\"/version = \"{{version}}\"/; s/daftar-core = \{ version = \"\Q$old\E\"/daftar-core = { version = \"{{version}}\"/" crates/*/Cargo.toml
     cargo update -q -w
     git commit -qam "release v{{version}}"
     git tag -a "v{{version}}" -m "v{{version}}"
