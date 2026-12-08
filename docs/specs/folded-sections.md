@@ -1,6 +1,6 @@
 # Daftar: notes that open folded
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). In the reading view a section folds shut from its heading. A vault of long reference notes is easier to enter when a note opens as its own table of contents: every section shut, and each heading saying what is under it. This spec adds that as a choice of the vault, which an app can override, and the words a folded heading says.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). In the reading view a section folds shut from its heading. A vault of long reference notes is easier to enter when a note opens as its own table of contents: every section shut, and each heading saying what is under it. This spec adds that as a choice of the vault, which an app can override, and the words a folded heading says.
 
 The notes are not changed: a fold is how a note is shown, never a mark in its Markdown, so Obsidian, `daftar-cli` and anything else that reads the vault still read the whole note.
 

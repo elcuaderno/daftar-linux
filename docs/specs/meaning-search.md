@@ -1,6 +1,6 @@
 # Search by meaning: notes near a query, and the notes related to one
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). The apps do not embed anything themselves: `daftar-cli` owns the model, the index and the ranking, and the apps run it and read its JSON, so the three show the same notes for the same query. Nothing is written to the vault.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). The apps do not embed anything themselves: `daftar-cli` owns the model, the index and the ranking, and the apps run it and read its JSON, so the three show the same notes for the same query. Nothing is written to the vault.
 
 ## 1. The command
 
@@ -32,7 +32,7 @@ Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and
 | --- | --- | --- |
 | exits 3 | the model is not downloaded | one row: **Download the model (531 MB)** |
 | exits 1 with "… which is not downloaded" on stderr (0.21) | the same | the same row |
-| exits 2 with clap's `error: unexpected argument '--json'` (or `'--meaning'`, `'--meaning-only'`, `'--download-model'`) or `error: unrecognized subcommand 'related'` (or `'semantic-index'`) | `daftar-cli` is too old | one row: "Search by meaning needs daftar-cli 0.23.0 or later: brew upgrade parham-alvani/tap/daftar-cli" (the package manager's command on Linux) |
+| exits 2 with clap's `error: unexpected argument '--json'` (or `'--meaning'`, `'--meaning-only'`, `'--download-model'`) or `error: unrecognized subcommand 'related'` (or `'semantic-index'`) | `daftar-cli` is too old | one row: "Search by meaning needs daftar-cli 0.23.0 or later: brew upgrade elcuaderno/tap/daftar-cli" (the package manager's command on Linux) |
 | any other usage error | | "daftar-cli: " and clap's `error:` line |
 | any other failure | | the last line of stderr, without a leading "daftar-cli: " |
 | is not installed | | "daftar-cli is not installed: …" with the install command |

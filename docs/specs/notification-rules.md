@@ -1,6 +1,6 @@
 # Notification rules: an alert when a note lacks today's heading
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). Nothing is written to the vault: a rule is a few lines of settings, and the check only reads a note.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). Nothing is written to the vault: a rule is a few lines of settings, and the check only reads a note.
 
 The meeting alerts and the morning digest are fixed. A rule is a notification the person defines: "at 21:00, if `Diet/Diary.md` has no heading for today, tell me". It is for a note kept day by day (a food diary, a journal, a log) whose day is easy to forget.
 

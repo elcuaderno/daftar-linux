@@ -2,8 +2,8 @@
 //! the note parser, the link resolver, the task lines, the index, search,
 //! git and the config file.
 //!
-//! The rules are the ones Daftar keeps on macOS (`notes-mac`, `DaftarCore`)
-//! and on Android (`notes-droid`). The three apps share no code; when a rule
+//! The rules are the ones Daftar keeps on macOS (`daftar-mac`, `DaftarCore`)
+//! and on Android (`daftar-android`). The three apps share no code; when a rule
 //! changes in one, change it in the others.
 
 pub mod areas;

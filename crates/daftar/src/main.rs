@@ -192,7 +192,7 @@ fn main() -> glib::ExitCode {
 }
 
 /// Daftar for Linux's home, which About and Open Daftar on GitHub open.
-const WEBSITE: &str = "https://github.com/parham-alvani/notes-linux";
+const WEBSITE: &str = "https://github.com/elcuaderno/daftar-linux";
 
 /// About Daftar (`docs/specs/redesign.md`, section 9.2): the name, the icon,
 /// the version, the developer, the website, the issues and the licence,

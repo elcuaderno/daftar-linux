@@ -1,4 +1,4 @@
-//! The window's commands from notes-mac 0.4: the note's history, the sync
+//! The window's commands from daftar-mac 0.4: the note's history, the sync
 //! conflicts, read aloud and Export as PDF, each on the chosen tab's note.
 
 use adw::prelude::*;

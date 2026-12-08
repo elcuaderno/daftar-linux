@@ -1,6 +1,6 @@
 # The weekly review: this week's note, or a preview to save
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). The review itself is `daftar-cli review`'s: the apps only find it, show it and ask the command to write it, so a review made in an app is the same note the vault's CI makes.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). The review itself is `daftar-cli review`'s: the apps only find it, show it and ask the command to write it, so a review made in an app is the same note the vault's CI makes.
 
 ## 1. The note
 

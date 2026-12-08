@@ -124,7 +124,7 @@ jobs:
           retry gh release edit "$tag" --draft=false --latest
 
   brew:
-    # The release moves the daftar-cli formula in parham-alvani/homebrew-tap
+    # The release moves the daftar-cli formula in elcuaderno/homebrew-tap
     # itself, so Homebrew has it in minutes; the tap's daily bump, which does
     # the same, is the fallback. TAP_DEPLOY_KEY is a deploy key with write
     # access on the tap: a push with it starts the tap's CI, which a push with
@@ -153,7 +153,7 @@ jobs:
           # GitHub's ED25519 host key, as `gh api meta` gives it.
           echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/github_hosts"
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/tap -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/github_hosts"
-          retry git clone -q git@github.com:parham-alvani/homebrew-tap.git tap
+          retry git clone -q git@github.com:elcuaderno/homebrew-tap.git tap
           cd tap
           tag="$GITHUB_REF_NAME"
           version=${tag#v}
@@ -177,7 +177,7 @@ jobs:
           retry sh -c 'git pull -q --rebase && git push -q'
 
   image:
-    # ghcr.io/parham-alvani/daftar-cli, for a server that serves a vault to
+    # ghcr.io/elcuaderno/daftar-cli, for a server that serves a vault to
     # agents over HTTP (`daftar-cli mcp --http`, docs/specs/mcp-http.md).
     # It is built from the source in a Rust image, not from the release's
     # binary, whose glibc is the runner's and newer than Debian's.
@@ -198,7 +198,7 @@ jobs:
         id: tags
         run: |
           version=$(cat VERSION)
-          echo "tags=ghcr.io/parham-alvani/daftar-cli:$version,ghcr.io/parham-alvani/daftar-cli:latest" >> "$GITHUB_OUTPUT"
+          echo "tags=ghcr.io/elcuaderno/daftar-cli:$version,ghcr.io/elcuaderno/daftar-cli:latest" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v7
         with:

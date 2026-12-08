@@ -1,6 +1,6 @@
 # A read-only vault, and the clone's own git identity
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`), and by `daftar-cli`.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`), and by `daftar-cli`.
 
 A vault is a clone of a Git repository, and not every computer that reads it should change it: a work laptop, a server, a phone that crosses a border. Such a clone gets a deploy key without write access, so the remote refuses its pushes. This spec is the app's side of that: a clone that is **read-only** pulls and never writes, and a clone can carry its own name, email and SSH key, apart from the computer's.
 

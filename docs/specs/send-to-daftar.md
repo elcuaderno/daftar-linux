@@ -1,6 +1,6 @@
 # Send to Daftar: a selection from another app, to the scratchpad or as a task
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). Two actions take text from any other app without switching to Daftar first; both write through the app's existing paths (the scratchpad and quick capture's append, the New Task form), so a line sent from a browser is written exactly as one typed in the app.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). Two actions take text from any other app without switching to Daftar first; both write through the app's existing paths (the scratchpad and quick capture's append, the New Task form), so a line sent from a browser is written exactly as one typed in the app.
 
 ## 1. The two actions
 

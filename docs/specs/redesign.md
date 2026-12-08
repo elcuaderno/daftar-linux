@@ -1,6 +1,6 @@
 # The redesign, waves 1 and 2: places, areas and the focus, a shorter Today, one command table, and the shared look
 
-Shared by Daftar for Linux (Rust, `notes-linux`, with `daftar-cli`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). Everything stays plain text. The vault's Markdown does not change: a place is a view of what the vault already holds, an area is a table of `.daftar.toml` and never a property, a tag or a field on a task line, and the focus is app state that is never written to the vault. The only new data are three tables in `.daftar.toml` (`[areas.<id>]`, `[sidebar]` and `[today]`) and one file of commands beside this spec, [`commands.json`](commands.json), which Linux reads where it is and the other two apps keep a copy of.
+Shared by Daftar for Linux (Rust, `daftar-linux`, with `daftar-cli`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). Everything stays plain text. The vault's Markdown does not change: a place is a view of what the vault already holds, an area is a table of `.daftar.toml` and never a property, a tag or a field on a task line, and the focus is app state that is never written to the vault. The only new data are three tables in `.daftar.toml` (`[areas.<id>]`, `[sidebar]` and `[today]`) and one file of commands beside this spec, [`commands.json`](commands.json), which Linux reads where it is and the other two apps keep a copy of.
 
 This spec is the Daftar Redesign (`Tools/Daftar Redesign.md` in the vault) as rules. It builds on [Work items](work-items.md) (Ready, Waiting, `ON_HOLD`, the `waiting` field, epics), [Today's timeline](today-timeline.md), [The job search's board](job-board.md), [The weekly review page](weekly-review.md), [Review Cards](drill-review.md), [New Task](new-task.md), [The holidays of a place](calendar-events.md), [A read-only vault](read-only-vault.md), [The app's settings from the vault](vault-config.md) and [More vault settings](more-vault-settings.md). Where it changes one of them, it says so, and §18 lists every such change.
 
@@ -13,7 +13,7 @@ Parham decided on 2026-12-01, and every rule below keeps these:
 
 The questions Parham left open stay as the apps behave today: **Calendar keeps its tab** in Android's bottom bar; **`Scratchpad.md` stays a note**, and the Inbox place lists its items and opens the note at an item for triage (§3.4); **"Open in Obsidian" and the Terminal button stay** (`note.open-obsidian`, `view.terminal`).
 
-The code was read at `notes-linux` `c00844e`, `notes-mac` `9b1d63f` and `notes-droid` `9bc5b97`; the names of types, files and functions below are those of that code.
+The code was read at `daftar-linux` `c00844e`, `daftar-mac` `9b1d63f` and `daftar-android` `9bc5b97`; the names of types, files and functions below are those of that code.
 
 ## 1. What lands when
 
@@ -429,7 +429,7 @@ Each row is the ordinary task row ([work-items.md](work-items.md) §4.1) with on
 
 ### 8.1 The file
 
-[`commands.json`](commands.json), beside this spec in `notes-linux/docs/specs/`, is the one list of the apps' commands. JSON, because every app reads it with what it has: `serde_json` on Linux, `Codable` on macOS, `kotlinx-serialization-json` on Android. Its shape:
+[`commands.json`](commands.json), beside this spec in `daftar-linux/docs/specs/`, is the one list of the apps' commands. JSON, because every app reads it with what it has: `serde_json` on Linux, `Codable` on macOS, `kotlinx-serialization-json` on Android. Its shape:
 
 ```json
 {
@@ -468,8 +468,8 @@ Commands made from the vault are not rows: one per vault ("Switch to Vault: Work
 
 - **Linux** reads the file where it is: `include_str!("../../../docs/specs/commands.json")` in `crates/daftar`, parsed once into a `CommandTable`.
 - **macOS** keeps a copy at `Sources/DaftarUI/Resources/commands.json` (a `.copy` resource beside `Reader`), and **Android** at `core/src/main/resources/commands.json`, read through the class loader so the JVM tests read it too.
-- `just commands` in `notes-mac` and `notes-droid` copies the file from the sibling checkout, `../notes-linux/docs/specs/commands.json`, and fails when there is none.
-- The parity test `theCopyIsTheSpecs` (§17, test 30) compares the copy byte for byte with the sibling checkout when it is there, and on CI with the file `COMMANDS_JSON` names, which the workflow fetches from `notes-linux`'s `main`. A change to the table is one commit in `notes-linux` and one `just commands` commit in each other app, as a spec change is now.
+- `just commands` in `daftar-mac` and `daftar-android` copies the file from the sibling checkout, `../daftar-linux/docs/specs/commands.json`, and fails when there is none.
+- The parity test `theCopyIsTheSpecs` (§17, test 30) compares the copy byte for byte with the sibling checkout when it is there, and on CI with the file `COMMANDS_JSON` names, which the workflow fetches from `daftar-linux`'s `main`. A change to the table is one commit in `daftar-linux` and one `just commands` commit in each other app, as a spec change is now.
 - `version` goes up by one at every change, and `README.md`'s row for this spec names the version each release ships.
 
 ### 8.3 The table in wave 1 and wave 2
@@ -684,7 +684,7 @@ The menu bar keeps Apple's order: Daftar, File, Edit, Format, Note, View, Go, Wi
 ### 9.2 Linux: the primary menu, About and the shortcuts sheet
 
 - **The primary menu** is a `gtk::MenuButton` with `open-menu-symbolic` at the end of the header bar, `primary` set so F10 opens it, tooltip "Main Menu (F10)". Its model: [New Window Ctrl+Alt+N] — [Open Vault… Ctrl+Shift+O, Switch Vault ▸, Forget Vault…] — [Show Hidden Files ✓, Sync Now Ctrl+Alt+S] — [Open Settings Ctrl+, , Show Keyboard Shortcuts Ctrl+?, About Daftar]. The items are `gio::MenuItem`s of the table's titles, whose accelerators GTK draws from `set_accels_for_action`; the Go menu's dropping of "Go to " does not apply here.
-- **About Daftar** is an `adw::AboutDialog`: the app's name and icon, the version from `CARGO_PKG_VERSION`, the developer, the website and the issue tracker of `notes-linux`, the licence, and the `daftar-cli` version in the debug info when `daftar-cli --version` answers.
+- **About Daftar** is an `adw::AboutDialog`: the app's name and icon, the version from `CARGO_PKG_VERSION`, the developer, the website and the issue tracker of `daftar-linux`, the licence, and the `daftar-cli` version in the debug info when `daftar-cli --version` answers.
 - **The shortcuts sheet** (Ctrl+? and the menu) is built from the table, never written by hand: a `gtk::ShortcutsWindow` with one section and a group per table group in the table's order, and a `gtk::ShortcutsShortcut` for each row whose `linux` field has a key and whose platform is not `later`, its `accelerator` the row's keys joined by a space and its `title` the row's title. When libadwaita 1.8 is the floor (wave 3), an `adw::ShortcutsDialog` takes its place from the same rows. The page keys (the board's h, j, k, l, Today's n and x) are a last group, "On a Page", from a list in the code that the duplicate test does not read.
 
 ### 9.3 Linux: the note menu
@@ -1268,7 +1268,7 @@ The view test of the header is 54.
 27. `noTwoCommandsShareAKeyOnAPlatform`: for macOS, every `mac` key parsed by `KeyCombo.parse` and compared as a combo; for Linux, every `linux` key by `gtk::accelerator_parse` (a letter in either case is the same key); no combo belongs to two commands, `later` and `builtin` rows included. The failure names both ids: `<Ctrl><Shift>h is format.highlight and edit.replace-vault`. Version 1 has 87 macOS keys and 102 Linux keys, all distinct.
 28. `noCommandTakesAReservedKey`: no command's key is in its platform's `reserved` list, so none of `<Ctrl><Alt>t`, `<Ctrl><Alt>Left`, `<Ctrl><Alt>Right`, `<Ctrl><Alt>Up` and `<Ctrl><Alt>Down` is any command's key on Linux, and `⌥⌘T` none on macOS; adding `{"key": "⌘L", "why": "test"}` to `reserved.mac` fails on `go.periodic-note`.
 29. `everyKeyIsWrittenAsItsMenuWritesIt`: macOS `KeyCombo.parse(k).text == k`; Linux `gtk::accelerator_name(gtk::accelerator_parse(k))` equals `k` up to the letter's case.
-30. `theCopyIsTheSpecs` (macOS, Android): the copy is byte for byte `../notes-linux/docs/specs/commands.json` when that file exists (skipped otherwise), and the file `COMMANDS_JSON` names when it is set (CI).
+30. `theCopyIsTheSpecs` (macOS, Android): the copy is byte for byte `../daftar-linux/docs/specs/commands.json` when that file exists (skipped otherwise), and the file `COMMANDS_JSON` names when it is set (CI).
 31. `thePlaceKeysAreTheirNumbers`: `go.inbox`, `go.today`, `go.upcoming`, `go.tasks`, `go.job-search`, `go.review`, `go.waiting`, `go.board`, `go.epics` have `["⌘1"]` to `["⌘9"]` and `["<Ctrl>1"]` to `["<Ctrl>9"]` in that order; no other command has a bare ⌘ or Ctrl with a digit from 1 to 9 (`view.actual-size` keeps ⌘0 and Ctrl+0).
 32. `theAppWiresEveryCommandItHas`: the ids the app maps to an action are exactly the ids whose field for the platform is not `null`, minus `later` and `builtin`. macOS: `PaletteCommands` and the menus' `TableCommand(id:)` calls (read from the sources, as `everySymbolOfTheMenusIsThere` reads them); no `.keyboardShortcut(` with a literal key outside `TableCommand`, the Format keys (`FormatCommands`, which take theirs from `FormatCommand.combo`), and a sheet's own buttons: `.cancelAction`, `.defaultAction`, the weekly review sheet's Save ⌘S (a `reserved` key) and the task sheet's Save ⌘↩ (`TaskEditSheet`), which act only while their sheet is up. Linux: `ACTIONS` (id to `win.` or `app.` action) has every id, and after `install_accels(&app)` each action's `accels_for_action` equals the row's `linux` keys. Android: every `android` row has its `command_*` string, equal to the title ignoring case.
 33. `theShortcutsSheetListsEveryKeyedCommand` (macOS, Linux): the sheet's rows are the table's rows with a key on that platform, not `later`, in the order of `groups` then the table, with the table's titles (macOS: `titles.mac` where there is one); with a note open and with none, the same rows.
@@ -1319,7 +1319,7 @@ The Mac's `EditUndoTests` and `EditUndoStoreTests`, ported by name, on its fixtu
 61. `theMarkSaysWhereTheValueComesFrom`: with `.daftar.toml` `[appearance]` `theme = "dark"` → the theme row is `From the vault`; with `vault_settings = ["appearance.theme"]` → `Kept on this device`; `terminal.shell` → `This device only`; `git.sync_interval` unset → no mark.
 62. `theVaultHeaderSaysWhereItIsKept`: a writable vault named `org` → `Kept in org/.daftar.toml and shared with your other devices at the next sync.`; read-only → `Read from org/.daftar.toml; this clone does not write it.`; no file → `org has no .daftar.toml yet; the first change makes it.`
 
-### 17.12 `daftar-cli` and queries (wave 2; the CLI tests in `notes-linux` only)
+### 17.12 `daftar-cli` and queries (wave 2; the CLI tests in `daftar-linux` only)
 
 63. `theCliNarrowsByArea`: on the tasks of 6, `tasks --area hatchup`, `--area "avee health"` (the name), `--area none` and `--area HatchUp --ready` keep what 6 keeps; `--area nope` exits 2 with `no area "nope": hatchup, avee, baly, rahacloud, bitbarg, snapp, jobs, personal, none`; `--json` has `"area": "hatchup"` or `null`; `areas --json` gives `hatchup` with `open` 1; with no `[areas]`, `--area hatchup` exits 2 with `the vault has no [areas]`.
 64. `theQueryKnowsAreas`: on the tasks of 6, `area is hatchup` keeps the first, `area is not none` the first two, and `group by area` names `HatchUp`, `Personal`, `No area` in that order.

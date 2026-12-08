@@ -1,6 +1,6 @@
 # Several vaults on the desktop: a list, and a change without a restart
 
-Shared by Daftar for Linux (Rust, `notes-linux`) and macOS (Swift, `notes-mac`), and by `daftar-cli`. Daftar for Android has several vaults already, each separate, and is not changed by this spec.
+Shared by Daftar for Linux (Rust, `daftar-linux`) and macOS (Swift, `daftar-mac`), and by `daftar-cli`. Daftar for Android has several vaults already, each separate, and is not changed by this spec.
 
 The desktop apps open one vault, the `vault` line of `config.toml`, and Open Vault… replaces it: the vault before is forgotten, and going back means finding its folder again. A person now has more than one: the whole vault on the laptop, a read-only clone ([a read-only vault](read-only-vault.md)), a bundle exported for another computer ([the Open Knowledge Format](open-knowledge-format.md)). This spec keeps a list of vaults and a command to change between them.
 

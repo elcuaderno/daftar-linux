@@ -39,7 +39,7 @@ naz, soft is naz with the colour strength capped, for long sessions. It is made 
 1. The neutrals are a table: background `#323232` → `#2f2f2d`, panel `#3a3a35` → `#383835`, code background `#282826` → `#272725`, text `#f5f5f0` → `#e2e2dd`, hairline `#4a4a4a` → `#474744`.
 2. Every other colour goes to OKLCH. Its chroma is capped at 0.095 (0.14 for the reds `#ff5070` and `#ff7088`, which turn to pink below that), its lightness at 0.90, and its hue stays.
 
-`SoftPalette.soften` in `notes-mac/Sources/DaftarCore` is the rule in code.
+`SoftPalette.soften` in `daftar-mac/Sources/DaftarCore` is the rule in code.
 
 ### The setting
 
@@ -75,7 +75,7 @@ A selection inside one paragraph shows a bar over its start (under its end when 
 
 Part 2 draws more of the note in the editor (the task box, date chips, a table as a grid, callouts and code blocks, a slash bar, focus mode), adds a link preview to the reader and the editor, and gives the reader a section bar, a header that stays, a sort, a footnote popover and a soft change. It also brings Linux's caret and measure and the phone's editor up to part 1.
 
-Four teams build it: macOS, Linux, Android, and the reader page (`web/src`, changed in `notes-mac/web` and copied to `notes-linux/web`, so the Mac and Linux get the reader parts from one change).
+Four teams build it: macOS, Linux, Android, and the reader page (`web/src`, changed in `daftar-mac/web` and copied to `daftar-linux/web`, so the Mac and Linux get the reader parts from one change).
 
 **A drawn part is a way to see the text, never the text.** These rules hold for every part below:
 

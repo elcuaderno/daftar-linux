@@ -1,6 +1,6 @@
 # Problems and format on save: the vault's checks inside the app
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`, where `daftar-cli` cannot run: there the Problems panel and Format Note are not offered). Both features run `daftar-cli`, so the app, `just audit`, `just check`, `just fix`, `just format` and CI report and write the same thing; no app has its own linter or formatter.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`, where `daftar-cli` cannot run: there the Problems panel and Format Note are not offered). Both features run `daftar-cli`, so the app, `just audit`, `just check`, `just fix`, `just format` and CI report and write the same thing; no app has its own linter or formatter.
 
 The **Problems panel** lists what `just audit` and `just check` report, by note, and mends what has one answer, as `just fix` does. **Format on save** formats a note with `daftar-cli fmt`, as `just format` does, when the editor leaves it.
 
@@ -37,7 +37,7 @@ The paths come after `--`, and `--path=` is one argument, so a note named `-x.md
 - `code` and `message` are shown as they are; `fixable` says that the tool's own fix (`lint --fix`, `check --fix`, `fmt`) mends it.
 - The exit status is not read for findings: `check` fails when it finds an error, and that is a finding. A run that exits non-zero with no finding and something on stderr failed: the panel says its last stderr line.
 
-**A `daftar-cli` too old.** clap refuses an unknown flag with exit status 2 and `error: unexpected argument '--json' found` (or `'--stdin'`, `'--path'`); a `check` that takes no files refuses the first path the same way. That is not a problem of the vault. The app says, once, "Problems and Format Note need daftar-cli 0.23.0 or later: brew upgrade parham-alvani/tap/daftar-cli." and stops asking that binary in the background until the panel is opened again. With no `daftar-cli` at all it says how to install it. On Linux the two notices name the package instead (the AUR's `daftar-cli-bin`).
+**A `daftar-cli` too old.** clap refuses an unknown flag with exit status 2 and `error: unexpected argument '--json' found` (or `'--stdin'`, `'--path'`); a `check` that takes no files refuses the first path the same way. That is not a problem of the vault. The app says, once, "Problems and Format Note need daftar-cli 0.23.0 or later: brew upgrade elcuaderno/tap/daftar-cli." and stops asking that binary in the background until the panel is opened again. With no `daftar-cli` at all it says how to install it. On Linux the two notices name the package instead (the AUR's `daftar-cli-bin`).
 
 ## 2. When the vault is checked
 

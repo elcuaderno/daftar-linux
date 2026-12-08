@@ -1,6 +1,6 @@
 # Daftar: the holidays of a place, and the day picker
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). Someone who lives in Barcelona plans around Spain's public holidays, Catalonia's and the city's own, and around the feasts that are not days off but fill the streets: the Three Kings' parade, Sant Jordi, Sant Joan's eve, Pride. The apps know these days, show them where a day is shown, and open a note in the vault that says what each one is.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). Someone who lives in Barcelona plans around Spain's public holidays, Catalonia's and the city's own, and around the feasts that are not days off but fill the streets: the Three Kings' parade, Sant Jordi, Sant Joan's eve, Pride. The apps know these days, show them where a day is shown, and open a note in the vault that says what each one is.
 
 The rules are in the apps, not in the vault: a holiday is the same for everyone in a place, so it is code, with tests, and not a note each person has to keep. What the vault adds is a note per event, found by the event's title, for what the day means to the person.
 

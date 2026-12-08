@@ -1,6 +1,6 @@
 # daftar-cli for a program: `--json` and `fmt --stdin`
 
-Made by `daftar-cli` (`notes-linux`: `report.rs`, `lint.rs`, `check.rs`, `fmt.rs`, `meaning.rs` and `main.rs` in the CLI). Daftar for macOS runs the command as a subprocess for the vault's audit, lint, formatting and search by meaning instead of porting them, so what the command prints is a contract: a change to a key, a code or an exit status here is a change in the Mac app too. Linux and Android do not run it.
+Made by `daftar-cli` (`daftar-linux`: `report.rs`, `lint.rs`, `check.rs`, `fmt.rs`, `meaning.rs` and `main.rs` in the CLI). Daftar for macOS runs the command as a subprocess for the vault's audit, lint, formatting and search by meaning instead of porting them, so what the command prints is a contract: a change to a key, a code or an exit status here is a change in the Mac app too. Linux and Android do not run it.
 
 ## 1. Findings: `lint --json`, `check --json`, `fmt --check --json`
 

@@ -1,6 +1,6 @@
 # Daftar: pictures from the web, only when asked
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). A note can show a picture from another site, `![chart](https://example.com/chart.png)` or an HTML `<img src="https://…">`. Showing it asks that site for it: the site learns that the note was opened, from which address, and when, as a tracking pixel in an email does. Someone who keeps a private vault may not want a note to do that by being read. This setting keeps every picture from the web out of the page until the person asks for it, one at a time.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). A note can show a picture from another site, `![chart](https://example.com/chart.png)` or an HTML `<img src="https://…">`. Showing it asks that site for it: the site learns that the note was opened, from which address, and when, as a tracking pixel in an email does. Someone who keeps a private vault may not want a note to do that by being read. This setting keeps every picture from the web out of the page until the person asks for it, one at a time.
 
 Pictures from the vault (`![[a.png]]`, `![](uploads/a.png)`) and `data:` pictures are never affected: they ask no one.
 

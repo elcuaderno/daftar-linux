@@ -1,6 +1,6 @@
 # Daftar task rules: reasons and custom statuses
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). Everything stays plain Markdown that the Obsidian Tasks plugin (emoji format) still reads.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). Everything stays plain Markdown that the Obsidian Tasks plugin (emoji format) still reads.
 
 ## 1. The reason field
 

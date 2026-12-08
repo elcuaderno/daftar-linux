@@ -1,6 +1,6 @@
 # More of a vault's own settings: the working day, tasks, the digest, the job search, rules and folders
 
-Shared by Daftar for Linux (Rust, `notes-linux`, with `daftar-cli`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). Each key here is a setting of `.daftar.toml` (or `config.toml`) that a vault may set (`vault-config.md`). Each one replaces a value the apps had fixed, or a rule a person had to keep by hand.
+Shared by Daftar for Linux (Rust, `daftar-linux`, with `daftar-cli`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). Each key here is a setting of `.daftar.toml` (or `config.toml`) that a vault may set (`vault-config.md`). Each one replaces a value the apps had fixed, or a rule a person had to keep by hand.
 
 ## 1. The working day
 

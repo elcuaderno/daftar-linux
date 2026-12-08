@@ -1,6 +1,6 @@
 # Daftar task rules: repeating by the Jalali calendar
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). A bill paid in Iran falls on a day of the Solar Hijri (Jalali) month, the 10th of every month, say. That day moves against the Gregorian month by up to two days through the year, so `🔁 every month` on a Gregorian date drifts off it. A Jalali rule repeats on the same Jalali day.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). A bill paid in Iran falls on a day of the Solar Hijri (Jalali) month, the 10th of every month, say. That day moves against the Gregorian month by up to two days through the year, so `🔁 every month` on a Gregorian date drifts off it. A Jalali rule repeats on the same Jalali day.
 
 The dates on the task stay Gregorian, as every other date in the vault is: only the step between them is taken in the Jalali calendar. Obsidian's Tasks plugin does not know these rules; Obsidian is no longer what writes the vault.
 

@@ -1,6 +1,6 @@
 # New Task: a task made from a form, and its created date
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). Everything stays plain Markdown that the Obsidian Tasks plugin (emoji format) still reads.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). Everything stays plain Markdown that the Obsidian Tasks plugin (emoji format) still reads.
 
 New Task is the Edit Task form for a task that is not there yet: the same text, status, reason, priority, dates and repeat rule, with two more fields, the note the task goes in and the section of it. The form's dates include **Created** (➕), on a new task and on an existing one alike.
 

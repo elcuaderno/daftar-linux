@@ -5,7 +5,7 @@ members = ["crates/daftar-core", "crates/daftar", "crates/daftar-cli"]
 [workspace.package]
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/parham-alvani/notes-linux"
+repository = "https://github.com/elcuaderno/daftar-linux"
 
 # The lints every crate keeps: Rust's own beyond the defaults, and Clippy's
 # pedantic group with the few checks that fight this code's style allowed,

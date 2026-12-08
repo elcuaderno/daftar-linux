@@ -1,6 +1,6 @@
 # The MCP server over HTTP: `daftar-cli mcp --http`
 
-Shared by `daftar-cli` (`notes-linux`) and every app that runs it or starts its own MCP server: Daftar for macOS runs `daftar-cli`, and a server of another app must keep these rules, so an agent sees one Daftar.
+Shared by `daftar-cli` (`daftar-linux`) and every app that runs it or starts its own MCP server: Daftar for macOS runs `daftar-cli`, and a server of another app must keep these rules, so an agent sees one Daftar.
 
 `daftar-cli mcp` serves a vault to an agent on stdin and stdout. `--http` serves the same tools over MCP's [Streamable HTTP transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http), so a vault on a server can be read by agents elsewhere: a company's reports and knowledge base in a read-only clone, in a container behind Docker's MCP gateway (`docker/mcp-gateway`, a remote server with `transport_type: http`).
 
@@ -46,7 +46,7 @@ The door is the stdio server's ([read-only vault](read-only-vault.md), section 5
 
 ## 4. The container image
 
-`ghcr.io/parham-alvani/daftar-cli`, tagged with the version and `latest`, for `linux/amd64`, published by each release's CI (`packaging/docker/Dockerfile`): `daftar-cli` built from the source on Debian, with `git`, `openssh-client`, `ca-certificates`, `tini` as PID 1, GitHub's host keys in `/etc/ssh/ssh_known_hosts` and `safe.directory = *`, as a mounted clone is often another user's. `DAFTAR_VAULT=/vault`; the entry point is `daftar-cli`, and the command `mcp --http 0.0.0.0:8080 --read-only`, which refuses to start without `DAFTAR_MCP_TOKEN`. The clone's deploy key is its `core.sshCommand` (`ssh -i /run/secrets/… -o IdentitiesOnly=yes`), or `GIT_SSH_COMMAND`.
+`ghcr.io/elcuaderno/daftar-cli`, tagged with the version and `latest`, for `linux/amd64`, published by each release's CI (`packaging/docker/Dockerfile`): `daftar-cli` built from the source on Debian, with `git`, `openssh-client`, `ca-certificates`, `tini` as PID 1, GitHub's host keys in `/etc/ssh/ssh_known_hosts` and `safe.directory = *`, as a mounted clone is often another user's. `DAFTAR_VAULT=/vault`; the entry point is `daftar-cli`, and the command `mcp --http 0.0.0.0:8080 --read-only`, which refuses to start without `DAFTAR_MCP_TOKEN`. The clone's deploy key is its `core.sshCommand` (`ssh -i /run/secrets/… -o IdentitiesOnly=yes`), or `GIT_SSH_COMMAND`.
 
 ## 5. Tests
 

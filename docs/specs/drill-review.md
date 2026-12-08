@@ -1,6 +1,6 @@
 # Drill Review: spaced-repetition cards from the notes, and their shared history
 
-Shared by Daftar for Linux (Rust, `notes-linux`: `daftar-core` `drill.rs`, `daftar-cli drill`, the MCP `drill_due`, `drill_card` and `drill_rate` tools), macOS (Swift, `notes-mac`: `Drill.swift`, the Review Cards page) and Android (Kotlin, `notes-droid`). Drilling never writes a note. What was rated, and when each card is due, is Daftar's own state, kept in one file per vault that every app and the command line read and write, so a card rated in one is rated in all.
+Shared by Daftar for Linux (Rust, `daftar-linux`: `daftar-core` `drill.rs`, `daftar-cli drill`, the MCP `drill_due`, `drill_card` and `drill_rate` tools), macOS (Swift, `daftar-mac`: `Drill.swift`, the Review Cards page) and Android (Kotlin, `daftar-android`). Drilling never writes a note. What was rated, and when each card is due, is Daftar's own state, kept in one file per vault that every app and the command line read and write, so a card rated in one is rated in all.
 
 ## 1. The cards
 

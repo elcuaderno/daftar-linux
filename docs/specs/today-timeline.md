@@ -1,6 +1,6 @@
 # Today's timeline: the day's meetings and timed tasks on one axis
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). Nothing new is written to the vault: the timeline reads the week notes in `Calendar/` and the tasks, and a time on a task is plain text that Obsidian and its Tasks plugin keep as part of the task's description.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). Nothing new is written to the vault: the timeline reads the week notes in `Calendar/` and the tasks, and a time on a task is plain text that Obsidian and its Tasks plugin keep as part of the task's description.
 
 Today lists the day's meetings and its tasks apart. The timeline puts them on one vertical axis of hours: the meetings from the week note, the open tasks of the day that carry a time, the free time between them, and a line at now. It answers "what is next, and when can I do the rest" at a glance, on the phone above all.
 

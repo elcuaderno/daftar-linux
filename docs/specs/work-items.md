@@ -1,6 +1,6 @@
 # Work items: epics, IDs, dependencies, waiting, and the archive
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). Everything stays plain Markdown that the Obsidian Tasks plugin (emoji format) still reads: the task line keeps its shape, an epic is an ordinary note with front matter, and the settings are TOML in `.daftar.toml`. This spec builds on [Task reasons and custom statuses](task-reasons-and-statuses.md) and [More vault settings](more-vault-settings.md); where it changes them, it says so.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). Everything stays plain Markdown that the Obsidian Tasks plugin (emoji format) still reads: the task line keeps its shape, an epic is an ordinary note with front matter, and the settings are TOML in `.daftar.toml`. This spec builds on [Task reasons and custom statuses](task-reasons-and-statuses.md) and [More vault settings](more-vault-settings.md); where it changes them, it says so.
 
 The model has four levels:
 

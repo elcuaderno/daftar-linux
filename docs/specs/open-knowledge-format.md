@@ -1,6 +1,6 @@
 # The Open Knowledge Format: concepts in the vault, and the vault as a bundle
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`), and by `daftar-cli`.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`), and by `daftar-cli`.
 
 The [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) (OKF, version 0.3, Apache-2.0) is knowledge as a folder of Markdown files with YAML front matter, written for agents and people alike: each file with a `type` is a **concept**, its front matter says where it came from, who confirmed it and when it goes stale, an `index.md` lists a folder and a `log.md` its changes. A vault is nearly that already. This spec is the two halves of Daftar's support: it **reads** OKF's front matter in any note (sections 1 to 4), and `daftar-cli okf export` **writes** a conformant bundle from the vault (section 5), which an agent on another computer can be given in place of the vault.
 

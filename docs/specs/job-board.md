@@ -1,6 +1,6 @@
 # Job Board: the job search as columns of applications
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). The vault stays plain Markdown with front matter that Obsidian reads; the board adds no file and no property of its own.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). The vault stays plain Markdown with front matter that Obsidian reads; the board adds no file and no property of its own.
 
 The job search is already data in `daftar-core` (`job_search.rs`): every note with a `job_stage` property is an application, read by `daftar-cli jobs` and the MCP's `job_pipeline`. The Job Board shows the same applications as a board, the booked events ahead, and the `memory-quiet` warning of `daftar-cli check`. Dragging a card to another column changes its note's `job_stage`, and nothing else.
 

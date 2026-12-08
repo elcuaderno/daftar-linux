@@ -1,6 +1,6 @@
 # Wide blocks: tables, code and pictures wider than the prose
 
-Shared by Daftar for Linux (Rust, `notes-linux`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`). Nothing is written to the vault: this is how a note is laid out.
+Shared by Daftar for Linux (Rust, `daftar-linux`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`). Nothing is written to the vault: this is how a note is laid out.
 
 Prose reads best at about 70 to 85 letters a line, so the reader and the editor keep it to the measure, `appearance.text_width` (`look.md`, part 1). A table, a code block or a figure often needs more: today a wide table scrolls sideways in its own box and a wide figure is scaled down to the measure, while the window has room beside the text. A wide block may now grow past the measure, into that room; the prose stays as it is.
 

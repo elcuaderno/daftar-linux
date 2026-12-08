@@ -1,6 +1,6 @@
 # Daftar's own settings in place of `.obsidian/`
 
-Shared by Daftar for Linux (Rust, `notes-linux`, with `daftar-cli`), macOS (Swift, `notes-mac`) and Android (Kotlin, `notes-droid`).
+Shared by Daftar for Linux (Rust, `daftar-linux`, with `daftar-cli`), macOS (Swift, `daftar-mac`) and Android (Kotlin, `daftar-android`).
 
 The apps began as readers of an Obsidian vault, so a few of their settings are read from Obsidian's own folder, `.obsidian/`, in the files of Obsidian and its plugins. Obsidian is no longer used, and a vault should not need its folder. Each of those settings now has a home of Daftar's own: a section of the vault's `.daftar.toml` (`vault-config.md`), or a file in the new folder `.daftar/` at the vault's root for data too long for a settings file.
 
