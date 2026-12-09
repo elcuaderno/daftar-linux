@@ -90,7 +90,7 @@ The rule reads only paths and the `job_stage` property the index already has, so
 - **A task** is in the area of the note that holds it. Its `[epic:: …]` field, its heading and its links do not change that.
 - **An epic** ([work-items.md](work-items.md) §5) is in the area of its epic note.
 - **A search result**, a file in the tree, a recent or updated note: the area of its path. A file that is not a note (a picture, a `.base`) takes steps 2 and 4 only.
-- **A meeting** has no area (§6.3).
+- **A meeting** has the area its title, organiser or calendar gives it ([day-planning.md](day-planning.md) §1), else No area (§6.3).
 
 ### 2.4 The vault's areas
 
@@ -317,7 +317,7 @@ Not narrowed: the quick switcher and links (a note asked for by name always open
 
 ### 6.3 Meetings
 
-A meeting has no area. The timeline and the meetings show the day's meetings whatever the focus, because a meeting with another client still takes the day's time, and free time counted without it would lie.
+A meeting's area comes from its title, organiser or calendar ([day-planning.md](day-planning.md) §1.2). The timeline shows the day's meetings whatever the focus, because a meeting with another client still takes the day's time, and free time counted without it would lie; it dims the other areas' meetings, and the meetings list keeps the area's and No area's ([day-planning.md](day-planning.md) §1.3).
 
 ### 6.4 Showing that it is on
 
