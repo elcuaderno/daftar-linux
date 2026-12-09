@@ -19,6 +19,9 @@ use daftar_core::{Areas, Day, JobNotes, Meeting, Timeline, Vault};
 
 use crate::store::VaultStore;
 
+/// Draws the dialog's rows again.
+type Redraw = Rc<dyn Fn()>;
+
 /// What the dialog keeps between two placings.
 struct State {
     store: Rc<VaultStore>,
@@ -90,10 +93,9 @@ pub fn present(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, applied: i
     let dialog = adw::Dialog::builder().title("Plan Day").content_width(640).child(&outer).build();
 
     let postponed: Rc<dyn Fn()> = Rc::new(postponed);
-    let fill: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
-    let draw: Rc<dyn Fn()> = {
-        let (state, rows, apply, fill_again) = (state.clone(), rows.clone(), apply.clone(), fill.clone());
-        let postponed = postponed.clone();
+    let fill: Rc<RefCell<Option<Redraw>>> = Rc::default();
+    let draw: Redraw = {
+        let (state, rows, apply, fill_again) = (state.clone(), rows, apply.clone(), fill.clone());
         Rc::new(move || {
             let again = fill_again.borrow().clone();
             let Some(again) = again else { return };
@@ -116,7 +118,7 @@ pub fn present(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, applied: i
         });
     }
     {
-        let (dialog, state) = (dialog.clone(), state.clone());
+        let dialog = dialog.clone();
         apply.connect_clicked(move |_| {
             let (store, chosen) = {
                 let state = state.borrow();
