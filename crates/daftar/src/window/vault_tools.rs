@@ -39,6 +39,10 @@ impl Window {
         let this = self.clone();
         new_task.connect_activate(move |_, _| this.new_task());
         self.window.add_action(&new_task);
+        let plan_day = gio::SimpleAction::new("plan-day", None);
+        let this = self.clone();
+        plan_day.connect_activate(move |_, _| this.plan_day());
+        self.window.add_action(&plan_day);
         let sort = gio::SimpleAction::new("sort-tasks", None);
         let this = self.clone();
         sort.connect_activate(move |_, _| this.sort_tasks());
@@ -107,6 +111,16 @@ impl Window {
             }
         });
         self.window.add_action(&postpone);
+        // `path`, a tab and the line from 0: Clear Time on a task with a time.
+        let clear_time = gio::SimpleAction::new("clear-time", Some(glib::VariantTy::STRING));
+        let this = self.clone();
+        clear_time.connect_activate(move |_, target| {
+            let Some(target) = target.and_then(glib::Variant::get::<String>) else { return };
+            if let Some((path, Some(line))) = target.split_once('\t').map(|(path, line)| (path, line.parse::<usize>().ok())) {
+                this.clear_time(path, line);
+            }
+        });
+        self.window.add_action(&clear_time);
         // `path`, a tab and the line from 0: a slipped task's Move to Today.
         let to_today = gio::SimpleAction::new("move-to-today", Some(glib::VariantTy::STRING));
         let this = self.clone();
@@ -340,6 +354,46 @@ impl Window {
         match task {
             Some(task) => self.move_task(&task, &BoardDrop::Postpone(amount)),
             None => self.toasts.add_toast(crate::toast("The task is not on that line any more.")),
+        }
+    }
+
+    /// Plan Day (`docs/specs/day-planning.md`, 3.5): the editors save, the
+    /// dialog shows today's plan, and Apply's writes come back as one toast
+    /// with Undo, naming a task refused because its line moved.
+    fn plan_day(&self) {
+        let Some(store) = self.store.borrow().clone() else { return };
+        self.save_editors();
+        let (this, redraw) = (self.clone(), self.clone());
+        crate::plan_day::present(
+            &self.window,
+            store,
+            move |written| {
+                if let Some((refused, _)) = written.refused.first() {
+                    let text = crate::today::plain(&refused.task.task.text);
+                    let more = written.refused.len() - 1;
+                    let others = if more == 0 { String::new() } else { format!(" and {more} more") };
+                    this.toasts
+                        .add_toast(crate::toast(&format!("“{text}”{others} changed in its note before Apply. Nothing was written there.")));
+                }
+                if !written.receipts.is_empty() {
+                    let said = daftar_core::UndoBatch::planned(written.receipts).said;
+                    this.offer(&said);
+                }
+                this.redraw_page();
+            },
+            move || redraw.redraw_page(),
+        );
+    }
+
+    /// Clear Time (`docs/specs/day-planning.md`, 3.7): the time at the
+    /// start of the task on [line] of [path] taken away, with Undo; refused
+    /// when its line changed.
+    fn clear_time(&self, path: &str, line: usize) {
+        let Some(store) = self.store.borrow().clone() else { return };
+        let task = store.index().tasks().into_iter().find(|t| t.path == path && t.task.line == line);
+        match task.map(|task| store.clear_time(&task)) {
+            Some(Ok(())) => self.offer_undo(store.keep_undo(|_| daftar_core::UndoWhat::ClearedTime)),
+            _ => self.toasts.add_toast(crate::toast("The task is not on that line any more, or has no time.")),
         }
     }
 

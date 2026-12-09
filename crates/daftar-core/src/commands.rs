@@ -67,6 +67,7 @@ const VERBS: &[&str] = &[
     "Merge",
     "About",
     "Quit",
+    "Plan",
 ];
 
 /// The commands whose keys are the places' numbers, from 1 to 9.
@@ -579,7 +580,7 @@ mod tests {
         assert_eq!(table().shared_keys(Platform::Macos), Vec::<String>::new());
         assert_eq!(table().shared_keys(Platform::Linux), Vec::<String>::new());
         let keys = |platform| table().commands.iter().map(|c| c.keys(platform).len()).sum::<usize>();
-        assert_eq!((keys(Platform::Macos), keys(Platform::Linux)), (87, 102));
+        assert_eq!((keys(Platform::Macos), keys(Platform::Linux)), (88, 103));
         let clash = SHIPPED.replacen("\"linux\": [\"<Ctrl><Alt>f\"]", "\"linux\": [\"<Ctrl><Shift>H\"]", 1);
         assert_eq!(
             CommandTable::parse(&clash).unwrap().shared_keys(Platform::Linux),

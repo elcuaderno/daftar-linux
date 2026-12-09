@@ -163,7 +163,10 @@ fn css(palette: &[(&str, &str)]) -> String {
             (format!("@daftar_{color}"), format!("@daftar_ink_{color}"))
         };
         out.push_str(&format!(
-            ".daftar-area-dot.t-{area} {{ background-color: {dot}; }}\n.daftar-focus-name.t-{area} {{ color: {words}; }}\n"
+            ".daftar-area-dot.t-{area} {{ background-color: {dot}; }}\n.daftar-focus-name.t-{area} {{ color: {words}; }}\n\
+             .daftar-slot.area-{area} {{ background-color: alpha({dot}, 0.16); border-left: 3px solid {dot}; }}\n\
+             .daftar-slot.area-{area} .tint, .daftar-area-badge.area-{area} {{ color: {words}; }}\n\
+             .daftar-area-badge.area-{area} {{ background-color: alpha({dot}, {CHIP}); }}\n"
         ));
     }
     out.push_str(
@@ -178,7 +181,9 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-card { border-radius: 14px; padding: 16px; }\n\
          .daftar-slot { border-radius: 6px; padding: 1px 6px; }\n\
          .daftar-slot.tentative { border-left-style: dashed; opacity: 0.75; }\n\
-         .daftar-slot.is-past { opacity: 0.45; }\n\
+         .daftar-slot.is-past, .daftar-slot.is-dimmed { opacity: 0.45; }\n\
+         .daftar-area-badge { border-radius: 999px; padding: 0 6px; font-size: smaller; }\n\
+         .daftar-budget.over .budget-booked { color: @daftar_ink_red; font-weight: bold; }\n\
          .daftar-slot.is-current { box-shadow: inset 0 0 0 1px alpha(@daftar_accent, 0.6); }\n\
          .daftar-slot checkbutton { padding: 0; min-height: 0; }\n\
          .daftar-free { background-color: alpha(@daftar_green, 0.08); border-radius: 6px; padding: 2px 8px; }\n\

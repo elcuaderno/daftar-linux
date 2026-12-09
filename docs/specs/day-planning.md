@@ -52,8 +52,10 @@ A busy-only meeting (`Busy`, no details) can match only by its calendar.
 - **The timeline** draws a meeting box in its area's colour, not in the meetings' blue. A meeting with No area keeps the blue. A tentative meeting stays fainter with a dashed edge; a busy-only one stays grey.
 - **The box's tooltip or long press** names the area after the calendars.
 - **The meetings list** on Today (the short layout's list under the axis, and the full layout's Meetings card) puts the area's badge (`redesign.md` §2.1) before the title.
-- **The focus** (`redesign.md` §3): with an area in focus, the timeline still draws every meeting, since a meeting of another area still takes the time, but the meetings of other areas are dimmed as past items are, and the meetings list shows only the area's meetings and those with No area. With No area in focus, it shows only the meetings with No area.
-- **`daftar-cli agenda`** adds the area's name after each meeting's calendars, and `--area <id or name>` keeps the meetings of that area.
+- **The focus** (`redesign.md` §6): with an area in focus, the timeline still draws every meeting, since a meeting of another area still takes the time, but the meetings of other areas are dimmed as past items are, and the meetings list shows only the area's meetings and those with No area. With No area in focus, it shows only the meetings with No area.
+- **`daftar-cli agenda`** adds the area's name after each meeting (`area: <name>`, since it prints no calendars), and `--area <id or name>` keeps the meetings of that area and those with No area, as the focus's list does.
+
+Under a focus, a meeting is dimmed, and left out of the list, when it has an area and that area is another; with No area in focus, every meeting that has an area is. A focused area that has `hours` but whose `days` do not hold the date has no free time that day.
 
 The week notes do not change: a meeting's area is worked out when it is read, from the vault's settings, so a change to `[areas.*]` moves the meetings at once on every device, the past weeks too.
 
@@ -112,7 +114,7 @@ No area        1h
 
 ### 3.1 What is planned
 
-**Plan day** looks at the tasks of Today's `Do today` list (`redesign.md` §7) for the day: the open tasks that are overdue, due or scheduled on it, or in progress. It leaves out:
+**Plan day** looks at the tasks of Today's `Do today` list (`redesign.md` §7) for the day: the open tasks that are overdue, due or scheduled on it, or in progress. Overdue means a day (`📅`, else `⏳`) before the plan's day, so a task whose scheduled day slipped is planned too (test 8's `C`), and a task in progress is planned whatever its dates. It leaves out:
 
 - a task whose text has a time already (`today-timeline.md` §1): the plan keeps it where it is, as a fixed item, and plans around it;
 - a task that is waiting (`[w]`, a `waiting::` field) or on hold, or blocked by an open task (`⛔`, `work-items.md`);
@@ -157,19 +159,21 @@ Each task in order is placed at the **earliest** start that:
 
 The placed task then takes its time, so the next task goes after it. A task that fits nowhere is **not placed**: it is listed under **Does not fit**.
 
+A planned task ends at 23:59 at the latest, never at 24:00, which no time on a task can say (`today-timeline.md` §1).
+
 ### 3.5 The preview
 
 Nothing is written until the person confirms.
 
-- **Desktop**: a sheet (macOS) or dialog (Linux) lists the planned tasks in time order: the start and end, the text, the area's badge, a length that `−` and `+` change by `plan.step` (each change places the plan again from the top), and a check box to leave a task out (checked at first). Under them, **Does not fit**, with **Postpone to <next working day>** for each and for all.
+- **Desktop**: a sheet (macOS) or dialog (Linux) lists the planned tasks in time order: the start and end, the text, the area's badge, a length that `−` and `+` change by `plan.step` (each change places the plan again from the top), and a check box to leave a task out (checked at first). Leaving a task out does not place the others again; its time stays free in the preview. Under them, **Does not fit**, with **Postpone to <next working day>** for each and for all. Postpone moves the task's `📅` when it has one, else its `⏳`, to the first day after the plan's day that has a working day (section 2.2), and places the plan again.
 - **Android**: the same list in a bottom sheet, with the length as a chip that opens 15m, 30m, 45m, 1h, 1h 30m, 2h.
 - **Apply** writes every checked task at once. Each write puts the time range and one space at the start of the task's text, where `today-timeline.md` §1 reads it: `- [ ] Write the review 📅 2026-12-09` becomes `- [ ] 14:00-15:00 Write the review 📅 2026-12-09`. It always writes a range, so the length is kept. Each write uses the guard that refuses a line that moved; a refused line is named in the toast and the others are kept.
-- The toast says `Planned 5 tasks` with **Undo**, which writes each line back as it was, through the same guard (`redesign.md` §2.6).
+- The toast says `Planned 5 tasks` with **Undo**, which writes each line back as it was, through the same guard (`redesign.md` §13).
 
 ### 3.6 Where it is started
 
 - **Today**, in the header of the timeline card: **Plan day**. It is shown only on a day with a working day and at least one task to plan.
-- **The command table** (`commands.json`, version 3): `plan.day`, titled `Plan Day`, ⌥⌘P on macOS and Ctrl+Alt+P on Linux.
+- **The command table** (`commands.json`, version 3): `file.plan-day`, titled `Plan Day…` (it opens the preview), in the File group, ⌥⌘P on macOS and Ctrl+Alt+P on Linux. The id follows the table's rule that an id starts with its group, and `Plan` is one of the table's verbs; all three apps wire it, and version 3 only adds the row.
 - **`daftar-cli plan`**, `[--day YYYY-MM-DD] [--area <id or name>] [--length <minutes>] [--write] [--json]`: prints the plan, one line each (`14:00-15:00`, the area, the note path and line, the text, by tabs), then the tasks that do not fit. `--area` plans only that area's tasks. Without `--write` it writes nothing; with it, it writes as Apply does and prints what was refused.
 - **The MCP server**: `plan_day`, with `day`, `area`, `length` and `write` (false at first), returning the same as `daftar-cli plan --json`.
 
@@ -239,7 +243,7 @@ Ported by name (snake case in Rust, camelCase in Kotlin). Times are in UTC, the 
 10. `thePlanStartsAfterNow`: on the day, at 13:07, with nothing booked: the first task is 13:15–13:45. On the day after, it starts at the working day's start.
 11. `aTaskGoesInItsAreasHours`: Avee `17:00-20:00`, HatchUp `09:00-17:00`, an Avee task and a HatchUp task, both 30 minutes: the HatchUp task is 09:00–09:30 and the Avee task 17:00–17:30, whatever their order.
 12. `aTaskThatFitsNowhereIsListed`: working day 09:00–10:00, a meeting 09:00–09:40, and a task of 60 minutes: nothing is placed, and the task is under Does not fit.
-13. `thePlanKeepsTimedTasksAndSkipsWaiting`: `- [ ] 09:00-10:00 Fixed 📅 <day>`, `- [ ] Next 📅 <day>`, `- [w] Wait 📅 <day>` and `- [ ] Later 🛫 <day after> 📅 <day>`, on a day that is not today: only Next is placed, at 10:00–10:30.
+13. `thePlanKeepsTimedTasksAndSkipsWaiting` (`[w]` is the vault's on-hold status): `- [ ] 09:00-10:00 Fixed 📅 <day>`, `- [ ] Next 📅 <day>`, `- [w] Wait 📅 <day>` and `- [ ] Later 🛫 <day after> 📅 <day>`, on a day that is not today: only Next is placed, at 10:00–10:30.
 14. `applyWritesARangeAtTheStartOfTheText`: `- [ ] Write the review ⏫ 📅 2026-12-09` planned at 14:00 for 60 minutes becomes `- [ ] 14:00-15:00 Write the review ⏫ 📅 2026-12-09`; Undo gives the line back; Clear time on the planned line gives it back too.
 15. `applyRefusesALineThatMoved`: two tasks planned, and the first one's line changed before Apply: the second is written, the first is named as refused.
 16. (Android) `aPlannedTaskGetsOneBlock`: with `calendar.block = true` and Avee `block_calendar = "parham@avee.health"`, the Avee task `- [ ] 17:00-17:30 Review 🆔 rv1 📅 <today>` makes one busy, private event `Busy` 17:00–17:30 whose description ends with `daftar-block: rv1`; a second pass makes no second event.

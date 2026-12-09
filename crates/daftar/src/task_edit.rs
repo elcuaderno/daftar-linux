@@ -863,6 +863,16 @@ fn open(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, mode: Mode, save_
     if let Some(postpone) = &postpone {
         bar.append(postpone);
     }
+    // Clear Time (`docs/specs/day-planning.md`, 3.7), for a task with a time.
+    if !new && daftar_core::timeline::TaskTime::parse(&before.text).is_some() {
+        let clear = gtk::Button::builder().label("Clear Time").css_classes(["pill"]).build();
+        let (dialog, window, target) = (dialog.clone(), parent.as_ref().clone(), crate::task_rows::today_target(path, line));
+        clear.connect_clicked(move |_| {
+            dialog.close();
+            let _ = window.activate_action("win.clear-time", Some(&target.to_variant()));
+        });
+        bar.append(&clear);
+    }
     buttons.set_hexpand(true);
     buttons.append(&cancel);
     buttons.append(&save);

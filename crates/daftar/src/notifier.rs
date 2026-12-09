@@ -244,6 +244,7 @@ fn meeting(title: &str, start: DateTime<Utc>, join: Option<&str>) -> Meeting {
         tentative: false,
         busy_only: false,
         overlaps: None,
+        organizer: None,
     }
 }
 

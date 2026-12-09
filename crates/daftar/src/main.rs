@@ -35,6 +35,7 @@ mod page_header;
 mod palette;
 mod picture_viewer;
 mod places;
+mod plan_day;
 mod preferences;
 mod problems_view;
 mod properties_form;

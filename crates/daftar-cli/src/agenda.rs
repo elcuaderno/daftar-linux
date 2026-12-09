@@ -4,7 +4,9 @@
 //! the free time), the tasks overdue, due and in progress
 //! (`daftar_core::DueTasks`, as the MCP's `vault_brief`), and the job
 //! search's events of the day with their prep notes. As plain lines, one
-//! JSON object, or one line for a Waybar custom module. `--notify` is
+//! JSON object, or one line for a Waybar custom module. Each meeting names
+//! its area and the day's budget follows the timeline
+//! (`docs/specs/day-planning.md`, sections 1.3 and 2.3). `--notify` is
 //! `alerts.rs`, which reads the week notes through [meetings] too.
 
 use std::fs;
@@ -13,7 +15,10 @@ use std::path::Path;
 use chrono::{DateTime, Duration, NaiveDateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 
-use daftar_core::{Application, CalendarWeek, Day, DueTasks, JobKeys, JobSearch, Meeting, Timeline, TimelineEntry, VaultTask};
+use daftar_core::day_plan::{self, BudgetRow};
+use daftar_core::{
+    Application, Areas, CalendarWeek, Day, DueTasks, JobKeys, JobNotes, JobSearch, Meeting, Scope, Timeline, TimelineEntry, VaultTask,
+};
 
 /// How near a meeting's start makes Waybar's class `soon`, in minutes.
 const SOON: u32 = 15;
@@ -30,6 +35,8 @@ pub struct Agenda {
     pub slots: Vec<Slot>,
     /// The working day's stretches no item takes, in minutes.
     pub free: Vec<(u32, u32)>,
+    /// The day's budget, a row per area (`day-planning.md` §2.3).
+    pub budget: Vec<BudgetRow>,
     pub due: DueTasks,
     /// The job search's events of the day, with the line of their `job_next`.
     pub jobs: Vec<(Application, usize)>,
@@ -52,9 +59,18 @@ pub struct SlotTime {
     pub current: bool,
 }
 
+/// The vault's areas, the job search's notes they need, and the area
+/// `--area` names.
+pub struct AreaView<'a> {
+    pub areas: &'a Areas,
+    pub jobs: &'a JobNotes,
+    pub scope: Option<&'a Scope>,
+}
+
 pub enum What {
-    /// The company it is about and its prep note, when it is about one.
-    Meeting { title: String, tentative: bool, company: Option<(String, String)> },
+    /// Its area's id and name, and the company it is about and its prep
+    /// note, when it is about one.
+    Meeting { title: String, tentative: bool, area: Option<(String, String)>, company: Option<(String, String)> },
     /// The task and its text without the time.
     Task(Box<VaultTask>, String),
 }
@@ -63,25 +79,39 @@ impl Agenda {
     /// The agenda of [day] seen in [zone] at [now]: the week notes are read
     /// from [root], the timed and due tasks are [tasks] (the hidden ones
     /// already left out), the events [jobs]', the free time inside
-    /// [working] (`calendar.working_day`).
+    /// [working] (the areas' hours, else `calendar.working_day`). Under
+    /// [view]'s scope the meetings are the area's and No area's, and the
+    /// free time is in the area's hours.
     #[expect(clippy::too_many_arguments, reason = "the day, its clock and the vault's parts, each a parameter so the tests fix them")]
     pub fn new<Tz: TimeZone>(
         root: &Path,
         tasks: &[VaultTask],
         jobs: &JobSearch,
         keys: &JobKeys,
+        view: &AreaView,
         day: Day,
         zone: &Tz,
         now: DateTime<Utc>,
-        working: (u32, u32),
+        working: &[(u32, u32)],
     ) -> Agenda {
         let meetings = meetings(root, day);
-        let timeline = Timeline::new(day, &meetings, tasks, zone, Some(now), working);
+        let mut timeline = Timeline::new(day, &meetings, tasks, zone, Some(now), working).in_areas(view.areas, view.jobs, view.scope);
+        let budget = day_plan::budget(&timeline, view.areas, view.scope);
+        timeline.items.retain(|item| !item.dimmed);
+        let shown = |m: &Meeting| {
+            view.scope.is_none_or(|scope| daftar_core::timeline::shown_under(scope, view.areas.meeting_area(m).map(|a| a.id.as_str())))
+        };
+        timeline.all_day.retain(|m| shown(m));
         let local_now = Some(now.with_timezone(zone).naive_local()).filter(|n| n.date() == day.date());
         let clock = |at: DateTime<Utc>| at.with_timezone(zone).naive_local().format("%H:%M").to_string();
         let company =
             |meeting: &Meeting| jobs.for_calendar_meeting(meeting, zone).map(|a| (a.company.clone(), a.prep_or_note().to_string()));
-        let meeting = |m: &Meeting| What::Meeting { title: m.title.clone(), tentative: m.tentative, company: company(m) };
+        let meeting = |m: &Meeting| What::Meeting {
+            title: m.title.clone(),
+            tentative: m.tentative,
+            area: view.areas.meeting_area(m).map(|a| (a.id.clone(), a.name.clone())),
+            company: company(m),
+        };
         let mut slots: Vec<Slot> = timeline.all_day.iter().map(|m| Slot { time: None, what: meeting(m) }).collect();
         for item in &timeline.items {
             let minute = |m: u32| format!("{:02}:{:02}", m / 60, m % 60);
@@ -103,7 +133,7 @@ impl Agenda {
                 (a.clone(), JobSearch::property_line(&text, &keys.next))
             })
             .collect();
-        Agenda { day, now: local_now, slots, free: timeline.free, due: DueTasks::new(tasks, day), jobs }
+        Agenda { day, now: local_now, slots, free: timeline.free, budget, due: DueTasks::new(tasks, day), jobs }
     }
 
     /// The minute of the day it is now, when the day is today.
@@ -142,6 +172,10 @@ impl Agenda {
         // sort keeps the slots' order.
         timed.sort_by_key(|(at, kind, _)| (*at, *kind));
         lines.extend(timed.into_iter().map(|(_, _, line)| line));
+        if !self.budget.is_empty() {
+            lines.push("## Budget".into());
+            lines.extend(self.budget.iter().map(|row| format!("{}\t{}", row.name, row.shown())));
+        }
 
         for (name, list) in [("Overdue", &self.due.overdue), ("Today", &self.due.today), ("In progress", &self.due.in_progress)] {
             if !list.is_empty() {
@@ -163,8 +197,8 @@ impl Agenda {
             .iter()
             .map(|slot| {
                 let mut row = match &slot.what {
-                    What::Meeting { title, tentative, company } => json!({
-                        "kind": "meeting", "title": title, "tentative": tentative,
+                    What::Meeting { title, tentative, area, company } => json!({
+                        "kind": "meeting", "title": title, "tentative": tentative, "area": area.as_ref().map(|a| &a.0),
                         "company": company.as_ref().map(|c| &c.0), "prep": company.as_ref().map(|c| &c.1),
                     }),
                     What::Task(task, text) => {
@@ -189,6 +223,9 @@ impl Agenda {
             "now": self.now.map(|n| n.format("%H:%M").to_string()),
             "timeline": slots,
             "free": self.free.iter().map(|(from, to)| json!({ "start": clock(*from), "end": clock(*to), "minutes": to - from })).collect::<Vec<_>>(),
+            "budget": self.budget.iter().map(|row| json!({
+                "area": row.area, "name": row.name, "booked": row.booked, "hours": row.hours, "over": row.over(),
+            })).collect::<Vec<_>>(),
             "overdue": tasks(&self.due.overdue),
             "today": tasks(&self.due.today),
             "in_progress": tasks(&self.due.in_progress),
@@ -236,10 +273,13 @@ impl What {
     /// A meeting's title with `(maybe)`, and the company and its prep note.
     fn shown(&self) -> String {
         match self {
-            What::Meeting { title, tentative, company } => {
+            What::Meeting { title, tentative, area, company } => {
                 let mut shown = title.clone();
                 if *tentative {
                     shown.push_str(" (maybe)");
+                }
+                if let Some((_, name)) = area {
+                    shown.push_str(&format!("\tarea: {name}"));
                 }
                 if let Some((company, prep)) = company {
                     shown.push_str(&format!("\t{company}\tprep: {prep}"));
@@ -338,7 +378,9 @@ mod tests {
         let keys = JobKeys::default();
         let jobs = JobSearch::new(&index, &keys, |_| true);
         let now = NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M").unwrap().and_utc();
-        Agenda::new(root, &index.tasks(), &jobs, &keys, Day::parse("2026-11-15").unwrap(), &Utc, now, WORKING_DAY)
+        let areas = Areas::in_vault(root);
+        let view = AreaView { areas: &areas, jobs: &JobNotes::of(&index), scope: None };
+        Agenda::new(root, &index.tasks(), &jobs, &keys, &view, Day::parse("2026-11-15").unwrap(), &Utc, now, &[WORKING_DAY])
     }
 
     #[test]
@@ -406,9 +448,50 @@ mod tests {
         let index = Vault::index(root.path(), None);
         let jobs = JobSearch::new(&index, &JobKeys::default(), |_| true);
         let now = NaiveDateTime::parse_from_str("2026-11-16T08:00", "%Y-%m-%dT%H:%M").unwrap().and_utc();
-        let other =
-            Agenda::new(root.path(), &index.tasks(), &jobs, &JobKeys::default(), Day::parse("2026-11-15").unwrap(), &Utc, now, WORKING_DAY);
+        let areas = Areas::default();
+        let view = AreaView { areas: &areas, jobs: &JobNotes::of(&index), scope: None };
+        let day = Day::parse("2026-11-15").unwrap();
+        let other = Agenda::new(root.path(), &index.tasks(), &jobs, &JobKeys::default(), &view, day, &Utc, now, &[WORKING_DAY]);
         assert_eq!(other.json()["now"], Value::Null);
         assert_eq!(other.waybar()["text"], "23:00 Night call");
+    }
+
+    /// docs/specs/day-planning.md, 1.3 and 2.3: each meeting names its
+    /// area, the budget follows the timeline, and `--area` keeps the
+    /// area's meetings and No area's, with the free time in its hours.
+    #[test]
+    fn an_area_names_its_meetings_and_has_a_budget() {
+        let root = vault();
+        fs::write(
+            root.path().join(".daftar.toml"),
+            "[areas.acme]\nname = \"Acme\"\ntasks = [\"Tasks.md\"]\ncalendars = [\"work\"]\nhours = [\"13:00-17:00\"]\ndays = [\"sun\"]\n\n[areas.team]\nname = \"Team\"\ntitles = [\"standup\"]\n",
+        )
+        .unwrap();
+        let index = Vault::index(root.path(), None);
+        let keys = JobKeys::default();
+        let jobs = JobSearch::new(&index, &keys, |_| true);
+        let areas = Areas::in_vault(root.path());
+        let notes = JobNotes::of(&index);
+        let day = Day::parse("2026-11-15").unwrap();
+        let now = NaiveDateTime::parse_from_str("2026-11-14T08:00", "%Y-%m-%dT%H:%M").unwrap().and_utc();
+        let working = areas.working_day(day, WORKING_DAY);
+        let whole = AreaView { areas: &areas, jobs: &notes, scope: None };
+        let agenda = Agenda::new(root.path(), &index.tasks(), &jobs, &keys, &whole, day, &Utc, now, &working);
+        let lines = agenda.lines();
+        assert!(lines.contains(&"09:00–09:15\tStandup\tarea: Team".to_string()), "{lines:?}");
+        assert!(lines.contains(
+            &"14:00–15:00\tInterview with Acme & friends\tarea: Acme\tAcme\tprep: Companies/Acme/Interview Preparation.md".to_string()
+        ));
+        let budget = lines.iter().position(|l| l == "## Budget").unwrap();
+        assert_eq!(lines[budget + 1..budget + 4], ["Acme\t1h 45m of 4h", "Team\t15m", "No area\t30m"]);
+        assert_eq!(agenda.json()["budget"][0]["hours"], 240);
+        assert_eq!(agenda.json()["timeline"][2]["area"], "team");
+        let scope = Scope::Area("acme".into());
+        let focused = AreaView { areas: &areas, jobs: &notes, scope: Some(&scope) };
+        let agenda = Agenda::new(root.path(), &index.tasks(), &jobs, &keys, &focused, day, &Utc, now, &working);
+        let lines = agenda.lines();
+        assert!(!lines.iter().any(|l| l.contains("Standup")) && lines.iter().any(|l| l.contains("Night call")), "{lines:?}");
+        assert_eq!(agenda.free, [(13 * 60, 14 * 60), (15 * 60, 17 * 60)]);
+        assert_eq!(agenda.budget.len(), 1);
     }
 }

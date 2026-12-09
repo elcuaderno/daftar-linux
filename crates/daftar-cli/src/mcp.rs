@@ -216,7 +216,7 @@ impl Server {
     fn call(&mut self, name: &str, args: &Arguments) -> Result<String, String> {
         let root = self.root.clone();
         let root = root.as_path();
-        if self.read_only && WRITES.contains(&name) {
+        if self.read_only && (WRITES.contains(&name) || (name == "plan_day" && args.flag("write"))) {
             return Err(format!("{name} writes, and this server is read-only"));
         }
         let config = crate::config(root);
@@ -463,6 +463,19 @@ impl Server {
             "postpone_task" => {
                 let (path, at, _) = task_at(root, index, args)?;
                 vec![vault_commands::postpone(root, &path, at, args.optional("by").unwrap_or("day"), Day::today())?]
+            }
+            "plan_day" => {
+                let length = match args.0.get("length") {
+                    None | Some(Value::Null) => None,
+                    Some(value) => Some(value.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("length is a number of minutes")?),
+                };
+                let request = crate::plan::Request {
+                    day: crate::day_argument(args.optional("day"))?,
+                    area: args.optional("area").map(String::from),
+                    length,
+                    write: args.flag("write"),
+                };
+                return Ok(crate::plan::run(root, hidden, &request, &chrono::Local, chrono::Utc::now())?.json().to_string());
             }
             "random_note" => {
                 let candidates = RandomNote::candidates(index, args.optional("folder"), args.optional("tag"), |p| hidden.contains(p));
@@ -1520,6 +1533,18 @@ fn tools(read_only: bool) -> Vec<Value> {
             &[],
             true,
         ),
+        tool(
+            "plan_day",
+            "Plans a day: its tasks overdue, due or in progress that have no time yet (not waiting, on hold or blocked), placed one by one, by priority and then lateness, at the earliest free time around the week notes' meetings and the tasks with a time, each in its area's hours. Answers one JSON object: `day`, `placed` (start, end, area, path, line, text) and `unfit`. With `write`, each time is written at the start of its task's text (`- [ ] 14:00-14:30 Write the review`), and the answer adds `written` and `refused` (the lines that moved).",
+            json!({
+                "day": string("YYYY-MM-DD, `today`, `tomorrow` or `yesterday`; today at first"),
+                "area": string("Only the tasks of this area: its id or name as `areas` lists it, or `none`"),
+                "length": integer("Minutes every task takes, 5 to 480; the vault's `plan.length` (30) at first"),
+                "write": boolean("Writes the plan; false at first, which only shows it"),
+            }),
+            &[],
+            true,
+        ),
     ];
     all.extend([
         tool(
@@ -1657,7 +1682,7 @@ impl Traits {
         let (destructive, idempotent) = match name {
             "set_property" | "replace_section" => (true, true),
             "replace_in_note" | "edit_task" => (true, false),
-            "set_task_status" | "add_task_id" | "link_tasks" => (false, true),
+            "set_task_status" | "add_task_id" | "link_tasks" | "plan_day" => (false, true),
             _ => (false, false),
         };
         let title = match name {
@@ -1693,6 +1718,7 @@ impl Traits {
             "doctor" => "Repository Doctor",
             "job_pipeline" => "Job Pipeline",
             "postpone_task" => "Postpone Task",
+            "plan_day" => "Plan Day",
             "get_task" => "Get Task",
             "ready_tasks" => "Ready Tasks",
             "waiting_tasks" => "Waiting Tasks",
@@ -2300,5 +2326,29 @@ mod tests {
         );
         let (text, _) = call(&mut server, "job_pipeline", json!({ "days": 3 }));
         assert!(text.contains("(none booked)"), "{text}");
+    }
+
+    /// docs/specs/day-planning.md, 3.6: `plan_day` answers as `plan --json`,
+    /// writes only with `write`, and never in a read-only server.
+    #[test]
+    fn plan_day_answers_the_plan_and_writes_when_asked() {
+        let root = tempfile::tempdir().unwrap();
+        let day = (chrono::Local::now().date_naive() + chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+        fs::write(root.path().join("Tasks.md"), format!("- [ ] Write the review 📅 {day}\n")).unwrap();
+        let mut reader = server(root.path(), true);
+        let mut server = server(root.path(), false);
+        let (said, error) = call(&mut server, "plan_day", json!({ "day": "tomorrow", "length": 60 }));
+        assert!(!error, "{said}");
+        let plan: Value = serde_json::from_str(&said).unwrap();
+        assert_eq!((plan["day"].as_str(), plan["placed"][0]["start"].as_str()), (Some(day.as_str()), Some("09:00")));
+        assert_eq!(plan["placed"][0]["end"], "10:00");
+        assert_eq!(fs::read_to_string(root.path().join("Tasks.md")).unwrap(), format!("- [ ] Write the review 📅 {day}\n"));
+        assert!(call(&mut reader, "plan_day", json!({ "day": "tomorrow", "write": true })).1);
+        assert!(!call(&mut reader, "plan_day", json!({ "day": "tomorrow" })).1);
+        let (said, error) = call(&mut server, "plan_day", json!({ "day": "tomorrow", "write": true }));
+        assert!(!error, "{said}");
+        assert_eq!(serde_json::from_str::<Value>(&said).unwrap()["written"], 1);
+        assert_eq!(fs::read_to_string(root.path().join("Tasks.md")).unwrap(), format!("- [ ] 09:00-09:30 Write the review 📅 {day}\n"));
+        assert!(call(&mut server, "plan_day", json!({ "length": "long" })).1);
     }
 }

@@ -4,8 +4,11 @@
 //! overdue, the day's own and the ones in progress, each task once), the job
 //! search's next event, Slipped and waiting, and the links to the weekly
 //! review and the next holiday. Full: each section its own card, as before.
-//! The focus narrows the tasks; the meetings stay whole. A task's box ticks
-//! it; its text opens its note at its line; a right click edits it.
+//! The focus narrows the tasks, and the meetings to its area's and No
+//! area's; the timeline keeps every meeting and dims the other areas'
+//! (`docs/specs/day-planning.md`, 1.3). Under the timeline, the day's
+//! budget; in its header, Plan day. A task's box ticks it; its text opens
+//! its note at its line; a right click edits it.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -14,10 +17,11 @@ use chrono::{DateTime, Local, Utc};
 
 use adw::prelude::*;
 
+use daftar_core::day_plan::{self, BudgetRow};
 use daftar_core::today_layout::{self, JobPart};
 use daftar_core::{
-    CalendarWeek, Day, DoToday, JobKeys, JobSearch, Meeting, TaskStatuses, TodayCounts, TodayGroups, TodayLayout, TodaySection, Vault,
-    VaultTask, WorkItems,
+    Areas, CalendarWeek, Day, DoToday, JobKeys, JobNotes, JobSearch, Meeting, TaskStatuses, TodayCounts, TodayGroups, TodayLayout,
+    TodaySection, Vault, VaultTask, WorkItems,
 };
 
 use daftar_core::{EmptyStates, PageFacts};
@@ -195,7 +199,10 @@ impl Today {
     }
 
     /// Today's timeline (`docs/specs/today-timeline.md`), when the day has a
-    /// week note or a task with a time; the focus's tasks only.
+    /// week note or a task with a time; the focus's tasks only, every
+    /// meeting in its area's colour, the other areas' dimmed, the free time
+    /// in the areas' hours, then the day's budget. Plan day in its header
+    /// when the day has a working day and a task to plan.
     fn timeline(
         self: &Rc<Self>,
         days: &[daftar_core::CalendarDay],
@@ -205,21 +212,37 @@ impl Today {
         tasks: &[VaultTask],
     ) -> Option<gtk::Box> {
         let meetings: Vec<Meeting> = days.iter().filter(|d| d.day <= today).flat_map(|d| d.meetings.iter().cloned()).collect();
-        let timeline = daftar_core::Timeline::new(
-            today,
-            &meetings,
-            tasks,
-            &Local,
-            Some(Utc::now()),
-            daftar_core::timeline::working_day(daftar_core::Settings::read(&store.root).file()),
-        );
+        let (areas, focus) = (store.areas(), store.focus());
+        let jobs = JobNotes::of(&store.index());
+        let settings = daftar_core::Settings::read(&store.root);
+        let working = areas.working_day(today, daftar_core::timeline::working_day(settings.file()));
+        let timeline =
+            daftar_core::Timeline::new(today, &meetings, tasks, &Local, Some(Utc::now()), &working).in_areas(&areas, &jobs, focus.as_ref());
         let timed = timeline.items.iter().any(|i| matches!(i.entry, daftar_core::TimelineEntry::Task(..)));
         if !noted && !timed {
             return None;
         }
         let card = card("Timeline", "preferences-system-time-symbolic", "t-blue", None);
+        let plannable = !working.is_empty() && !day_plan::candidates(&store.work(), today, &areas, &jobs, focus.as_ref()).is_empty();
+        if plannable
+            && !store.read_only()
+            && let Some(head) = card.first_child().and_downcast::<gtk::Box>()
+        {
+            head.append(
+                &gtk::Button::builder()
+                    .label("Plan day")
+                    .tooltip_text(crate::command_table::tooltip("file.plan-day"))
+                    .action_name("win.plan-day")
+                    .css_classes(["flat", "pill"])
+                    .build(),
+            );
+        }
         let actions = crate::timeline_view::Actions { open: self.actions.open.clone(), toggle: self.actions.toggle.clone() };
-        card.append(&crate::timeline_view::view(&timeline, &actions));
+        card.append(&crate::timeline_view::view(&timeline, &actions, &areas));
+        let budget = day_plan::budget(&timeline, &areas, focus.as_ref());
+        if !budget.is_empty() {
+            card.append(&budget_rows(&budget, &areas));
+        }
         Some(card)
     }
 
@@ -258,10 +281,16 @@ impl Today {
             Some(day) if day.meetings.is_empty() && !joinable_only => card.append(&muted("No meetings today.")),
             Some(day) => {
                 let jobs = JobSearch::new(&store.index(), &JobKeys::of(daftar_core::Settings::read(&store.root).file()), |_| true);
+                let (areas, focus) = (store.areas(), store.focus());
                 let shown: Vec<&Meeting> = day
                     .meetings
                     .iter()
                     .filter(|m| !joinable_only || (m.join.as_deref().is_some_and(joinable) && when(m, now) != When::Past))
+                    .filter(|m| {
+                        focus
+                            .as_ref()
+                            .is_none_or(|scope| daftar_core::timeline::shown_under(scope, areas.meeting_area(m).map(|a| a.id.as_str())))
+                    })
                     .collect();
                 if joinable_only && !shown.is_empty() {
                     card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -278,7 +307,7 @@ impl Today {
                         button.connect_clicked(move |_| (this.actions.open)(&path, 0));
                         button
                     });
-                    card.append(&meeting_row(meeting, now, prep.as_ref()));
+                    card.append(&meeting_row(meeting, now, prep.as_ref(), areas.meeting_area(meeting)));
                 }
             }
             None if joinable_only => {}
@@ -608,10 +637,36 @@ pub fn prep_for(jobs: &JobSearch, meeting: &Meeting) -> Option<(String, String)>
     jobs.for_calendar_meeting(meeting, &Local).map(|a| (a.company.clone(), a.prep_or_note().to_string()))
 }
 
-/// A meeting: a bar in its state, the time, the title with `now` or `maybe`,
-/// an overlap warning, the company's Prep when it is about one, and Join
-/// while it is not over.
-fn meeting_row(meeting: &Meeting, now: DateTime<Utc>, prep: Option<&gtk::Button>) -> gtk::Box {
+/// The day's budget (`docs/specs/day-planning.md`, 2.3): a row per area,
+/// its dot, its name and what is booked of its hours, in red when over.
+fn budget_rows(rows: &[BudgetRow], areas: &Areas) -> gtk::Box {
+    let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+    list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    for row in rows {
+        let line = gtk::Box::builder().spacing(8).css_classes(["daftar-budget"]).build();
+        if row.over() {
+            line.add_css_class("over");
+        }
+        let color = row.area.as_deref().and_then(|id| areas.get(id)).map_or("grey", |a| a.color.as_str());
+        line.append(
+            &gtk::Box::builder()
+                .width_request(10)
+                .height_request(10)
+                .valign(gtk::Align::Center)
+                .css_classes(["daftar-area-dot", &format!("t-{color}")])
+                .build(),
+        );
+        line.append(&gtk::Label::builder().label(&row.name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+        line.append(&gtk::Label::builder().label(row.shown()).css_classes(["numeric", "daftar-muted", "budget-booked"]).build());
+        list.append(&line);
+    }
+    list
+}
+
+/// A meeting: a bar in its state, the time, its area's badge and the title
+/// with `now` or `maybe`, an overlap warning, the company's Prep when it is
+/// about one, and Join while it is not over.
+fn meeting_row(meeting: &Meeting, now: DateTime<Utc>, prep: Option<&gtk::Button>, area: Option<&daftar_core::Area>) -> gtk::Box {
     let state = when(meeting, now);
     let tint = match state {
         When::Now => "t-accent",
@@ -634,6 +689,15 @@ fn meeting_row(meeting: &Meeting, now: DateTime<Utc>, prep: Option<&gtk::Button>
     );
     let lines = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
     let title = gtk::Box::builder().spacing(6).build();
+    if let Some(area) = area {
+        title.append(
+            &gtk::Label::builder()
+                .label(&area.name)
+                .valign(gtk::Align::Start)
+                .css_classes(["daftar-area-badge", &format!("area-{}", area.color)])
+                .build(),
+        );
+    }
     let name = gtk::Label::builder().label(&meeting.title).xalign(0.0).wrap(true).build();
     if meeting.busy_only || state == When::Past {
         name.add_css_class("daftar-muted");
@@ -756,6 +820,7 @@ mod tests {
             tentative: false,
             busy_only: false,
             overlaps: None,
+            organizer: None,
         };
         assert_eq!(when(&meeting, at(9)), When::Next);
         assert_eq!(when(&meeting, at(10)), When::Now);

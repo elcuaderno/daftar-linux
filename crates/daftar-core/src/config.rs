@@ -264,7 +264,7 @@ persian_calendar = false
 # before it. Empty is none.
 place = ""
 # The working day, HH:MM-HH:MM: Today's timeline and `daftar-cli agenda`
-# count the free time inside it.
+# count the free time inside it, unless an area has `hours` of its own.
 working_day = "09:00-18:00"
 
 [tasks]
@@ -413,6 +413,12 @@ image = ""
 # An area, from the vault's .daftar.toml: a client, the job search or
 # personal life, which the focus narrows the task lists to. It names its
 # task notes and its folders; jobs = true takes the job search's notes.
+# A meeting is the area's when its title has one of `titles`, else its
+# organiser is one of `organizers` (an address, or a domain), else it is
+# on one of `calendars`, by the name the week note gives it. `hours` are
+# when its work may happen, on `days` (Monday to Friday when absent):
+# the working day is every area's hours, and Plan Day puts the area's
+# tasks inside its own.
 # [areas.hatchup]
 # name = "HatchUp"
 # tasks = ["Tasks/HatchUp.md"]
@@ -420,6 +426,20 @@ image = ""
 # icon = "rocket"
 # color = "orange"
 # order = 1
+# calendars = ["parham@hatchup.capital"]
+# organizers = ["hatchup.capital"]
+# titles = ["Standup"]
+# hours = ["09:00-13:00", "14:00-17:00"]
+# days = ["mon", "tue", "wed", "thu", "fri"]
+
+[plan]
+# Plan Day on Today and `daftar-cli plan`: the minutes a task takes when
+# it has no length of its own (5 to 480), the minutes left free after each
+# meeting (0 to 60), and the step a planned start is on (5, 10, 15, 20 or
+# 30 minutes past the hour).
+length = 30
+buffer = 5
+step = 15
 
 [scratchpad]
 # Ctrl+Alt+S: today's scratch note, `<folder>/YYYY-MM-DD.md`, made empty

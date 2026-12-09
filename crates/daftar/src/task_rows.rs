@@ -162,13 +162,16 @@ fn row_with(actions: &RowActions, work: &WorkItems, task: &VaultTask, tint: &str
         column.append(&marks);
     }
     row.append(&column);
-    // The Tasks plugin's Postpone, one click away, as on the Mac.
-    if daftar_core::TaskLine::can_postpone(t) {
+    // The Tasks plugin's Postpone, one click away, as on the Mac; and Clear
+    // Time on a task with a time (`docs/specs/day-planning.md`, 3.7).
+    let postponable = daftar_core::TaskLine::can_postpone(t);
+    let timed = daftar_core::timeline::TaskTime::parse(&t.text).is_some();
+    if postponable || timed {
         let button = gtk::MenuButton::builder()
             .icon_name("alarm-symbolic")
             .valign(gtk::Align::Center)
             .css_classes(["flat", "circular"])
-            .tooltip_text("Postpone")
+            .tooltip_text(if postponable { "Postpone" } else { "Clear Time" })
             .build();
         // The menu is made when it first opens.
         let (path, line) = (task.path.clone(), t.line);
@@ -177,6 +180,15 @@ fn row_with(actions: &RowActions, work: &WorkItems, task: &VaultTask, tint: &str
                 return;
             }
             let amounts = gtk::gio::Menu::new();
+            if timed {
+                let item = gtk::gio::MenuItem::new(Some("Clear Time"), None);
+                item.set_action_and_target_value(Some("win.clear-time"), Some(&today_target(&path, line).to_variant()));
+                amounts.append_item(&item);
+            }
+            if !postponable {
+                button.set_menu_model(Some(&amounts));
+                return;
+            }
             if slipped {
                 let item = gtk::gio::MenuItem::new(Some("Move to Today"), None);
                 item.set_action_and_target_value(Some("win.move-to-today"), Some(&today_target(&path, line).to_variant()));

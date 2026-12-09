@@ -117,7 +117,7 @@ pub struct Window {
 
 /// The actions that write a file of the vault, which a read-only vault
 /// turns off.
-const WRITING_ACTIONS: [&str; 27] = [
+const WRITING_ACTIONS: [&str; 29] = [
     "mark-verified",
     "edit",
     "save",
@@ -140,6 +140,8 @@ const WRITING_ACTIONS: [&str; 27] = [
     "replace-in-vault",
     "postpone",
     "move-to-today",
+    "plan-day",
+    "clear-time",
     "extract",
     "neovide",
     "bookmark",
@@ -2512,7 +2514,7 @@ mod tests {
         assert!(opens_periodic(true, true));
         assert!(!opens_periodic(true, false));
         assert!(opens_periodic(false, false));
-        for name in ["new-note", "new-note-from", "new-task", "new-folder"] {
+        for name in ["new-note", "new-note-from", "new-task", "new-folder", "plan-day", "clear-time"] {
             assert!(WRITING_ACTIONS.contains(&name), "{name}");
         }
     }
