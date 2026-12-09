@@ -22,13 +22,22 @@ A task that repeats by the Jalali calendar is a bill paid in Iran: an instalment
 | 2027-03-01 | `۱۰ اسفند ۱۴۰۵` |
 | 2025-03-20 | `۳۰ اسفند ۱۴۰۳` |
 
-The text is right to left. Where it stands in a line that is left to right, it is set apart as a right-to-left run (`dir="rtl"` on the reader's chip, an isolate or its own label in a native view), so the day stays on the right of the month and the year on its left.
+The text is right to left. Where it stands in a line that is left to right, it is set apart as a right-to-left run (`dir="rtl"` on the reader's chip, an isolate or its own label in a native view), so the day stays on the right of the month and the year on its left. The reader's CSS sets every chip left to right, so it lets a chip's own `dir="rtl"` win (`.query-date[dir="rtl"]`); without that, the chip read `۱۲ ۱۴۰۵ دی` (fixed in Mac 0.38.2 and Linux 0.39.1).
+
+A Jalali task's `🔁` rule is shown in Persian too, from the parts of `jalali-recurrence.md` §1:
+
+| Rule | Shown |
+| --- | --- |
+| `every jalali month` | `هر ماه شمسی` |
+| `every 3 jalali months` | `هر ۳ ماه شمسی` |
+| `every jalali year` | `هر سال شمسی` |
+| `every jalali month when done` | `هر ماه شمسی، پس از انجام` |
 
 A date that does not parse, or a day outside the calendar's range, is shown as it is shown today.
 
 ## 3. Where it is shown
 
-- **The reader page** (`controls.js`'s `taskChip`): a planned day of a Jalali task is a chip whose text is the Jalali day in place of the relative day ("tomorrow", "12 Dec"). Everything else of the chip stays: its kind and icon, its colours (late, today, slipped), and its tooltip and screen-reader label, which keep the Gregorian day (`scheduled 2027-01-02`). The conversion is `web/src/jalali.js`, the port of `jalali.rs`.
+- **The reader page** (`controls.js`'s `taskChip`): a planned day of a Jalali task is a chip whose text is the Jalali day in place of the relative day ("tomorrow", "12 Dec"). Everything else of the chip stays: its kind and icon, its colours (late, today, slipped), and its tooltip and screen-reader label, which keep the Gregorian day (`scheduled 2027-01-02`). The `🔁` chip shows §2's Persian rule, with the rule as written in its tooltip and label (`repeats every jalali month`). Every chip of a Jalali task is right to left (`dir="rtl"`), so it reads with the Persian line it sits in: the icon on the right, then the text. A chip that keeps English words (`5 weeks ago` on a `✅`) holds them in a left-to-right run inside it, so their order stays. A task that is not a Jalali task keeps its chips as they were. The conversion is `web/src/jalali.js`, the port of `jalali.rs`.
 - **A task's row in the app's lists** (Linux `task_rows.rs`; the Mac's and Android's rows of Today, Upcoming, Ready, Waiting and search): the row's day reads `⏳ ۱۲ دی ۱۴۰۵` in place of `⏳ 2027-01-02`, with the Gregorian day in its tooltip where the platform has tooltips.
 - **Not** in the editor, the task form or `daftar-cli`: they show and take the dates as written.
 
@@ -38,7 +47,7 @@ A date that does not parse, or a day outside the calendar's range, is shown as i
 | --- | --- | --- | --- |
 | The text of a day | `Jalali::date(day) -> String` | `Jalali.date(_ day: Day) -> String` | `Jalali.date(day: LocalDate): String` |
 | Is it a Jalali task | `ParsedTask::repeats_by_jalali()` | `ParsedTask.repeatsByJalali` | `ParsedTask.repeatsByJalali` |
-| The reader | `jalaliDate(iso)` and `isJalaliRule(rule)` in `web/src/jalali.js` | the same file | its own reader |
+| The reader | `jalaliDate(iso)`, `isJalaliRule(rule)` and `jalaliRuleText(rule)` in `web/src/jalali.js` | the same file | its own reader |
 
 `repeats_by_jalali` is true when `recurring` parses (`Recurrence::parse`) to the unit `JalaliMonth` or `JalaliYear`.
 
@@ -56,4 +65,4 @@ A date that does not parse, or a day outside the calendar's range, is shown as i
 | `- [ ] Pay 🔁 every jalali week ⏳ 2027-01-02` | no |
 | `- [ ] Pay ⏳ 2027-01-02` | no |
 
-- The reader: `- [ ] Pay 🔁 every jalali month ⏳ 2027-01-02` draws a scheduled chip whose text is `۱۲ دی ۱۴۰۵`, with `dir="rtl"` and the label `scheduled 2027-01-02`; the same line with `🔁 every month` draws the relative day; a `✅` chip of a Jalali task draws the relative day.
+- The reader: `- [ ] Pay 🔁 every jalali month ⏳ 2027-01-02` draws a scheduled chip whose text is `۱۲ دی ۱۴۰۵`, with `dir="rtl"` and the label `scheduled 2027-01-02`, and a `🔁` chip `هر ماه شمسی` with `dir="rtl"` and the label `repeats every jalali month`; §2's rule table; the same line with `🔁 every month` draws the relative day and chips with no `dir`; a `✅` chip of a Jalali task draws the relative day, right to left, its words in a left-to-right run.
