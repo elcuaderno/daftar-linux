@@ -37,4 +37,4 @@ A spec says what the Markdown looks like, how each app reads and writes it, what
 | [Work items: epics, IDs, dependencies, waiting, and the archive](work-items.md) | Not released yet |
 | [The redesign, waves 1 and 2: places, areas and the focus, a shorter Today, one command table](redesign.md) | Not released yet; the wave 1 releases ship `commands.json` version 1, the wave 2 releases version 2, and day planning version 3 |
 | [The look of a note: reader, editor and cursors](look.md) | Part 1 in Linux 0.30.0, macOS 0.27.0 and Android 0.67.0; part 2 in Linux 0.31.0, macOS 0.28.0 and Android 0.68.0. The spec's last table says what each app still lacks |
-| [Planning the day across calendars: meetings by area, hours per area, a day plan, time blocked in the calendars](day-planning.md) | Not released yet |
+| [Planning the day across calendars: meetings by area, hours per area, a day plan, time blocked in the calendars](day-planning.md) | Linux 0.39.0 (with `daftar-cli plan` and the `plan_day` MCP tool), macOS 0.38.0, Android 0.74.0 (with the blocked time of section 4) |
