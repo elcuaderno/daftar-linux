@@ -1,7 +1,9 @@
 //! Today's timeline (`docs/specs/today-timeline.md`): the hours down the
 //! left, the meetings and the timed tasks in their lanes, the free time behind
-//! them and a line at now. `daftar_core::Timeline` places everything; this
-//! only turns its minutes into points, in a layout of its own.
+//! them and a line at now. A meeting is drawn in its area's colour, and one
+//! of another area than the focus's is dimmed (`docs/specs/day-planning.md`,
+//! 1.3). `daftar_core::Timeline` places everything; this only turns its
+//! minutes into points, in a layout of its own.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,7 +13,7 @@ use gtk::glib;
 use gtk::subclass::prelude::*;
 
 use daftar_core::text::direction;
-use daftar_core::{Timeline, TimelineEntry, TimelineItem};
+use daftar_core::{Areas, Timeline, TimelineEntry, TimelineItem};
 
 /// Points a minute: an hour is 60.
 const SCALE: f64 = 1.0;
@@ -51,8 +53,9 @@ pub struct Actions {
     pub toggle: Toggle,
 }
 
-/// The timeline as a widget, with the day's all-day events above it.
-pub fn view(timeline: &Timeline, actions: &Actions) -> gtk::Box {
+/// The timeline as a widget, with the day's all-day events above it; each
+/// meeting in the colour of its area among [areas].
+pub fn view(timeline: &Timeline, actions: &Actions, areas: &Areas) -> gtk::Box {
     let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
     if !timeline.all_day.is_empty() {
         let chips = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).max_children_per_line(6).column_spacing(6).build();
@@ -128,7 +131,7 @@ pub fn view(timeline: &Timeline, actions: &Actions) -> gtk::Box {
         add(label.upcast(), Place::Hour(hour));
     }
     for item in &timeline.items {
-        add(slot(item, actions), Place::Item(item.start, item.end, item.lane, item.lanes));
+        add(slot(item, actions, areas), Place::Item(item.start, item.end, item.lane, item.lanes));
     }
     if let Some(now) = timeline.now.filter(|now| (top..=bottom).contains(now)) {
         add(gtk::Box::builder().css_classes(["daftar-now"]).build().upcast(), Place::Now(now));
@@ -144,7 +147,7 @@ fn clock(minute: u32) -> String {
 }
 
 /// One box: a meeting, or a task with its box to tick.
-fn slot(item: &TimelineItem, actions: &Actions) -> gtk::Widget {
+fn slot(item: &TimelineItem, actions: &Actions, areas: &Areas) -> gtk::Widget {
     let tall = f64::from(item.end - item.start) * SCALE >= f64::from(TWO_LINES);
     // A meeting says its own times, also on the day it is cut at midnight.
     let time = match &item.entry {
@@ -177,9 +180,17 @@ fn slot(item: &TimelineItem, actions: &Actions) -> gtk::Widget {
     if item.current {
         row.add_css_class("is-current");
     }
+    if item.dimmed {
+        row.add_css_class("is-dimmed");
+    }
+    let area = item.area.as_deref().and_then(|id| areas.get(id));
     match &item.entry {
         TimelineEntry::Meeting(meeting) => {
-            row.add_css_class(if meeting.busy_only { "t-muted" } else { "t-blue" });
+            match area {
+                _ if meeting.busy_only => row.add_css_class("t-muted"),
+                Some(area) => row.add_css_class(&format!("area-{}", area.color)),
+                None => row.add_css_class("t-blue"),
+            }
             if meeting.tentative {
                 row.add_css_class("tentative");
             }
@@ -187,6 +198,9 @@ fn slot(item: &TimelineItem, actions: &Actions) -> gtk::Widget {
             let mut tip = vec![format!("{time} {}", meeting.title)];
             if !meeting.calendars.is_empty() {
                 tip.push(meeting.calendars.join(", "));
+            }
+            if let Some(area) = area {
+                tip.push(area.name.clone());
             }
             if let Some(overlaps) = &meeting.overlaps {
                 tip.push(format!("Overlaps {overlaps}"));

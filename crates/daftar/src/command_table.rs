@@ -37,6 +37,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("go.command-palette", "win.commands"),
     ("file.new-note", "win.new-note::"),
     ("file.new-task", "win.new-task"),
+    ("file.plan-day", "win.plan-day"),
     ("file.new-folder", "win.new-folder::"),
     ("file.capture", "app.capture"),
     ("file.open-scratchpad", "win.scratchpad"),

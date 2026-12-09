@@ -9,12 +9,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
+use daftar_core::day_plan::{self, Placed, Written};
 use daftar_core::properties::{PropertyEdit, PropertySheet};
 use daftar_core::{
     Areas, BoardDrop, Bookmarks, CalendarDay, CalendarWeek, Clock, DailyNotes, Day, EditUndo, Epic, ExcludedFiles, Failure, Iconic,
     JobNotes, PeriodicNotes, QuickCapture, RandomNote, ReplaceMatch, ReplacePattern, Scope, SearchIndex, Sections, TagRename, TaskAt,
-    TaskFields, TaskLine, TaskSorter, TaskStatuses, Templates, TrashUndo, UndoStack, UndoWhat, Undoable, Vault, VaultEdits, VaultIndex,
-    VaultMoves, VaultReplace, VaultTask, WorkItems, WorkSettings,
+    TaskFields, TaskLine, TaskSorter, TaskStatuses, Templates, TrashUndo, UndoBatch, UndoStack, UndoWhat, Undoable, Vault, VaultEdits,
+    VaultIndex, VaultMoves, VaultReplace, VaultTask, WorkItems, WorkSettings,
 };
 
 use crate::places::PlaceBook;
@@ -232,6 +233,7 @@ impl VaultStore {
         let paths: Vec<String> = last.paths().into_iter().map(String::from).collect();
         let result = match last {
             Undoable::Lines(receipt) => self.undo_lines(&receipt).map(|said| Undone { said, files: None }),
+            Undoable::Batch(batch) => self.undo_batch(&batch).map(|said| Undone { said, files: None }),
             Undoable::Move(undo) => VaultMoves::undo(&undo, &self.root).map(|changed| {
                 let moves = undo.reversed();
                 let folder = undo.folder.as_ref().map(|(from, to)| (to.as_str(), from.as_str()));
@@ -249,6 +251,52 @@ impl VaultStore {
             Err(_) => self.undo.borrow_mut().forget(paths.iter().map(String::as_str)),
         }
         Some(result)
+    }
+
+    /// Puts back every line of [batch], the newest first, each when it is
+    /// still where it was written; the lines whose note changed since stay.
+    fn undo_batch(&self, batch: &UndoBatch) -> Result<String, String> {
+        let (undone, refused) = batch.revert(&self.root);
+        let paths: Vec<String> = batch.receipts.iter().map(|r| r.path.clone()).collect::<BTreeSet<_>>().into_iter().collect();
+        self.refresh(&paths);
+        for path in &paths {
+            if self.places.last_read(path).is_some() {
+                self.places.mark_read(path);
+            }
+        }
+        match refused.first() {
+            None => Ok(format!("Undid {}", batch.action)),
+            Some((path, _)) => {
+                Err(format!("{} changed since; {undone} of {} lines were put back.", Vault::title(path), batch.receipts.len()))
+            }
+        }
+    }
+
+    /// Writes the time of each of [placed] at the start of its task's text
+    /// (Plan Day's Apply, `docs/specs/day-planning.md`, 3.5), each refused
+    /// when its line moved, and keeps what was written to be taken back as one.
+    pub fn apply_plan(&self, placed: &[Placed]) -> Written {
+        self.last_write.borrow_mut().take();
+        let written = day_plan::write(&self.root, placed, &TaskStatuses::current(), Day::today());
+        let paths: Vec<String> = placed.iter().map(|p| p.task.path.clone()).collect::<BTreeSet<_>>().into_iter().collect();
+        self.refresh(&paths);
+        for path in &paths {
+            if self.places.last_read(path).is_some() {
+                self.places.mark_read(path);
+            }
+        }
+        if !written.receipts.is_empty() {
+            self.undo.borrow_mut().push(Undoable::Batch(UndoBatch::planned(written.receipts.clone())));
+            self.wrote();
+        }
+        written
+    }
+
+    /// Clear Time (`docs/specs/day-planning.md`, 3.7): the time at the start
+    /// of [task]'s text taken away, refused when its line moved.
+    pub fn clear_time(&self, task: &VaultTask) -> Result<(), Failure> {
+        let at = TaskAt { path: task.path.clone(), line: task.task.line, text: task.task.text.clone() };
+        self.write(&task.path, |text| day_plan::cleared(text, &at))
     }
 
     /// Puts back the lines of [receipt], when they are still where it wrote them.
