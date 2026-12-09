@@ -32,6 +32,7 @@ mod memory;
 mod mentions;
 mod migrate;
 mod okf;
+mod plan;
 mod report;
 mod review;
 mod similar;
@@ -858,11 +859,12 @@ enum Command {
         #[arg(long)]
         day: Option<String>,
         /// Only the tasks and job events of this area (its id or name, or
-        /// `none`); the meetings stay whole.
+        /// `none`), the meetings of the area and of no area, the free time
+        /// in the area's hours and its budget row.
         #[arg(long, conflicts_with_all = ["notify", "install_timer"])]
         area: Option<String>,
-        /// One JSON object: `day`, `now`, `timeline`, `free`, `overdue`,
-        /// `today`, `in_progress` and `jobs`.
+        /// One JSON object: `day`, `now`, `timeline`, `free`, `budget`,
+        /// `overdue`, `today`, `in_progress` and `jobs`.
         #[arg(long)]
         json: bool,
         /// One line for a Waybar custom module (`"return-type": "json"`):
@@ -889,6 +891,31 @@ enum Command {
         install_timer: bool,
         #[arg(long, requires = "install_timer")]
         force: bool,
+    },
+    /// Plans the day: the tasks overdue, due or in progress that have no
+    /// time yet, placed in the free time around the week notes' meetings,
+    /// each in its area's hours (docs/specs/day-planning.md). Prints the plan
+    /// (`14:00-15:00`, the area, `path:line`, the text) and what does not
+    /// fit; --write puts each time at the start of its task's text.
+    Plan {
+        /// The day (YYYY-MM-DD, `today`, `tomorrow` or `yesterday`); today at first.
+        #[arg(long)]
+        day: Option<String>,
+        /// Only the tasks of this area (its id or name, or `none`).
+        #[arg(long)]
+        area: Option<String>,
+        /// The minutes every task takes, in place of `plan.length`.
+        #[arg(long)]
+        length: Option<u32>,
+        /// Writes the plan, and prints what was refused because its line moved.
+        #[arg(long)]
+        write: bool,
+        /// One JSON object: `day`, `placed`, `unfit`, and with --write `written` and `refused`.
+        #[arg(long)]
+        json: bool,
+        /// Takes away the time at the start of the task at `path:line`.
+        #[arg(long, value_name = "PATH:LINE", conflicts_with_all = ["day", "area", "length", "write", "json"])]
+        clear: Option<String>,
     },
     /// An iCalendar file of the open tasks with a 📅 or ⏳ day ahead (all
     /// day, or at the time their text starts with) and the job search's
@@ -1922,19 +1949,39 @@ fn run(cli: Cli) -> Result<(), String> {
             let rules = daftar_core::NotificationRule::all(&settings);
             alerts::run(&root, &search, &work::items(&root, &index, &hidden), &rules, lead, &chrono::Local, chrono::Utc::now())?;
         }
-        Command::Agenda { day, json, waybar, .. } => {
+        Command::Agenda { day, json, waybar, area, .. } => {
             let (zone, now) = (chrono::Local, chrono::Utc::now());
             let day = day_argument(day.as_deref())?;
             let index = Vault::index(&root, None);
             let settings = config(&root);
             let keys = daftar_core::JobKeys::of(&settings);
             let search = daftar_core::JobSearch::new(&index, &keys, |path| !hidden.contains(path));
-            let working = daftar_core::timeline::working_day(&settings);
-            let agenda = agenda::Agenda::new(&root, &hidden.tasks(&index), &search, &keys, day, &zone, now, working);
+            let areas = daftar_core::Areas::in_vault(&root);
+            let scope = area.as_deref().map(|typed| areas.scope(typed)).transpose()?;
+            let view = agenda::AreaView { areas: &areas, jobs: &daftar_core::JobNotes::of(&index), scope: scope.as_ref() };
+            let working = areas.working_day(day, daftar_core::timeline::working_day(&settings));
+            let agenda = agenda::Agenda::new(&root, &hidden.tasks(&index), &search, &keys, &view, day, &zone, now, &working);
             match (json, waybar) {
                 (true, _) => out!("{}", agenda.json()),
                 (_, true) => out!("{}", agenda.waybar()),
                 _ => agenda.lines().iter().for_each(|line| out!("{line}")),
+            }
+        }
+        Command::Plan { clear: Some(target), .. } => out!("{}", plan::clear(&root, &target)?),
+        Command::Plan { day, area, length, write, json, .. } => {
+            let request = plan::Request { day: day_argument(day.as_deref())?, area, length, write };
+            let outcome = plan::run(&root, &hidden, &request, &chrono::Local, chrono::Utc::now())?;
+            if json {
+                out!("{}", outcome.json());
+            } else {
+                outcome.lines().iter().for_each(|line| out!("{line}"));
+            }
+            let refused = outcome.refused();
+            if !refused.is_empty() {
+                for line in &refused {
+                    eprintln!("{line}");
+                }
+                return Err(format!("{} of the plan's tasks were refused: their lines moved", refused.len()));
             }
         }
         Command::Ics { days, output } => {
@@ -2173,6 +2220,8 @@ fn writes(command: &Command) -> bool {
         | Command::Clip { .. }
         | Command::SortHeadings { .. }
         | Command::Capture { .. }
+        | Command::Plan { write: true, .. }
+        | Command::Plan { clear: Some(_), .. }
         | Command::Inbox { action: Some(inbox::Action::Move { .. }), .. }
         | Command::Tasks { action: Some(work::Action::Id { .. } | work::Action::Block { .. }), .. } => true,
         Command::Tasks { action: Some(work::Action::Archive { dry_run, .. }), .. } => !dry_run,
@@ -2466,7 +2515,7 @@ mod tests {
             files
         };
         let before = files();
-        let writing: [&[&str]; 26] = [
+        let writing: [&[&str]; 28] = [
             &["append", "Note", "a line"],
             &["new", "Fresh", "text"],
             &["mv", "Note", "Moved"],
@@ -2493,6 +2542,8 @@ mod tests {
             &["tasks", "id", "Tasks:5"],
             &["tasks", "block", "Tasks:5", "--by", "Tasks:6"],
             &["tasks", "archive"],
+            &["plan", "--write"],
+            &["plan", "--clear", "Tasks.md:5"],
         ];
         for arguments in writing {
             assert_eq!(run_in(root, arguments), Err(VaultEdits::READ_ONLY.to_string()), "{arguments:?}");
