@@ -47,7 +47,7 @@ A date that does not parse, or a day outside the calendar's range, is shown as i
 | --- | --- | --- | --- |
 | The text of a day | `Jalali::date(day) -> String` | `Jalali.date(_ day: Day) -> String` | `Jalali.date(day: LocalDate): String` |
 | Is it a Jalali task | `ParsedTask::repeats_by_jalali()` | `ParsedTask.repeatsByJalali` | `ParsedTask.repeatsByJalali` |
-| The reader | `jalaliDate(iso)`, `isJalaliRule(rule)` and `jalaliRuleText(rule)` in `web/src/jalali.js` | the same file | its own reader |
+| The reader | `jalaliDate(iso)`, `isJalaliRule(rule)` and `jalaliRuleText(rule)` in `web/src/jalali.js` | the same file | its own reader (`Blocks.kt`'s `TaskChips`), with `Jalali.ruleText(rule)` |
 
 `repeats_by_jalali` is true when `recurring` parses (`Recurrence::parse`) to the unit `JalaliMonth` or `JalaliYear`.
 
