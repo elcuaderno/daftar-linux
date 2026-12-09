@@ -2656,6 +2656,9 @@ mod tests {
         assert_eq!((json[3]["id"].as_str(), json[3]["open"].as_u64()), (Some("none"), Some(1)));
         // Doctor names the note an area lists that is not there.
         assert_eq!(areas::problems(root), ["warning\tarea\tarea avee: no note Tasks/Avee Health.md"]);
+        // An area with only calendar keys is an area (day-planning.md §1.1); one with nothing is not.
+        fs::write(root.join(".daftar.toml"), "[areas.teaching]\ntitles = [\"class\"]\n\n[areas.idle]\nname = \"Idle\"\n").unwrap();
+        assert_eq!(areas::problems(root), ["warning\tarea\tarea idle: nothing in it"]);
         // A vault with no areas refuses `--area`.
         fs::remove_file(root.join(".daftar.toml")).unwrap();
         assert_eq!(run_in(root, &["tasks", "--area", "hatchup"]), Err("the vault has no [areas]".into()));
