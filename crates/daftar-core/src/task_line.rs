@@ -216,6 +216,12 @@ impl TaskLine {
         PATTERN.is_match(raw)
     }
 
+    /// Where the text of the task on [raw] starts, after its box and the
+    /// spaces behind it, in bytes; none when the line is no task.
+    pub fn text_start(raw: &str) -> Option<usize> {
+        PATTERN.captures(raw)?.get(3).map(|text| text.start())
+    }
+
     /// How far [line] is indented, in columns (a tab is 4), inside its
     /// quote or callout: the columns after its last leading `>`.
     pub fn depth(line: &str) -> usize {

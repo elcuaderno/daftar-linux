@@ -62,6 +62,11 @@ pub enum What {
     EpicMove { epic: String, status: String },
     /// An application, by its company, moved to a stage, by its column's title.
     JobMove { company: String, stage: String },
+    /// A time written at the start of a task's text by Plan Day
+    /// (`docs/specs/day-planning.md`, 3.5).
+    Planned,
+    /// The time at the start of a task's text taken away (3.7).
+    ClearedTime,
 }
 
 impl EditUndo {
@@ -118,7 +123,7 @@ impl EditUndo {
             What::Sorted(note) => return (format!("Sorted the tasks of {note}."), "Sort Tasks".into()),
             What::EpicMove { epic, status } => return (format!("Moved {epic} to {status}."), "Move Epic".into()),
             What::JobMove { company, stage } => return (format!("Moved {company} to {stage}."), "Move Application".into()),
-            What::Tick | What::Status | What::Drop(_) | What::Form => {}
+            What::Tick | What::Status | What::Drop(_) | What::Form | What::Planned | What::ClearedTime => {}
         }
         let clean = |line: &String| line.strip_suffix('\r').unwrap_or(line).to_string();
         let was = before.iter().find_map(|l| TaskLine::fields(&clean(l)));
@@ -127,6 +132,11 @@ impl EditUndo {
         let now = lines.iter().find(|f| Some(f.status) != was.as_ref().map(|w| w.status)).or_else(|| lines.first());
         let words = now.or(was.as_ref()).map_or_else(String::new, |f| short(&plain_text(&f.text)));
         let said = |verb: &str| if words.is_empty() { verb.to_string() } else { format!("{verb}: {words}") };
+        match what {
+            What::Planned => return (said("Planned"), "Plan Day".into()),
+            What::ClearedTime => return (said("Cleared the time"), "Clear Time".into()),
+            _ => {}
+        }
         if let (Some(was), Some(now)) = (&was, now)
             && was.status != now.status
         {
@@ -326,11 +336,56 @@ impl TrashUndo {
     }
 }
 
+/// The receipts of the lines one action wrote at once: a day's plan,
+/// one time on each task (`docs/specs/day-planning.md`, 3.5). Undo takes
+/// them back newest first, each through the moved-line guard, and keeps
+/// what it took back when another line is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Batch {
+    /// In the order they were written.
+    pub receipts: Vec<EditUndo>,
+    /// What the toast says: `Planned 5 tasks`.
+    pub said: String,
+    /// What Undo names: `Plan Day`.
+    pub action: String,
+}
+
+impl Batch {
+    /// The batch of a day's plan: `Planned 1 task`, `Planned 5 tasks`.
+    pub fn planned(receipts: Vec<EditUndo>) -> Batch {
+        let said = match receipts.len() {
+            1 => "Planned 1 task".to_string(),
+            n => format!("Planned {n} tasks"),
+        };
+        Batch { receipts, said, action: "Plan Day".into() }
+    }
+
+    /// Takes each receipt back in the vault at [root], the newest first:
+    /// the notes refused (`TextMoved`, gone or unreadable), each once by
+    /// its path, and how many lines went back.
+    pub fn revert(&self, root: &std::path::Path) -> (usize, Vec<(String, Failure)>) {
+        let (mut undone, mut refused) = (0, Vec::<(String, Failure)>::new());
+        for receipt in self.receipts.iter().rev() {
+            match crate::VaultEdits::apply(&receipt.path, root, |text| EditUndo::reverted(text, receipt)) {
+                Ok(()) => undone += 1,
+                Err(failure) => {
+                    if !refused.iter().any(|(path, _)| *path == receipt.path) {
+                        refused.push((receipt.path.clone(), failure));
+                    }
+                }
+            }
+        }
+        (undone, refused)
+    }
+}
+
 /// One edit made outside an editor that can be taken back: lines of a
-/// note, a move or a rename, or a note sent to the Trash.
+/// note, the lines of several at once, a move or a rename, or a note sent
+/// to the Trash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Undoable {
     Lines(EditUndo),
+    Batch(Batch),
     Move(MoveUndo),
     Trash(TrashUndo),
 }
@@ -340,6 +395,7 @@ impl Undoable {
     pub fn action(&self) -> &str {
         match self {
             Undoable::Lines(edit) => &edit.action,
+            Undoable::Batch(batch) => &batch.action,
             Undoable::Move(edit) => &edit.action,
             Undoable::Trash(_) => TrashUndo::ACTION,
         }
@@ -350,6 +406,7 @@ impl Undoable {
     pub fn paths(&self) -> BTreeSet<&str> {
         match self {
             Undoable::Lines(edit) => BTreeSet::from([edit.path.as_str()]),
+            Undoable::Batch(batch) => batch.receipts.iter().map(|r| r.path.as_str()).collect(),
             Undoable::Move(edit) => edit
                 .moves
                 .iter()
