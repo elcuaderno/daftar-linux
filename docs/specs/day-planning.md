@@ -173,7 +173,7 @@ Nothing is written until the person confirms.
 ### 3.6 Where it is started
 
 - **Today**, in the header of the timeline card: **Plan day**. It is shown only on a day with a working day and at least one task to plan.
-- **The command table** (`commands.json`, version 3): `file.plan-day`, titled `Plan Day…` (it opens the preview), in the File group, ⌥⌘P on macOS and Ctrl+Alt+P on Linux. The id follows the table's rule that an id starts with its group, and `Plan` is one of the table's verbs; the row is `later` on macOS and Android until they build it, so version 3 only adds.
+- **The command table** (`commands.json`, version 3): `file.plan-day`, titled `Plan Day…` (it opens the preview), in the File group, ⌥⌘P on macOS and Ctrl+Alt+P on Linux. The id follows the table's rule that an id starts with its group, and `Plan` is one of the table's verbs; all three apps wire it, and version 3 only adds the row.
 - **`daftar-cli plan`**, `[--day YYYY-MM-DD] [--area <id or name>] [--length <minutes>] [--write] [--json]`: prints the plan, one line each (`14:00-15:00`, the area, the note path and line, the text, by tabs), then the tasks that do not fit. `--area` plans only that area's tasks. Without `--write` it writes nothing; with it, it writes as Apply does and prints what was refused.
 - **The MCP server**: `plan_day`, with `day`, `area`, `length` and `write` (false at first), returning the same as `daftar-cli plan --json`.
 
