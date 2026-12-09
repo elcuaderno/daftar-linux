@@ -58,6 +58,12 @@ impl ParsedTask {
     pub fn day(&self) -> Option<&str> {
         self.due.as_deref().or(self.scheduled.as_deref())
     }
+
+    /// It repeats by the Jalali calendar, so its planned days are shown as
+    /// Jalali days (`docs/specs/jalali-dates-on-tasks.md`).
+    pub fn repeats_by_jalali(&self) -> bool {
+        self.recurring.as_deref().and_then(Recurrence::parse).is_some_and(|rule| matches!(rule.unit, Unit::JalaliMonth | Unit::JalaliYear))
+    }
 }
 
 /// One of the Tasks plugin's signifiers and the value after it.
@@ -1048,6 +1054,17 @@ mod tests {
         assert_eq!(toggled("- [ ] Bins 🔁 every 2 weeks 📅 1990-01-01", "2026-11-06")[0], "- [ ] Bins 🔁 every 2 weeks 📅 2026-11-16");
         assert_eq!(toggled("- [ ] Rent 🔁 every month 📅 1990-01-31", "2026-11-06")[0], "- [ ] Rent 🔁 every month 📅 2026-11-28");
         assert_eq!(toggled("- [ ] Early 🔁 every day 📅 2026-12-01", "2026-11-06")[0], "- [ ] Early 🔁 every day 📅 2026-12-02");
+    }
+
+    #[test]
+    fn a_task_repeats_by_jalali_only_with_a_jalali_rule_it_reads() {
+        let jalali = |line: &str| TaskLine::parse(line, 0, "").unwrap().repeats_by_jalali();
+        assert!(jalali("- [ ] Pay 🔁 every jalali month ⏳ 2027-01-02"));
+        assert!(jalali("- [x] Pay 🔁 Every 3 Jalali Months when done ⏳ 2027-01-02 ✅ 2027-01-02"));
+        assert!(jalali("- [ ] Pay 🔁 every jalali year 📅 2027-03-20"));
+        assert!(!jalali("- [ ] Pay 🔁 every month ⏳ 2027-01-02"));
+        assert!(!jalali("- [ ] Pay 🔁 every jalali week ⏳ 2027-01-02"));
+        assert!(!jalali("- [ ] Pay ⏳ 2027-01-02"));
     }
 
     #[test]

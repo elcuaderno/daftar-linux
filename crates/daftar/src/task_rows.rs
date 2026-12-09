@@ -136,7 +136,13 @@ fn row_with(actions: &RowActions, work: &WorkItems, task: &VaultTask, tint: &str
     }
     if let Some(day) = t.day() {
         let mark = if t.due.is_some() { "📅" } else { "⏳" };
-        meta.append(&gtk::Label::builder().label(format!("{mark} {day}")).css_classes(["daftar-day", tint]).build());
+        let label = gtk::Label::builder().label(format!("{mark} {day}")).css_classes(["daftar-day", tint]).build();
+        // A Jalali task's day is its Jalali day (`docs/specs/jalali-dates-on-tasks.md`).
+        if let Some(jalali) = daftar_core::Day::parse(day).filter(|_| t.repeats_by_jalali()).map(daftar_core::jalali::Jalali::date) {
+            label.set_label(&format!("{mark} {jalali}"));
+            label.set_tooltip_text(Some(day));
+        }
+        meta.append(&label);
     }
     if let Some((mark, tint)) = t.priority.as_deref().and_then(priority) {
         meta.append(&gtk::Label::builder().label(mark).css_classes([tint, "tint"]).build());

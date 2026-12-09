@@ -145,6 +145,13 @@ impl Jalali {
         persian_digits(&format!("{weekday} {} {} {}", jalali.day, jalali.month_name(), jalali.year))
     }
 
+    /// `۱۴ آذر ۱۴۰۵`: a Jalali task's day as its row and its chip show it
+    /// (`docs/specs/jalali-dates-on-tasks.md`).
+    pub fn date(day: Day) -> String {
+        let jalali = Jalali::from_day(day);
+        persian_digits(&format!("{} {} {}", jalali.day, jalali.month_name(), jalali.year))
+    }
+
     /// A day typed as `1405-08-05`, in Latin or Persian digits, as the
     /// Gregorian day it is; a year before 1700 is a Jalali year.
     pub fn parse(text: &str) -> Option<Day> {
@@ -187,6 +194,15 @@ mod tests {
 
     fn day(y: i32, m: u32, d: u32) -> Day {
         Day::new(y, m, d).unwrap()
+    }
+
+    #[test]
+    fn a_day_is_said_with_its_month_name_in_persian_digits() {
+        assert_eq!(Jalali::date(day(2026, 3, 21)), "۱ فروردین ۱۴۰۵");
+        assert_eq!(Jalali::date(day(2026, 12, 5)), "۱۴ آذر ۱۴۰۵");
+        assert_eq!(Jalali::date(day(2027, 1, 2)), "۱۲ دی ۱۴۰۵");
+        assert_eq!(Jalali::date(day(2027, 3, 1)), "۱۰ اسفند ۱۴۰۵");
+        assert_eq!(Jalali::date(day(2025, 3, 20)), "۳۰ اسفند ۱۴۰۳");
     }
 
     #[test]
