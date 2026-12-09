@@ -268,6 +268,7 @@ pub const ROWS: &[Row] = &[
     row(Page::Calendar, "Days", "appearance.persian_calendar", "Persian calendar", &["jalali", "shamsi"]),
     row(Page::Calendar, "Days", "calendar.place", "Holidays", &["country", "feasts"]),
     listed(Page::Calendar, "Days", "calendar.working_day", "Working day"),
+    listed(Page::Calendar, "Plan Day", "plan", "Planning the day"),
     row(Page::Files, "Files", "files.hidden", "Hidden files", &["ignore", "exclude"]),
     row(Page::Files, "Files", "files.show_hidden", "Show hidden files", &["dotfiles"]),
     listed(Page::Files, "Files", "files.attachments", "Pictures go to"),

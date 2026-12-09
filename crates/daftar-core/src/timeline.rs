@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use chrono::{DateTime, TimeZone, Timelike, Utc};
 use regex::Regex;
 
+use crate::areas::{Areas, JobNotes, Scope};
 use crate::calendar_week::Meeting;
 use crate::day::Day;
 use crate::vault::VaultTask;
@@ -61,6 +62,13 @@ impl TaskTime {
         let rest = &text[found.get(0).map_or(0, |m| m.end())..];
         Some(TaskTime { start, end, text: rest.trim().to_string() })
     }
+
+    /// How many bytes the time at the start of [text] takes, with the
+    /// spaces after it: what Clear Time takes away. None when it has none.
+    pub fn length(text: &str) -> Option<usize> {
+        Self::parse(text)?;
+        TIME.find(text).map(|found| found.end())
+    }
 }
 
 /// What a box on the timeline is.
@@ -86,6 +94,11 @@ pub struct TimelineItem {
     pub past: bool,
     /// Started by now and not ended.
     pub current: bool,
+    /// Its area's id, once `in_areas` worked it out: a meeting's by
+    /// `Areas::meeting_area`, a task's by its note (`day-planning.md` §1).
+    pub area: Option<String>,
+    /// A meeting of an area out of the focus, drawn dimmed as a past item.
+    pub dimmed: bool,
 }
 
 /// One day's timeline.
@@ -101,19 +114,24 @@ pub struct Timeline {
     pub free: Vec<(u32, u32)>,
     /// The minute it is now, when the day is today.
     pub now: Option<u32>,
+    /// The working day the free time is counted in: its stretches, in
+    /// order; none on a day with no working day (`day-planning.md` §2.2).
+    pub working: Vec<(u32, u32)>,
 }
 
 impl Timeline {
     /// The timeline of [day] seen in [zone]: [meetings] are the day's and the
     /// day before's (a meeting is listed on the day it starts), [tasks] the
-    /// vault's, [working] the working day in minutes.
+    /// vault's, [working] the working day's stretches in minutes (one,
+    /// `calendar.working_day`, or the areas' hours; none is a day with no
+    /// working day, whose axis is `WORKING_DAY` for drawing only).
     pub fn new<Tz: TimeZone>(
         day: Day,
         meetings: &[Meeting],
         tasks: &[VaultTask],
         zone: &Tz,
         now: Option<DateTime<Utc>>,
-        working: (u32, u32),
+        working: &[(u32, u32)],
     ) -> Timeline {
         let minute = |instant: DateTime<Utc>| -> u32 {
             let local = instant.with_timezone(zone).naive_local();
@@ -125,7 +143,17 @@ impl Timeline {
         };
         let all_day = meetings.iter().filter(|m| m.all_day() && m.day == day).cloned().collect();
         let mut items: Vec<TimelineItem> = Vec::new();
-        let place = |entry: Entry, start: u32, end: u32| TimelineItem { entry, start, end, lane: 0, lanes: 1, past: false, current: false };
+        let place = |entry: Entry, start: u32, end: u32| TimelineItem {
+            entry,
+            start,
+            end,
+            lane: 0,
+            lanes: 1,
+            past: false,
+            current: false,
+            area: None,
+            dimmed: false,
+        };
         for meeting in meetings {
             let (Some(start), Some(end)) = (meeting.start, meeting.end) else { continue };
             let (start, end) = (minute(start), minute(end));
@@ -158,11 +186,37 @@ impl Timeline {
             }
         }
 
-        let first = items.iter().map(|i| i.start).chain(now).chain([working.0]).min().unwrap_or(working.0);
-        let last = items.iter().map(|i| i.end).chain(now).chain([working.1]).max().unwrap_or(working.1);
+        let span = match (working.first(), working.last()) {
+            (Some(first), Some(last)) => (first.0, last.1),
+            _ => WORKING_DAY,
+        };
+        let first = items.iter().map(|i| i.start).chain(now).chain([span.0]).min().unwrap_or(span.0);
+        let last = items.iter().map(|i| i.end).chain(now).chain([span.1]).max().unwrap_or(span.1);
         let axis = (first / 60 * 60, last.div_ceil(60).saturating_mul(60).min(DAY_MINUTES));
         let free = free_time(&items, working);
-        Timeline { day, axis, all_day, items, free, now }
+        Timeline { day, axis, all_day, items, free, now, working: working.to_vec() }
+    }
+
+    /// The timeline with each item's area (`day-planning.md` §1.2 for a
+    /// meeting, its note's for a task) and the [focus]: the meetings of the
+    /// areas out of it are dimmed, and the free time is counted in the
+    /// focused area's hours, or in the working day when it has none.
+    #[must_use]
+    pub fn in_areas(mut self, areas: &Areas, jobs: &JobNotes, focus: Option<&Scope>) -> Timeline {
+        for item in &mut self.items {
+            item.area = match &item.entry {
+                Entry::Meeting(meeting) => areas.meeting_area(meeting),
+                Entry::Task(task, _) => areas.area_of_with(&task.path, jobs),
+            }
+            .map(|area| area.id.clone());
+            item.dimmed = matches!(item.entry, Entry::Meeting(_)) && focus.is_some_and(|scope| !shown_under(scope, item.area.as_deref()));
+        }
+        if let Some(Scope::Area(id)) = focus
+            && let Some(area) = areas.get(id).filter(|a| !a.hours.is_empty())
+        {
+            self.free = free_time(&self.items, area.hours_on(self.day));
+        }
+        self
     }
 
     /// `45m`, `2h`, `1h 30m`.
@@ -206,26 +260,35 @@ fn lay_out(items: &mut [TimelineItem]) {
     }
 }
 
+/// Whether a meeting of [area] is shown whole under a focus on [scope]:
+/// one of the area in focus, or one of No area; under a focus on No area,
+/// only one of No area (`day-planning.md` §1.3).
+pub fn shown_under(scope: &Scope, area: Option<&str>) -> bool {
+    area.is_none() || scope.holds(area)
+}
+
 /// The stretches of [working] that no item takes, of `SHORTEST_FREE` or more.
-fn free_time(items: &[TimelineItem], working: (u32, u32)) -> Vec<(u32, u32)> {
+fn free_time(items: &[TimelineItem], working: &[(u32, u32)]) -> Vec<(u32, u32)> {
     let mut free = Vec::new();
-    let mut cursor = working.0;
-    let mut add = |from: u32, to: u32| {
-        if to >= from + SHORTEST_FREE {
-            free.push((from, to));
+    for &(from, to) in working {
+        let mut cursor = from;
+        let mut add = |from: u32, to: u32| {
+            if to >= from + SHORTEST_FREE {
+                free.push((from, to));
+            }
+        };
+        for item in items {
+            if item.start >= to {
+                break;
+            }
+            if item.start > cursor {
+                add(cursor, item.start);
+            }
+            cursor = cursor.max(item.end);
         }
-    };
-    for item in items {
-        if item.start >= working.1 {
-            break;
+        if cursor < to {
+            add(cursor, to);
         }
-        if item.start > cursor {
-            add(cursor, item.start);
-        }
-        cursor = cursor.max(item.end);
-    }
-    if cursor < working.1 {
-        add(cursor, working.1);
     }
     free
 }
@@ -255,6 +318,7 @@ mod tests {
             tentative: false,
             busy_only: false,
             overlaps: None,
+            organizer: None,
         }
     }
 
@@ -263,7 +327,7 @@ mod tests {
     }
 
     fn timeline(day: &str, meetings: &[Meeting], tasks: &[VaultTask], now: Option<DateTime<Utc>>) -> Timeline {
-        Timeline::new(Day::parse(day).unwrap(), meetings, tasks, &Utc, now, WORKING_DAY)
+        Timeline::new(Day::parse(day).unwrap(), meetings, tasks, &Utc, now, &[WORKING_DAY])
     }
 
     fn spans(timeline: &Timeline) -> Vec<(u32, u32, usize, usize)> {
@@ -277,7 +341,7 @@ mod tests {
         let file = crate::ConfigFile::new("[calendar]\nworking_day = \"08:00-16:30\"\n");
         let working = working_day(&file);
         assert_eq!(working, (480, 990));
-        let day = Timeline::new(Day::parse("2026-11-25").unwrap(), &[], &[], &Utc, None, working);
+        let day = Timeline::new(Day::parse("2026-11-25").unwrap(), &[], &[], &Utc, None, &[working]);
         assert_eq!(day.free, [(480, 990)]);
         // An end before the start, or no value, is the default.
         assert_eq!(working_day(&crate::ConfigFile::new("[calendar]\nworking_day = \"18:00-09:00\"\n")), WORKING_DAY);
@@ -359,7 +423,7 @@ mod tests {
             &[],
             &chrono_tz::Asia::Tehran,
             None,
-            WORKING_DAY,
+            &[WORKING_DAY],
         );
         assert_eq!(spans(&line), [(690, 750, 0, 1)]);
     }
@@ -403,5 +467,41 @@ mod tests {
         assert_eq!(Timeline::duration(120), "2h");
         assert_eq!(Timeline::duration(90), "1h 30m");
         assert_eq!(Timeline::duration(0), "0m");
+    }
+
+    /// docs/specs/day-planning.md, section 5, test 6.
+    #[test]
+    fn the_focus_counts_free_time_in_the_areas_hours() {
+        let day = "2026-12-09";
+        let areas = Areas::of(
+            "[areas.avee]\ncalendars = [\"work@avee\"]\nhours = [\"17:00-20:00\"]\n\n[areas.hatchup]\ncalendars = [\"work@hatchup\"]\n",
+        );
+        let mut hatchup = meeting(day, (17, 30), (17, 45), "Review");
+        hatchup.calendars = vec!["work@hatchup".into()];
+        let mut avee = meeting(day, (19, 0), (20, 0), "Sync");
+        avee.calendars = vec!["work@avee".into()];
+        let working = areas.working_day(Day::parse(day).unwrap(), WORKING_DAY);
+        let line = Timeline::new(Day::parse(day).unwrap(), &[hatchup, avee], &[], &Utc, None, &working);
+        let focused = line.clone().in_areas(&areas, &JobNotes::default(), Some(&Scope::Area("avee".into())));
+        assert_eq!(focused.free, [(1020, 1050), (1065, 1140)]);
+        assert_eq!(
+            focused.items.iter().map(|i| (i.area.as_deref(), i.dimmed)).collect::<Vec<_>>(),
+            [(Some("hatchup"), true), (Some("avee"), false)]
+        );
+        // Under No area, every meeting of an area is dimmed; with no focus none is.
+        let none = line.clone().in_areas(&areas, &JobNotes::default(), Some(&Scope::NoArea));
+        assert!(none.items.iter().all(|i| i.dimmed));
+        assert!(line.in_areas(&areas, &JobNotes::default(), None).items.iter().all(|i| !i.dimmed));
+    }
+
+    #[test]
+    fn a_day_with_no_working_day_has_no_free_time() {
+        let line = Timeline::new(Day::parse(DAY).unwrap(), &[], &[], &Utc, None, &[]);
+        assert!(line.free.is_empty());
+        assert_eq!(line.axis, (540, 1080));
+        let split =
+            Timeline::new(Day::parse(DAY).unwrap(), &[meeting(DAY, (9, 0), (9, 30), "A")], &[], &Utc, None, &[(540, 720), (780, 840)]);
+        assert_eq!(split.free, [(570, 720), (780, 840)]);
+        assert_eq!(split.axis, (540, 840));
     }
 }

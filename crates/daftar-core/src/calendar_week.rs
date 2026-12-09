@@ -24,6 +24,9 @@ pub struct Meeting {
     /// The calendar is set to busy only: the time is real, the rest is not here.
     pub busy_only: bool,
     pub overlaps: Option<String>,
+    /// Who organises it: an address, or `me` (`Organizer: me`); `None`
+    /// when the note does not say.
+    pub organizer: Option<String>,
 }
 
 impl Meeting {
@@ -124,6 +127,7 @@ impl CalendarWeek {
                     tentative,
                     busy_only: rest == "Busy",
                     overlaps: None,
+                    organizer: None,
                 };
                 if let (Some(h1), Some(m1), Some(h2), Some(m2)) = (found.get(2), found.get(3), found.get(4), found.get(5)) {
                     let number = |m: regex::Match| m.as_str().parse::<u32>().unwrap_or(0);
@@ -148,6 +152,7 @@ impl CalendarWeek {
                 match &found[1] {
                     "Join" => meeting.join = Some(value.trim_matches(['<', '>']).to_string()),
                     "Overlaps" => meeting.overlaps = Some(value),
+                    "Organizer" => meeting.organizer = Some(value.trim().trim_matches(['<', '>']).to_string()),
                     _ => {}
                 }
             }
@@ -197,6 +202,7 @@ Free: 09:00–10:00, 11:00–18:00.
 - 10:00–11:00 Planning \\#3 (maybe) (<personal@example.com>, <work@example.com>)
     - Overlaps: 10:30 Standup
     - Join: <https://meet.example.com/abc>
+    - Organizer: <Coordinator@example.com>
 - 23:00–Fri 01:00 Late call (<work@example.com>)
 
 ## Friday 1 January
@@ -222,6 +228,8 @@ No events.";
         assert_eq!(planning.calendars, ["personal@example.com", "work@example.com"]);
         assert_eq!(planning.join.as_deref(), Some("https://meet.example.com/abc"));
         assert_eq!(planning.overlaps.as_deref(), Some("10:30 Standup"));
+        assert_eq!(planning.organizer.as_deref(), Some("Coordinator@example.com"));
+        assert_eq!(meetings[2].organizer, None);
         let start = planning.start.unwrap().with_timezone(&chrono_tz::Europe::Madrid);
         assert_eq!(start.hour(), 10);
         let late = &meetings[2];

@@ -6,10 +6,18 @@
 //!
 //! The focus (section 6) is one area, or No area, or nothing: a [Scope]
 //! the app keeps per window, never in the vault.
+//!
+//! An area also names the meetings that are its (`calendars`, `organizers`,
+//! `titles`) and the hours its work may take (`hours`, `days`), as
+//! `docs/specs/day-planning.md` adds in its sections 1 and 2.
 
 use std::collections::{BTreeSet, HashMap};
 
+use chrono::Datelike;
+
+use crate::calendar_week::Meeting;
 use crate::config::{ConfigFile, Value};
+use crate::day::Day;
 use crate::job_search::JobKeys;
 use crate::task_status::{TaskStatuses, TaskType};
 use crate::vault::{Vault, VaultIndex, VaultTask};
@@ -37,9 +45,66 @@ pub struct Area {
     /// One of [COLORS].
     pub color: String,
     pub order: i64,
+    /// Calendars, as a week note names them, trimmed (`day-planning.md` §1.1).
+    pub calendars: Vec<String>,
+    /// Addresses and domains of a meeting's organiser, trimmed.
+    pub organizers: Vec<String>,
+    /// Words a meeting's title contains, trimmed, none empty.
+    pub titles: Vec<String>,
+    /// Its working hours, in minutes of the day, joined and in order
+    /// (`day-planning.md` §2.1); empty when it has none of its own.
+    pub hours: Vec<(u32, u32)>,
+    /// The days its hours hold, Monday first.
+    pub days: [bool; 7],
+    /// The calendar its planned tasks are blocked in, on the phone (§4.1).
+    pub block_calendar: Option<String>,
+}
+
+/// The days an area's hours hold when it names none: Monday to Friday.
+const WEEKDAYS: [bool; 7] = [true, true, true, true, true, false, false];
+
+/// The days as notification rules write them (`more-vault-settings.md` §5).
+const DAY_NAMES: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/// A range of hours, `HH:MM-HH:MM`, in minutes: the start before the end,
+/// within 00:00–24:00; none when it does not fit.
+pub fn hours_range(text: &str) -> Option<(u32, u32)> {
+    let (start, end) = text.trim().split_once('-')?;
+    let minutes = |time: &str| {
+        let time = time.trim();
+        if time == "24:00" {
+            return Some(24 * 60);
+        }
+        crate::settings::is_time(time).then(|| time[..2].parse::<u32>().unwrap_or(0) * 60 + time[3..].parse::<u32>().unwrap_or(0))
+    };
+    let (start, end) = (minutes(start)?, minutes(end)?);
+    (start < end).then_some((start, end))
+}
+
+/// [ranges] joined where they overlap or touch, in order.
+pub fn joined(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    ranges.sort_unstable();
+    let mut joined: Vec<(u32, u32)> = Vec::new();
+    for (start, end) in ranges {
+        match joined.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => joined.push((start, end)),
+        }
+    }
+    joined
 }
 
 impl Area {
+    /// Its hours on [day]: none when its `days` do not hold the day, or it has no hours.
+    pub fn hours_on(&self, day: Day) -> &[(u32, u32)] {
+        if self.days[day.date().weekday().num_days_from_monday() as usize] { &self.hours } else { &[] }
+    }
+
+    /// Whether it gives a meeting an area by [name], one of its calendars.
+    fn names_calendar(&self, name: &str) -> bool {
+        self.calendars.iter().any(|calendar| calendar.eq_ignore_ascii_case(name.trim()))
+    }
+
     fn holds_task_note(&self, path: &str) -> bool {
         self.tasks.iter().any(|note| note.eq_ignore_ascii_case(path))
     }
@@ -85,7 +150,8 @@ impl Scope {
 pub enum AreaProblem {
     /// A table whose id is not `a–z`, `0–9`, `-` and `_`.
     BadId(String),
-    /// A table none of `tasks`, `folders` and `jobs` gives anything.
+    /// A table none of `tasks`, `folders`, `jobs`, `calendars`, `organizers`
+    /// and `titles` gives anything.
     Empty(String),
     MissingNote {
         area: String,
@@ -172,7 +238,10 @@ impl Areas {
                 }
             }
             let jobs = matches!(keys.get("jobs"), Some(Value::Bool(true)));
-            if tasks.is_empty() && folders.is_empty() && !jobs {
+            let words =
+                |key: &str| -> Vec<String> { list(key).into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect() };
+            let (calendars, organizers, titles) = (words("calendars"), words("organizers"), words("titles"));
+            if tasks.is_empty() && folders.is_empty() && !jobs && calendars.is_empty() && organizers.is_empty() && titles.is_empty() {
                 areas.ignored.push(AreaProblem::Empty(id));
                 continue;
             }
@@ -181,6 +250,16 @@ impl Areas {
                 Some(Value::Int(n)) if (-1000..=1000).contains(n) => *n,
                 _ => 0,
             };
+            let hours = joined(list("hours").iter().filter_map(|range| hours_range(range)).collect());
+            let mut days = [false; 7];
+            for word in list("days") {
+                if let Some(at) = DAY_NAMES.iter().position(|d| d.eq_ignore_ascii_case(word.trim())) {
+                    days[at] = true;
+                }
+            }
+            if !days.contains(&true) {
+                days = WEEKDAYS;
+            }
             areas.list.push(Area {
                 name: text("name").filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone()),
                 id,
@@ -190,6 +269,12 @@ impl Areas {
                 icon: text("icon").filter(|i| !i.is_empty()),
                 color,
                 order,
+                calendars,
+                organizers,
+                titles,
+                hours,
+                days,
+                block_calendar: text("block_calendar").filter(|c| !c.is_empty()),
             });
         }
         areas.list.sort_by(|a, b| {
@@ -261,6 +346,52 @@ impl Areas {
             "none" => Some(Scope::NoArea),
             id => self.get(id).map(|a| Scope::Area(a.id.clone())),
         }
+    }
+
+    /// The area a meeting belongs to (`day-planning.md` §1.2): the first
+    /// whose `titles` its title holds, else the one whose `organizers` name
+    /// its organiser (an address before a domain), else the first that
+    /// names one of its calendars; `None` is No area. A busy-only meeting
+    /// matches by its calendar only.
+    pub fn meeting_area(&self, meeting: &Meeting) -> Option<&Area> {
+        if !meeting.busy_only {
+            let title = meeting.title.to_lowercase();
+            if let Some(area) = self.list.iter().find(|a| a.titles.iter().any(|t| title.contains(&t.to_lowercase()))) {
+                return Some(area);
+            }
+            let organizer = meeting.organizer.as_deref().map(|o| o.trim().to_lowercase()).filter(|o| o.contains('@'));
+            if let Some(organizer) = organizer {
+                let addressed =
+                    self.list.iter().find(|a| a.organizers.iter().any(|o| o.contains('@') && o.eq_ignore_ascii_case(&organizer)));
+                if let Some(area) = addressed {
+                    return Some(area);
+                }
+                let domain = organizer.rsplit_once('@').map_or("", |(_, domain)| domain);
+                let under = |name: &String| {
+                    let name = name.trim_start_matches('.').to_lowercase();
+                    !name.contains('@') && (domain == name || domain.ends_with(&format!(".{name}")))
+                };
+                if let Some(area) = self.list.iter().find(|a| a.organizers.iter().any(under)) {
+                    return Some(area);
+                }
+            }
+        }
+        self.list.iter().find(|a| meeting.calendars.iter().any(|c| a.names_calendar(c)))
+    }
+
+    /// Whether some area has hours of its own: then the working day is theirs.
+    pub fn have_hours(&self) -> bool {
+        self.list.iter().any(|a| !a.hours.is_empty())
+    }
+
+    /// The working day of [day] (`day-planning.md` §2.2): the hours of every
+    /// area whose `days` hold it, joined, when some area has hours; else
+    /// [working], `calendar.working_day`. Empty is a day with no working day.
+    pub fn working_day(&self, day: Day, working: (u32, u32)) -> Vec<(u32, u32)> {
+        if !self.have_hours() {
+            return vec![working];
+        }
+        joined(self.list.iter().flat_map(|a| a.hours_on(day).iter().copied()).collect())
     }
 
     /// The area a note at [path] belongs to (section 2.2), the index giving
@@ -656,5 +787,96 @@ pub(crate) mod tests {
         let (files, folders) = areas.tree_within(&Scope::NoArea, &index.files, &index.empty_folders, &jobs);
         assert_eq!(files.iter().collect::<Vec<_>>(), ["Notes/Loose.md"]);
         assert_eq!(folders.iter().collect::<Vec<_>>(), ["Drafts"]);
+    }
+
+    fn meeting(title: &str, calendars: &[&str], organizer: Option<&str>) -> Meeting {
+        Meeting {
+            day: Day::parse("2026-12-09").unwrap(),
+            start: None,
+            end: None,
+            title: title.into(),
+            calendars: calendars.iter().map(|c| (*c).to_string()).collect(),
+            join: None,
+            tentative: false,
+            busy_only: title == "Busy",
+            overlaps: None,
+            organizer: organizer.map(String::from),
+        }
+    }
+
+    fn meeting_area(areas: &Areas, meeting: &Meeting) -> Option<String> {
+        areas.meeting_area(meeting).map(|a| a.id.clone())
+    }
+
+    /// docs/specs/day-planning.md, section 5, test 1.
+    #[test]
+    fn a_meeting_takes_the_area_of_its_title_first() {
+        let areas = Areas::of(
+            "[areas.hatchup]\nname = \"HatchUp\"\ntitles = [\"standup\"]\norder = 1\n\n[areas.personal]\ncalendars = [\"parham.alvani@gmail.com\"]\norder = 2\n",
+        );
+        let personal = ["parham.alvani@gmail.com"];
+        assert_eq!(meeting_area(&areas, &meeting("Standup Daily", &personal, None)).as_deref(), Some("hatchup"));
+        assert_eq!(meeting_area(&areas, &meeting("Lunch", &personal, None)).as_deref(), Some("personal"));
+        // A busy-only meeting matches by its calendar only.
+        let titled = Areas::of("[areas.a]\ntitles = [\"busy\"]\n\n[areas.b]\ncalendars = [\"work\"]\n");
+        assert_eq!(meeting_area(&titled, &meeting("Busy", &["work"], None)).as_deref(), Some("b"));
+    }
+
+    /// docs/specs/day-planning.md, section 5, test 2.
+    #[test]
+    fn an_address_beats_a_domain() {
+        let areas = Areas::of(
+            "[areas.a]\norganizers = [\"hatchup.capital\"]\norder = 1\n\n[areas.b]\norganizers = [\"coordinator@hatchup.capital\"]\norder = 2\n",
+        );
+        let by = |organizer: &str| meeting_area(&areas, &meeting("Call", &[], Some(organizer)));
+        assert_eq!(by("coordinator@hatchup.capital").as_deref(), Some("b"));
+        assert_eq!(by("Coordinator@HatchUp.capital").as_deref(), Some("b"));
+        assert_eq!(by("ali@hatchup.capital").as_deref(), Some("a"));
+        assert_eq!(by("x@mail.hatchup.capital").as_deref(), Some("a"));
+        assert_eq!(by("x@nothatchup.capital"), None);
+    }
+
+    /// docs/specs/day-planning.md, section 5, test 3.
+    #[test]
+    fn organizer_me_matches_only_by_calendar() {
+        let avee = Areas::of("[areas.avee]\norganizers = [\"avee.health\"]\n");
+        let mine = meeting("Sync", &["parham@avee.health"], Some("me"));
+        assert_eq!(meeting_area(&avee, &mine), None);
+        assert_eq!(meeting_area(&avee, &meeting("Sync", &["parham@avee.health"], None)), None);
+        let by_calendar = Areas::of("[areas.avee]\norganizers = [\"avee.health\"]\ncalendars = [\"Parham@Avee.Health \"]\n");
+        assert_eq!(meeting_area(&by_calendar, &mine).as_deref(), Some("avee"));
+        // A meeting on two calendars takes the first area that names either.
+        let two = Areas::of("[areas.a]\ncalendars = [\"b@x\"]\norder = 1\n\n[areas.b]\ncalendars = [\"a@x\"]\norder = 2\n");
+        assert_eq!(meeting_area(&two, &meeting("Both", &["a@x", "b@x"], None)).as_deref(), Some("a"));
+    }
+
+    /// docs/specs/day-planning.md, section 5, test 4.
+    #[test]
+    fn an_area_with_only_calendar_keys_is_an_area() {
+        let areas = Areas::of("[areas.teaching]\ntitles = [\"class\"]\n");
+        assert_eq!(areas.ids(), ["teaching"]);
+        assert_eq!(meeting_area(&areas, &meeting("Internet Engineering class", &[], None)).as_deref(), Some("teaching"));
+        let root = vault(&[]);
+        assert!(areas.problems(&Vault::index(root.path(), None)).is_empty());
+        // Hours alone give an area nothing, and an empty word is no word.
+        assert!(Areas::of("[areas.x]\nhours = [\"09:00-17:00\"]\ntitles = [\" \"]\n").is_empty());
+    }
+
+    /// docs/specs/day-planning.md, section 5, test 5.
+    #[test]
+    fn the_working_day_is_the_union_of_the_hours() {
+        let areas = Areas::of(
+            "[areas.avee]\ntasks = [\"Tasks/Avee.md\"]\nhours = [\"17:00-20:00\"]\n\n[areas.hatchup]\ntasks = [\"Tasks/HatchUp.md\"]\nhours = [\"09:00-13:00\", \"12:30-17:00\"]\ndays = [\"Mon\", \"tue\", \"wed\", \"thu\", \"fri\", \"someday\"]\n",
+        );
+        let wednesday = Day::parse("2026-12-09").unwrap();
+        assert_eq!(areas.working_day(wednesday, (480, 960)), [(540, 1200)]);
+        assert_eq!(areas.working_day(Day::parse("2026-12-12").unwrap(), (480, 960)), []);
+        assert_eq!(Areas::of(VAULT_AREAS).working_day(wednesday, (480, 960)), [(480, 960)]);
+        assert_eq!(areas.get("hatchup").unwrap().hours, [(540, 1020)]);
+        // A range that does not fit is left out; an empty `days` is Monday to Friday.
+        let odd = Areas::of("[areas.x]\ntasks = [\"x.md\"]\nhours = [\"18:00-09:00\", \"9-17\", \"22:00-24:00\"]\ndays = []\n");
+        let x = odd.get("x").unwrap();
+        assert_eq!((x.hours.as_slice(), x.days), ([(1320, 1440)].as_slice(), WEEKDAYS));
+        assert_eq!(hours_range("10:00-10:00"), None);
     }
 }

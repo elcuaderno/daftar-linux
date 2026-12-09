@@ -468,6 +468,7 @@ mod tests {
             tentative: false,
             busy_only: false,
             overlaps: None,
+            organizer: None,
         };
         // Acme's job_next is 15:30 on the wall clock: 14:30 in UTC one hour east.
         let east = chrono::FixedOffset::east_opt(3600).unwrap();

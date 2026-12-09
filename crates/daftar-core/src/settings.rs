@@ -138,6 +138,8 @@ enum Rule {
     Span,
     /// One character: a task status's symbol.
     Char,
+    /// One of these whole numbers.
+    Ints(&'static [i64]),
 }
 
 /// The keys a vault may set, each with what its value must be.
@@ -216,6 +218,12 @@ const ALLOWED: &[(&str, Rule)] = &[
     ("sidebar.hidden", Rule::List),
     ("sidebar.tags_folded", Rule::Bool),
     ("today.layout", Rule::Choice(&["short", "full"])),
+    // docs/specs/day-planning.md.
+    ("plan.length", Rule::Int(5, 480)),
+    ("plan.buffer", Rule::Int(0, 60)),
+    ("plan.step", Rule::Ints(&[5, 10, 15, 20, 30])),
+    ("calendar.block", Rule::Bool),
+    ("calendar.block_title", Rule::Text),
 ];
 
 /// What a key of a section with names in it must be: a task status
@@ -249,6 +257,10 @@ fn named_rule(key: &str) -> Option<Rule> {
             "name" => Some(Rule::Name),
             "icon" => Some(Rule::Text),
             "tasks" | "folders" => Some(Rule::List),
+            // docs/specs/day-planning.md, 1.1, 2.1 and 4.1: each item that
+            // does not fit is left out by `Areas::of`.
+            "calendars" | "organizers" | "titles" | "hours" | "days" => Some(Rule::List),
+            "block_calendar" => Some(Rule::Text),
             "jobs" => Some(Rule::Bool),
             "color" => Some(Rule::Choice(&crate::areas::COLORS)),
             "order" => Some(Rule::Int(-1000, 1000)),
@@ -297,6 +309,7 @@ const SECTIONS: &[&str] = &[
     "files",
     "wakatime",
     "export",
+    "plan",
 ];
 
 /// The sections a vault may set whole (`notifications.*`, `scratchpad.*`,
@@ -615,6 +628,7 @@ fn verdict(key: &str, value: Option<&Value>, root: Option<&Path>) -> Verdict {
         (Rule::Bool, Some(Value::Bool(_))) => true,
         (Rule::OnlyFalse, Some(Value::Bool(on))) => !on,
         (Rule::Int(low, high), Some(Value::Int(number))) => (low..=high).contains(number),
+        (Rule::Ints(numbers), Some(Value::Int(number))) => numbers.contains(number),
         (Rule::Text, Some(Value::String(text))) => one_line(text),
         (Rule::Name, Some(Value::String(text))) => one_line(text) && !text.trim().is_empty(),
         (Rule::Place, Some(Value::String(text))) => text.is_empty() || crate::Place::parse(text).is_some(),
@@ -862,6 +876,30 @@ mod tests {
         );
         assert!(!settings.is_from_vault("areas.hatchup.color") && settings.refused().is_empty());
         assert!(!Settings::resolved("[today]\nlayout = \"compact\"\n", "").is_from_vault("today.layout"));
+    }
+
+    /// docs/specs/day-planning.md, 1.1, 2.1, 3.2 and 4.1: the areas' new
+    /// keys and `[plan]` come from the vault, the platform's table too.
+    #[test]
+    fn the_plan_and_the_areas_hours_come_from_the_vault() {
+        let vault = "[plan]\nlength = 45\nbuffer = 0\nstep = 10\n\n[calendar]\nblock = true\nblock_title = \"Taken\"\n\n[areas.avee]\ntasks = [\"a.md\"]\ncalendars = [\"parham@avee.health\"]\norganizers = [\"avee.health\"]\ntitles = [\"Daily\"]\nhours = [\"17:00-20:00\"]\ndays = [\"mon\"]\nblock_calendar = \"parham@avee.health\"\n\n[linux.plan]\nlength = 60\n";
+        let settings = Settings::resolved(vault, "");
+        assert!(settings.refused().is_empty(), "{:?}", settings.refused());
+        assert_eq!((settings.int("plan.length"), settings.int("plan.buffer"), settings.int("plan.step")), (Some(60), Some(0), Some(10)));
+        for key in [
+            "calendar.block",
+            "calendar.block_title",
+            "areas.avee.hours",
+            "areas.avee.days",
+            "areas.avee.block_calendar",
+            "areas.avee.titles",
+        ] {
+            assert!(settings.is_from_vault(key), "{key}");
+        }
+        // A step that is none of the five, and a key [plan] does not know, are refused or left out.
+        let odd = Settings::resolved("[plan]\nstep = 25\nwidth = 3\n", "[plan]\nstep = 15\n");
+        assert_eq!(odd.int("plan.step"), Some(15));
+        assert_eq!(odd.refused(), ["plan.width"]);
     }
 
     #[test]
