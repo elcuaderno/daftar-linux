@@ -386,7 +386,13 @@ impl TaskLine {
         let leading = MOVED.iter().find_map(|e| dates.get(e).copied())?;
         let from = if recurrence.when_done { now } else { leading };
         let shift = leading.days_to(recurrence.next(from, now)?);
-        let mut parts = vec![trim_end(&text).to_string()];
+        // The next one names its own days; the one done keeps its text.
+        let next_text = if matches!(recurrence.unit, Unit::JalaliMonth | Unit::JalaliYear) {
+            Self::move_jalali_days(&text, MOVED.iter().filter_map(|e| dates.get(e).copied()), shift)
+        } else {
+            text.clone()
+        };
+        let mut parts = vec![trim_end(&next_text).to_string()];
         for m in &meta {
             let value = match dates.get(m.emoji.as_str()) {
                 Some(date) if MOVED.contains(&m.emoji.as_str()) => date.adding_days(shift).to_string(),
@@ -407,6 +413,27 @@ impl TaskLine {
             trim_end(body).to_string()
         };
         Some(vec![format!("{prefix}[ ] {}", parts.join(" ")), format!("{prefix}[x] {done} {DONE} {today}")])
+    }
+
+    /// A Jalali task that names a planned day in its text, `مورخ ۱۶ آذر ۱۴۰۵`,
+    /// names the next occurrence's (`jalali-recurrence.md` §2): each of
+    /// [days] said as its chip says it moves by [shift], in one pass, so a
+    /// day moved is not moved again.
+    fn move_jalali_days(text: &str, days: impl Iterator<Item = Day>, shift: i64) -> String {
+        let moves: Vec<(String, String)> = days.map(|day| (Jalali::date(day), Jalali::date(day.adding_days(shift)))).collect();
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while !rest.is_empty() {
+            if let Some((old, new)) = moves.iter().find(|(old, _)| rest.starts_with(old.as_str())) {
+                out.push_str(new);
+                rest = &rest[old.len()..];
+            } else {
+                let c = rest.chars().next().unwrap_or_default();
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+        out
     }
 
     /// The line a task is on now: the recorded line when it still holds the
@@ -1105,6 +1132,26 @@ mod tests {
         assert_eq!(
             next("- [ ] Pay 🔁 every 3 jalali months ⏳ 2026-12-31", "2026-12-31"),
             "- [ ] Pay 🔁 every 3 jalali months ⏳ 2027-03-30"
+        );
+        // The day named in the text moves with the leading date; the one done keeps it.
+        let named = toggled("- [ ] Pay instalment of ۱۶ بهمن ۱۴۰۵ 🔁 every jalali month ⏳ 2027-02-05", "2027-02-05");
+        assert_eq!(named[0], "- [ ] Pay instalment of ۱۶ اسفند ۱۴۰۵ 🔁 every jalali month ⏳ 2027-03-07");
+        assert_eq!(named[1], "- [x] Pay instalment of ۱۶ بهمن ۱۴۰۵ 🔁 every jalali month ⏳ 2027-02-05 ✅ 2027-02-05");
+        assert_eq!(
+            next("- [ ] Pay of ۱۶ اسفند ۱۴۰۵ 🔁 every jalali month ⏳ 2027-03-07 📅 2027-03-08", "2027-03-07"),
+            "- [ ] Pay of ۱۶ فروردین ۱۴۰۶ 🔁 every jalali month ⏳ 2027-04-05 📅 2027-04-06"
+        );
+        let with_id = toggled("- [ ] Pay of ۱۶ بهمن ۱۴۰۵ 🔁 every jalali month ⏳ 2027-02-05 🆔 pay1", "2027-02-05");
+        assert_eq!(with_id[0], "- [ ] Pay of ۱۶ اسفند ۱۴۰۵ 🔁 every jalali month ⏳ 2027-03-07 🆔 pay1");
+        assert_eq!(with_id[1], "- [x] Pay of ۱۶ بهمن ۱۴۰۵ 🔁 every jalali month ⏳ 2027-02-05 ✅ 2027-02-05");
+        // Only a planned day's Jalali form, and only for a Jalali rule.
+        assert_eq!(
+            next("- [ ] Pay of ۱۷ اسفند ۱۴۰۵ 🔁 every jalali month ⏳ 2027-03-07", "2027-03-07"),
+            "- [ ] Pay of ۱۷ اسفند ۱۴۰۵ 🔁 every jalali month ⏳ 2027-04-05"
+        );
+        assert_eq!(
+            next("- [ ] Pay of ۱۶ اسفند ۱۴۰۵ 🔁 every month ⏳ 2027-03-07", "2027-03-07"),
+            "- [ ] Pay of ۱۶ اسفند ۱۴۰۵ 🔁 every month ⏳ 2027-04-07"
         );
         assert_eq!(
             toggled("- [ ] Pay 🔁 every jalali month ⏳ 2026-12-31", "2026-12-31")[1],

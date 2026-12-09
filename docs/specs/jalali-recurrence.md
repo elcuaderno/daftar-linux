@@ -30,6 +30,8 @@ From a Gregorian day `D`, a step of `N` Jalali months:
 
 Everything else is the plain intervals' rule, unchanged: the step starts from the leading date (📅, else ⏳, else 🛫; or today with `when done`), steps are chained until the date is after today (a task ticked late does not come back overdue, however late: days and weeks jump there in one step, and months and years stop after 4,000 steps with no next occurrence rather than an overdue one), and every date of the task moves by the same number of days as the leading one. A chained step clamps from the day it reached, as `every month` does: a 31st that went to a 30th stays on the 30th.
 
+**A day named in the text moves too.** A Jalali task may name its planned day in its own words, as its chip says it (`jalali-dates-on-tasks.md`): `پرداخت قسط وام سامان مورخ ۱۶ بهمن ۱۴۰۵ 🔁 every jalali month ⏳ 2027-02-05`. The next occurrence names its own: wherever the text holds a planned day (📅, ⏳ or 🛫) as `<day> <month name> <year>` in Persian digits, that day becomes the same field's new day said the same way, so the next line reads `مورخ ۱۶ اسفند ۱۴۰۵`. All are replaced in one pass from left to right, so a day just written is never replaced again. The completed copy keeps its text as it was, so each done line says which instalment it paid. Only a Jalali rule does this; text in any other form (Latin digits, a Gregorian date) and the text of a task with a plain rule are left as written.
+
 The conversion is jalaali-js's arithmetic (Borkowski's leap years, as Iran's calendar sets them), good for Jalali years 1 to 3177. Linux has it as `daftar_core::jalali` (`jalali.rs`); macOS and Android port that file, with its tests, so the three agree day for day. Do not use a platform's Persian calendar (Foundation's `.persian`, ICU's `PersianCalendar`): their leap years can differ from Iran's, and the three apps must give the same date. A step outside the calendar's range leaves the task completed without a next one, never a crash.
 
 ## 3. Editing
@@ -64,6 +66,11 @@ Ticking (today in brackets; the first line is the next one the tick leaves above
 | `- [ ] Pay 🔁 every jalali month when done ⏳ 2026-10-01` [2026-11-01] | `⏳ 2026-12-01` (from today, Aban 10, to Azar 10) |
 | `- [ ] Pay 🔁 every jalali month ➕ 2026-12-01 ⏳ 2026-12-31 📅 2027-01-02` [2026-12-31] | `➕ 2026-12-01 ⏳ 2027-01-30 📅 2027-02-01` (📅 leads, Dey 12 → Bahman 12, 30 days; ⏳ moves by the same 30; ➕ is never moved) |
 | `- [ ] Pay 🔁 every 3 jalali months ⏳ 2026-12-31` [2026-12-31] | `⏳ 2027-03-30` (Dey 10 → Farvardin 10, 1406) |
+| `- [ ] Pay instalment of ۱۶ بهمن ۱۴۰۵ 🔁 every jalali month ⏳ 2027-02-05` [2027-02-05] | `- [ ] Pay instalment of ۱۶ اسفند ۱۴۰۵ 🔁 every jalali month ⏳ 2027-03-07`; the completed copy keeps `۱۶ بهمن ۱۴۰۵` |
+| `- [ ] Pay of ۱۶ اسفند ۱۴۰۵ 🔁 every jalali month ⏳ 2027-03-07 📅 2027-03-08` [2027-03-07] | `- [ ] Pay of ۱۶ فروردین ۱۴۰۶ 🔁 every jalali month ⏳ 2027-04-05 📅 2027-04-06` (the ⏳ day named, 📅 leading) |
+| `- [ ] Pay of ۱۶ بهمن ۱۴۰۵ 🔁 every jalali month ⏳ 2027-02-05 🆔 pay1` [2027-02-05] | `- [ ] Pay of ۱۶ اسفند ۱۴۰۵ … ⏳ 2027-03-07 🆔 pay1`; the completed copy `- [x] Pay of ۱۶ بهمن ۱۴۰۵ … ⏳ 2027-02-05 ✅ 2027-02-05` |
+| `- [ ] Pay of ۱۷ اسفند ۱۴۰۵ 🔁 every jalali month ⏳ 2027-03-07` [2027-03-07] | text unchanged (not a planned day), `⏳ 2027-04-05` |
+| `- [ ] Pay of ۱۶ اسفند ۱۴۰۵ 🔁 every month ⏳ 2027-03-07` [2027-03-07] | text unchanged (a plain rule), `⏳ 2027-04-07` |
 
 The completed copy below is the plain intervals' (`- [x] … ✅ today`). Linux also checks that `daftar-cli check` reports no `task-repeat` for `🔁 every jalali month` and still reports one for `🔁 every jalali week`.
 
