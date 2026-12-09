@@ -41,6 +41,7 @@ A repository is text that other people and other computers can change. It must n
 | `calendar.working_day`, `tasks.default_scheduled`, `notifications.digest_filter`, `jobs.waiting`, `jobs.closed`, `folders."<folder>".*` | yes ([more-vault-settings.md](more-vault-settings.md)) |
 | `work.*` | yes ([work-items.md](work-items.md)) |
 | `sidebar.hidden`, `sidebar.tags_folded`, `today.layout` | yes ([redesign.md](redesign.md) §2.6, §2.7) |
+| `plan.length`, `plan.buffer`, `plan.step`, `calendar.block`, `calendar.block_title` | yes ([day-planning.md](day-planning.md) §3.2, §4.1) |
 | `areas.<id>.*` | yes, from the shared section only: an `areas` table under `[linux]`, `[macos]` or `[android]` is ignored ([redesign.md](redesign.md) §2.1) |
 | `vault`, `vault_settings` | never |
 | `editor.vim_mode`, `editor.neovide`, `editor.nvim`, `editor.nvim_config`, `terminal.shell` | never: they name or start a program |
@@ -48,7 +49,7 @@ A repository is text that other people and other computers can change. It must n
 
 A key the list refuses is ignored in `.daftar.toml`, and `daftar-cli doctor` warns of it by name (`vault-config-refused`), so a vault that tries is seen. A new setting is added to this table, with its line, in the same change that adds it to the template; a key not in the table is refused.
 
-- **What is refused, and named**: `vault` and `vault_settings` at the top, and a key under one of the app's own sections that is not on the list: the rows that say never, and another app's own setting too. The app's sections are `appearance`, `calendar`, `editor`, `git`, `notifications`, `terminal`, `scratchpad`, `capture`, `meaning`, `home`, `files`, `wakatime` and `export`. A computer that declines the vault's settings still names them.
+- **What is refused, and named**: `vault` and `vault_settings` at the top, and a key under one of the app's own sections that is not on the list: the rows that say never, and another app's own setting too. The app's sections are `appearance`, `calendar`, `editor`, `git`, `notifications`, `terminal`, `scratchpad`, `capture`, `meaning`, `home`, `files`, `wakatime`, `export` and `plan`. A computer that declines the vault's settings still names them.
 - **What is left alone**, with no warning: a key the app does not know under `notifications`, `scratchpad` or `capture` (the sections a vault may set whole), a key of any other section (`[check]`, `[audit]`, `[reader]`, `[agents]`, `[okf]`), and an unknown key at the top.
 - **A key on the list with a value it may not have is as not there**, and is not named: a wrong type, a number out of its range, `appearance.remote_images = true`, a path that leaves the vault.
 - **An empty path** (`home.image = ""`) is accepted and means none.
@@ -108,6 +109,15 @@ What a value from the vault must be, the same in every app:
 | `areas.<id>.jobs` | a boolean |
 | `areas.<id>.color` | `red`, `orange`, `yellow`, `green`, `aqua`, `blue`, `purple`, `pink` or `grey` |
 | `areas.<id>.order` | -1000 to 1000 |
+| `areas.<id>.calendars`, `areas.<id>.organizers`, `areas.<id>.titles` | lists of one-line texts ([day-planning.md](day-planning.md) §1.1) |
+| `areas.<id>.hours` | a list of `HH:MM-HH:MM`, each start before its end |
+| `areas.<id>.days` | a list of `mon` to `sun` |
+| `areas.<id>.block_calendar` | text of one line |
+| `plan.length` | 5 to 480 |
+| `plan.buffer` | 0 to 60 |
+| `plan.step` | 5, 10, 15, 20 or 30 |
+| `calendar.block` | a boolean |
+| `calendar.block_title` | text of one line |
 | `tasks.default_scheduled` | 0 to 365 |
 | `folders."<folder>".direction` | `rtl`, `ltr` or `auto` |
 | `notifications.rules.<id>.days`, `notifications.rules.<id>.query` | a list of one-line texts |
