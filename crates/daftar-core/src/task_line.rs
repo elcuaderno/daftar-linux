@@ -387,11 +387,7 @@ impl TaskLine {
         let from = if recurrence.when_done { now } else { leading };
         let shift = leading.days_to(recurrence.next(from, now)?);
         // The next one names its own days; the one done keeps its text.
-        let next_text = if matches!(recurrence.unit, Unit::JalaliMonth | Unit::JalaliYear) {
-            Self::move_jalali_days(&text, MOVED.iter().filter_map(|e| dates.get(e).copied()), shift)
-        } else {
-            text.clone()
-        };
+        let next_text = Self::move_named_days(&text, MOVED.iter().filter_map(|e| dates.get(e).copied()), shift);
         let mut parts = vec![trim_end(&next_text).to_string()];
         for m in &meta {
             let value = match dates.get(m.emoji.as_str()) {
@@ -415,16 +411,26 @@ impl TaskLine {
         Some(vec![format!("{prefix}[ ] {}", parts.join(" ")), format!("{prefix}[x] {done} {DONE} {today}")])
     }
 
-    /// A Jalali task that names a planned day in its text, `مورخ ۱۶ آذر ۱۴۰۵`,
-    /// names the next occurrence's (`jalali-recurrence.md` §2): each of
-    /// [days] said as its chip says it moves by [shift], in one pass, so a
-    /// day moved is not moved again.
-    fn move_jalali_days(text: &str, days: impl Iterator<Item = Day>, shift: i64) -> String {
-        let moves: Vec<(String, String)> = days.map(|day| (Jalali::date(day), Jalali::date(day.adding_days(shift)))).collect();
+    /// A task that names a planned day in its text, `Rent of 16 Dec 2026`
+    /// or `مورخ ۱۶ آذر ۱۴۰۵`, names the next occurrence's
+    /// (`jalali-recurrence.md` §2): each of [days], said in any of
+    /// [Self::day_forms], moves by [shift] and keeps its form, in one pass,
+    /// so a day moved is not moved again. A form counts only as a whole
+    /// word: `116 Dec 2026` stays.
+    fn move_named_days(text: &str, days: impl Iterator<Item = Day>, shift: i64) -> String {
+        let mut moves: Vec<(String, String)> = Vec::new();
+        for day in days {
+            let next = day.adding_days(shift);
+            moves.extend(Self::day_forms(day).into_iter().zip(Self::day_forms(next)));
+        }
+        let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         while !rest.is_empty() {
-            if let Some((old, new)) = moves.iter().find(|(old, _)| rest.starts_with(old.as_str())) {
+            let before = out.chars().next_back();
+            let found =
+                moves.iter().find(|(old, _)| rest.starts_with(old.as_str()) && !word(before) && !word(rest[old.len()..].chars().next()));
+            if let Some((old, new)) = found {
                 out.push_str(new);
                 rest = &rest[old.len()..];
             } else {
@@ -434,6 +440,19 @@ impl TaskLine {
             }
         }
         out
+    }
+
+    /// The ways a task's text names [day]: `16 Dec 2026`, `16 December
+    /// 2026` (each also with the day as `06`), `2026-12-16`, and its Jalali
+    /// chip, `۱۶ آذر ۱۴۰۵`. Each form of a day lines up with the same form
+    /// of another.
+    fn day_forms(day: Day) -> Vec<String> {
+        let date = day.date();
+        ["%-d %b %Y", "%d %b %Y", "%-d %B %Y", "%d %B %Y", "%Y-%m-%d"]
+            .iter()
+            .map(|f| date.format(f).to_string())
+            .chain(std::iter::once(Jalali::date(day)))
+            .collect()
     }
 
     /// The line a task is on now: the recorded line when it still holds the
@@ -1144,18 +1163,48 @@ mod tests {
         let with_id = toggled("- [ ] Pay of ۱۶ بهمن ۱۴۰۵ 🔁 every jalali month ⏳ 2027-02-05 🆔 pay1", "2027-02-05");
         assert_eq!(with_id[0], "- [ ] Pay of ۱۶ اسفند ۱۴۰۵ 🔁 every jalali month ⏳ 2027-03-07 🆔 pay1");
         assert_eq!(with_id[1], "- [x] Pay of ۱۶ بهمن ۱۴۰۵ 🔁 every jalali month ⏳ 2027-02-05 ✅ 2027-02-05");
-        // Only a planned day's Jalali form, and only for a Jalali rule.
+        // Only a planned day moves.
         assert_eq!(
             next("- [ ] Pay of ۱۷ اسفند ۱۴۰۵ 🔁 every jalali month ⏳ 2027-03-07", "2027-03-07"),
             "- [ ] Pay of ۱۷ اسفند ۱۴۰۵ 🔁 every jalali month ⏳ 2027-04-05"
         );
         assert_eq!(
-            next("- [ ] Pay of ۱۶ اسفند ۱۴۰۵ 🔁 every month ⏳ 2027-03-07", "2027-03-07"),
-            "- [ ] Pay of ۱۶ اسفند ۱۴۰۵ 🔁 every month ⏳ 2027-04-07"
-        );
-        assert_eq!(
             toggled("- [ ] Pay 🔁 every jalali month ⏳ 2026-12-31", "2026-12-31")[1],
             "- [x] Pay 🔁 every jalali month ⏳ 2026-12-31 ✅ 2026-12-31"
+        );
+    }
+
+    #[test]
+    fn a_repeat_moves_the_day_named_in_its_text() {
+        let next = |line: &str, today: &str| toggled(line, today)[0].clone();
+        let rent = toggled("- [ ] Pay rent for 16 Dec 2026 🔁 every month ⏳ 2026-12-16", "2026-12-16");
+        assert_eq!(rent[0], "- [ ] Pay rent for 16 Jan 2027 🔁 every month ⏳ 2027-01-16");
+        assert_eq!(rent[1], "- [x] Pay rent for 16 Dec 2026 🔁 every month ⏳ 2026-12-16 ✅ 2026-12-16");
+        assert_eq!(
+            next("- [ ] Report of 30 September 2026 🔁 every week ⏳ 2026-09-30", "2026-09-30"),
+            "- [ ] Report of 7 October 2026 🔁 every week ⏳ 2026-10-07"
+        );
+        assert_eq!(
+            next("- [ ] Pay 06 Jan 2027 🔁 every day ⏳ 2027-01-06", "2027-01-06"),
+            "- [ ] Pay 07 Jan 2027 🔁 every day ⏳ 2027-01-07"
+        );
+        assert_eq!(
+            next("- [ ] Renew 2026-12-16 to 2027-01-15 🔁 every year ⏳ 2026-12-16 📅 2027-01-15", "2026-12-16"),
+            "- [ ] Renew 2027-12-16 to 2028-01-15 🔁 every year ⏳ 2027-12-16 📅 2028-01-15"
+        );
+        // A Jalali day names the new day under any rule.
+        assert_eq!(
+            next("- [ ] Pay of ۱۶ اسفند ۱۴۰۵ 🔁 every month ⏳ 2027-03-07", "2027-03-07"),
+            "- [ ] Pay of ۱۸ فروردین ۱۴۰۶ 🔁 every month ⏳ 2027-04-07"
+        );
+        // Another day, or a planned one inside a longer word, stays.
+        assert_eq!(
+            next("- [ ] Pay 17 Dec 2026 and 116 Dec 2026 🔁 every month ⏳ 2026-12-16", "2026-12-16"),
+            "- [ ] Pay 17 Dec 2026 and 116 Dec 2026 🔁 every month ⏳ 2027-01-16"
+        );
+        assert_eq!(
+            next("- [ ] Pay 16 Dec 20260 🔁 every month ⏳ 2026-12-16", "2026-12-16"),
+            "- [ ] Pay 16 Dec 20260 🔁 every month ⏳ 2027-01-16"
         );
     }
 
