@@ -15,10 +15,11 @@ A spec says what the Markdown looks like, how each app reads and writes it, what
 | [The holidays of a place, and the day picker](calendar-events.md) | Linux 0.14.0, macOS 0.16.0; not Android yet |
 | [Pictures from the web, only when asked](remote-images.md) | Linux 0.18.0, macOS 0.16.0, Android 0.61.0 |
 | [New Task, and the created date in the task form](new-task.md) | macOS 0.19.0, Linux 0.22.0, Android 0.62.0 |
+| [Quick add: a new task typed as one line](quick-add.md) | Android 0.78.0; not Linux or macOS yet |
 | [daftar-cli for a program: `--json` and `fmt --stdin`](cli-json.md) | Linux 0.23.0 (`daftar-cli`); macOS 0.20.0 and Linux run it |
 | [The Problems panel, and formatting a note on leaving the editor](problems-and-format.md) | macOS 0.20.0, Linux 0.25.0; not Android, where `daftar-cli` cannot run |
 | [Review Cards: the drills in the app](drill-review.md) | macOS 0.20.0; not Linux or Android yet (`daftar-cli drill` and the MCP tools since Linux 0.20.0) |
-| [The job search's board](job-board.md) | macOS 0.20.0; not Linux or Android yet |
+| [The job search's board](job-board.md) | macOS 0.20.0, Android 0.78.0 (a list grouped by stage); not Linux yet |
 | [Search by meaning and related notes](meaning-search.md) | Linux 0.20.0 (`daftar-cli`), macOS 0.20.0; not Android, where `daftar-cli` cannot run |
 | [The weekly review page](weekly-review.md) | macOS 0.20.0; not Linux or Android yet (`daftar-cli review` writes the note) |
 | [Send to Daftar from other apps](send-to-daftar.md) | macOS 0.20.0; not Linux or Android yet |

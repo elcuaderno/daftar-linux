@@ -11,7 +11,7 @@ Parham decided on 2026-12-01, and every rule below keeps these:
 3. **The place keys are renumbered** in the sidebar's order on both desktops: ⌘1 or Ctrl+1 Inbox, 2 Today, 3 Upcoming, 4 Tasks, 5 Job Search, 6 Review. Linux gives up Ctrl+Alt+T and Ctrl+Alt+Left and Right, which GNOME uses (§8.5).
 4. **Today keeps four parts**: the meetings, the overdue and due tasks, the job search's next event, and the slipped and waiting tasks. It is shortened around them (§7).
 
-The questions Parham left open stay as the apps behave today: **Calendar keeps its tab** in Android's bottom bar; **`Scratchpad.md` stays a note**, and the Inbox place lists its items and opens the note at an item for triage (§3.4); **"Open in Obsidian" and the Terminal button stay** (`note.open-obsidian`, `view.terminal`).
+The questions Parham left open stay as the apps behave today, but one: **Calendar left Android's bottom bar** on 2026-12-13 (Android 0.78.0), as Home's Today card shows the day's meetings, and opens from a button on Home's bar (§4.3); **`Scratchpad.md` stays a note**, and the Inbox place lists its items and opens the note at an item for triage (§3.4); **"Open in Obsidian" and the Terminal button stay** (`note.open-obsidian`, `view.terminal`).
 
 The code was read at `daftar-linux` `c00844e`, `daftar-mac` `9b1d63f` and `daftar-android` `9bc5b97`; the names of types, files and functions below are those of that code.
 
@@ -267,7 +267,7 @@ One row, **Updates · N**, in the Notes section; the 12-row block of `SidebarVie
 
 ### 4.3 Android
 
-- **The bottom bar** (wave 1; the rail at 600dp and wider) has five tabs, in this order: **Home** (`house`), **Tasks** (`list-todo`), **Notes** (`folder-tree`, the Browse screen renamed), **Calendar** (`calendar-days`, kept, as the open question stays) and **Search** (`search`). Settings leaves the bar for a gear at the end of Home's top bar, and in wave 2 also a footer row of the drawer. Home has the drawer button at the start of its top bar. The Home tab shows the Today count (§3.2) as a badge; no other tab has one. `StartScreen` keeps its four values (`HOME` is the default).
+- **The bottom bar** (wave 1; the rail at 600dp and wider) has four tabs, in this order: **Home** (`house`), **Tasks** (`list-todo`), **Notes** (`folder-tree`, the Browse screen renamed) and **Search** (`search`). Calendar had a fifth tab until Android 0.78.0; it is now `CalendarRoute`, pushed above Home from a `calendar-days` button at the end of Home's top bar, before Settings' gear. Settings leaves the bar for that gear, and in wave 2 also a footer row of the drawer. Home has the drawer button at the start of its top bar. The Home tab shows the Today count (§3.2) as a badge; no other tab has one. `StartScreen` keeps its four values (`HOME` is the default).
 - **Home**, from the top: the clock, then the cards, then the lists Home has today. Wave 1 adds the **Upcoming** card (its summary, `9 tasks in 7 days`; a tap opens Upcoming). Wave 2 adds above it the **Inbox** card (its count and its first three items; a tap opens the Inbox screen) and the **Today** card (§7.8). The creation FAB menu is at the bottom end (§10.3).
 - **Today** (wave 2) becomes a screen of its own, `TodayRoute`, opened from the Today card, `daftar://open?path=today` and the drawer. Until then (wave 1) it stays the Tasks tab's Today tab.
 - **Tasks** (wave 2) shows its views as one segmented control, `Ready · Waiting · Board · Epics` (`SingleChoiceSegmentedButtonRow`, under the top bar as §12.1 places it); Board and Epics leave the top bar's icon buttons, and the `TaskView.TODAY` tab goes, as Today is its own screen. The view is remembered across launches (`KEY_VIEW`). The focus's FilterChips stand under the segments (§6.1).
@@ -423,7 +423,7 @@ Each row is the ordinary task row ([work-items.md](work-items.md) §4.1) with on
 
 ### 7.8 Android: the Today card on Home
 
-`HomePage` gets a compact Today card under the Inbox card: the counts line (`2 overdue · 3 due · 1 in progress`, the overdue in red), the meeting on now or next with its time and Join, the first three Do today rows with their boxes (a tick is the ordinary toggle, with Undo, §13), and the next job event in one line. A tap on the card opens `TodayRoute`. With nothing due and no meeting, the card is one line, `Nothing due today`, and the next task. It follows the focus and shows its chip. Calendar stays in the bottom bar.
+`HomePage` gets a compact Today card under the Inbox card: the counts line (`2 overdue · 3 due · 1 in progress`, the overdue in red), the meeting on now or next with its time and Join, the first three Do today rows with their boxes (a tick is the ordinary toggle, with Undo, §13), and the next job event in one line. A tap on the card opens `TodayRoute`. With nothing due and no meeting, the card is one line, `Nothing due today`, and the next task. It follows the focus and shows its chip. Since Android 0.78.0 the calendar's agenda opens from the button on Home's bar, not a tab.
 
 ## 8. The command table (wave 1)
 
@@ -534,7 +534,7 @@ The whole table, as `commands.json` version 2 holds it (version 1 had `later` on
 | `go.today` | Go to Today | `⌘2` | `Ctrl+2` | home, drawer | agenda, due, overdue, meetings, slipped, waiting today |
 | `go.upcoming` | Go to Upcoming | `⌘3` | `Ctrl+3` | home, drawer | next 7 days, this week, later, holidays |
 | `go.tasks` | Go to Tasks | `⌘4` | `Ctrl+4` | bar, drawer | todo, work |
-| `go.job-search` | Go to Job Search | `⌘5` | `Ctrl+5` (later) | drawer (later) | jobs, applications, interviews, job board |
+| `go.job-search` | Go to Job Search | `⌘5` | `Ctrl+5` (later) | drawer | jobs, applications, interviews, job board |
 | `go.review` | Go to Review | `⌘6` | `Ctrl+6` (later) | drawer (later) | weekly review, cards, drill, flashcards |
 | `go.ready` | Show Ready | no key | no key | tasks | ready tasks, next actions, do now |
 | `go.waiting` | Show Waiting | `⌘7` | `Ctrl+7` | tasks | waiting for, on hold, delegated |
@@ -555,7 +555,7 @@ The whole table, as `commands.json` version 2 holds it (version 1 had `later` on
 | `go.link-hints` | Show Link Hints | no key | — | — | follow link, vimium |
 | `go.link-hints-tab` | Show Link Hints for New Tab | no key | — | — | follow link in tab |
 | `go.notes` | Go to Notes | — | — | bar | browse, files, folders |
-| `go.calendar` | Go to Calendar | — | — | bar | month, meetings |
+| `go.calendar` | Go to Calendar | — | — | home | month, meetings |
 | `file.new-note` | New Note | `⌘N` | `Ctrl+N` | home, notes | create note, add note |
 | `file.new-task` | New Task… | `⇧⌘N` | `Ctrl+Shift+N` | home, tasks | add task, create task, todo |
 | `file.new-folder` | New Folder… | `⌥⇧⌘N` | `Ctrl+Alt+Shift+N` | notes | create folder |

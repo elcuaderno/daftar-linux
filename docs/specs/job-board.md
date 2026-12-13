@@ -33,7 +33,7 @@ An application is a note, not hidden (Obsidian's excluded files and `files.hidde
 - **The header** counts the going and closed applications and the events booked in 14 days, and **Channels** shows each channel's applications, how many got past applied and the rate, the most used first (as `daftar-cli jobs --channels`).
 - **Today** shows the next booked event (from now on, with no limit of days) in a card, with its Preparation link, and how many more are booked, which opens the board.
 
-Opening: macOS Go › Job Search (⌘5, was ⇧⌘J), the command palette and `daftar://open?path=job-search` (`jobs` is still read); Linux Ctrl+5 and Android the drawer, when they build the board (wave 3 of [the redesign](redesign.md)). The palette's title is `Go to Job Search` ([the command table](redesign.md#8-the-command-table-wave-1), `go.job-search`).
+Opening: macOS Go › Job Search (⌘5, was ⇧⌘J), the command palette and `daftar://open?path=job-search` (`jobs` is still read); Android the drawer's Job Search row, Today's job line and the same link (since 0.78.0, as a list grouped by stage, a card moved through a menu of stages); Linux Ctrl+5, when it builds the board (wave 3 of [the redesign](redesign.md)). The palette's title is `Go to Job Search` ([the command table](redesign.md#8-the-command-table-wave-1), `go.job-search`).
 
 ## 3. Moving a card
 
