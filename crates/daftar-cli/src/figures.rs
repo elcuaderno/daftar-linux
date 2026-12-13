@@ -12,7 +12,7 @@
 use std::sync::{Arc, LazyLock};
 
 use usvg::tiny_skia_path::Point;
-use usvg::{Group, Node, Rect, fontdb};
+use usvg::{FontData, FontKey, FontResolver, FontdbResolver, Group, Node, Rect, fontdb};
 
 /// How deep two runs must go into each other to overlap, along every side
 /// of either: lines set close, or a descender over the next line's
@@ -41,21 +41,47 @@ pub(crate) static FONTS: LazyLock<Arc<fontdb::Database>> = LazyLock::new(|| {
     Arc::new(fonts)
 });
 
-/// usvg's fallback for a letter the font lacks, with an emoji taken from a
-/// color emoji font first, as a browser does. usvg's own takes the first
-/// font that has the letter, and when that font has every letter of the
-/// run it sets the whole run in it: a label with a 🐼 came out as wide again
-/// as the browser draws it.
-fn emoji_first() -> usvg::FallbackSelectionFn<'static> {
-    let fallback = usvg::FontResolver::default_fallback_selector();
-    Box::new(move |c, used, fonts| {
+/// usvg's resolver over [FONTS], with an emoji taken from a color emoji
+/// font first, as a browser does. usvg's own fallback takes the first font
+/// that has the letter, and when that font has every letter of the run it
+/// sets the whole run in it: a label with a 🐼 came out as wide again as the
+/// browser draws it.
+struct EmojiFirst {
+    fonts: Arc<fontdb::Database>,
+    usvg: FontdbResolver,
+}
+
+impl EmojiFirst {
+    fn new(fonts: &Arc<fontdb::Database>) -> Self {
+        let shared = Arc::clone(fonts);
+        Self { fonts: Arc::clone(fonts), usvg: FontdbResolver::new(move || shared) }
+    }
+}
+
+impl FontResolver for EmojiFirst {
+    fn select_font(&self, font: &usvg::Font) -> Option<FontKey> {
+        self.usvg.select_font(font)
+    }
+
+    fn select_fallback(&self, c: char, font: &usvg::Font, used: &[FontKey]) -> Option<FontKey> {
         let emoji = matches!(c as u32, 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0x1F000..=0x1FAFF | 0xFE0F | 0x200D);
-        // One the letter is missing from is tried, and then left out: usvg
-        // asks again without it.
-        let colored =
-            || fonts.faces().find(|f| !used.contains(&f.id) && f.families.iter().any(|(name, _)| name.contains("Emoji"))).map(|f| f.id);
-        if emoji && let Some(id) = colored() { Some(id) } else { fallback(c, used, fonts) }
-    })
+        // usvg's resolver keys a face by its place among the database's
+        // faces. One the letter is missing from is tried, and then left out:
+        // usvg asks again without it.
+        let colored = || {
+            self.fonts
+                .faces()
+                .enumerate()
+                .map(|(i, face)| (FontKey(i as u64), face))
+                .find(|(key, face)| !used.contains(key) && face.families.iter().any(|(name, _)| name.contains("Emoji")))
+                .map(|(key, _)| key)
+        };
+        if emoji && let Some(key) = colored() { Some(key) } else { self.usvg.select_fallback(c, font, used) }
+    }
+
+    fn load(&self, key: FontKey) -> Option<FontData> {
+        self.usvg.load(key)
+    }
 }
 
 /// A run of text: what it says, its ink and where it is anchored, the
@@ -73,12 +99,9 @@ struct Run {
 /// What is wrong with the text of the SVG [data], each a kind and what it
 /// found, with [fonts].
 pub(crate) fn problems(data: &[u8], fonts: &Arc<fontdb::Database>) -> Vec<(&'static str, String)> {
-    let options = usvg::Options {
-        fontdb: Arc::clone(fonts),
-        font_resolver: usvg::FontResolver { select_fallback: emoji_first(), ..usvg::FontResolver::default() },
-        ..usvg::Options::default()
-    };
-    let tree = match usvg::Tree::from_data(data, &options) {
+    let resolver = EmojiFirst::new(fonts);
+    let resolvers = usvg::Resolvers { font: &resolver, ..usvg::Resolvers::default() };
+    let tree = match usvg::Tree::from_data(data, &usvg::Options::default(), &resolvers) {
         Ok(tree) => tree,
         Err(error) => return vec![("svg-parse", format!("usvg cannot read it: {error}"))],
     };
@@ -204,7 +227,7 @@ fn gather(group: &Group, runs: &mut Vec<Run>, shapes: &mut Vec<Rect>) {
 /// on the edge of its bounds. The coast of a map or the area under a curve
 /// is not: its bounds hold much that it does not.
 fn is_box(path: &usvg::Path) -> bool {
-    // A path with no area (usvg 0.50 gives it no bounds) holds no text.
+    // A path with no area (usvg gives it no bounds) holds no text.
     let Some(bounds) = path.bounding_box() else { return false };
     let on_edge = |p: &Point| {
         let near = |a: f32, b: f32| (a - b).abs() < 0.5;
@@ -285,8 +308,9 @@ mod tests {
     #[test]
     fn reads_the_style_and_skips_the_dark_theme() {
         let svg = figure(200, "<text x=\"10\" y=\"40\" class=\"t big\">Wide</text>");
-        let options = usvg::Options { fontdb: Arc::clone(&FONTS), ..usvg::Options::default() };
-        let tree = usvg::Tree::from_data(svg.as_bytes(), &options).unwrap();
+        let resolver = EmojiFirst::new(&FONTS);
+        let resolvers = usvg::Resolvers { font: &resolver, ..usvg::Resolvers::default() };
+        let tree = usvg::Tree::from_data(svg.as_bytes(), &usvg::Options::default(), &resolvers).unwrap();
         let Node::Text(text) = &tree.root().children()[0] else { panic!("no text") };
         let span = &text.chunks()[0].spans()[0];
         assert_eq!(span.font_size().get(), 20.0);

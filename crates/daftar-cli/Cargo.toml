@@ -11,9 +11,9 @@ name = "daftar-cli"
 path = "src/main.rs"
 
 [dependencies]
-chrono = "0.4.45"
-clap = { version = "4.6.7", features = ["derive", "env", "wrap_help"] }
-clap_complete = { version = "4.6.11", features = ["unstable-dynamic"] }
+chrono = "0.4.46"
+clap = { version = "4.6.10", features = ["derive", "env", "wrap_help"] }
+clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
 clap_mangen = "0.3.4"
 daftar-core = { version = "0.39.6", path = "../daftar-core", features = ["web", "semantic"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "webp", "tiff"] }
@@ -24,15 +24,15 @@ notify = "9.0.0"
 percent-encoding = "2.3.2"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache", "underline-color"] }
 rayon = "1.12.0"
-regex = "1.13.1"
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+regex = "1.13.2"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 tiny_http = "0.12.0"
 typst = "0.15.1"
 typst-layout = "0.15.1"
 typst-pdf = "0.15.1"
 unicode-width = "0.2.3"
-usvg = "0.50.0"
-walkdir = "2.5.0"
+usvg = "0.51.0"
+walkdir = "3.1.1"
 
 [dev-dependencies]
 tempfile = "3.27.0"
