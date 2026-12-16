@@ -25,7 +25,7 @@ A repository is text that other people and other computers can change. It must n
 
 | Keys | From the vault |
 | --- | --- |
-| `appearance.theme`, `dark_palette`, `text_size`, `font`, `code_font`, `text_width`, `reading_line`, `fold_sections`, `persian_calendar`, `link_preview`, `section_bar` | yes |
+| `appearance.theme`, `dark_palette`, `text_size`, `font`, `code_font`, `text_width`, `reading_line`, `reading_caret`, `fold_sections`, `persian_calendar`, `link_preview`, `section_bar` | yes |
 | `appearance.remote_images` | only `false`: a vault can stop pictures from the web, never turn them on |
 | `calendar.place` | yes |
 | `editor.live_preview`, `editor.format_bar`, `editor.format_on_save`, `editor.slash_menu`, `editor.focus` | yes |
@@ -66,7 +66,7 @@ What a value from the vault must be, the same in every app:
 | `appearance.text_width` | 0 to 400 |
 | `appearance.reading_line` | 0 to 100 |
 | `appearance.fold_sections` | `vault`, `always` or `never` |
-| `appearance.persian_calendar`, `appearance.link_preview`, `appearance.section_bar` | a boolean |
+| `appearance.persian_calendar`, `appearance.link_preview`, `appearance.section_bar`, `appearance.reading_caret` | a boolean |
 | `appearance.remote_images` | `false` |
 | `calendar.place` | a place the app knows, or empty for none |
 | `editor.live_preview`, `editor.format_bar`, `editor.format_on_save`, `editor.slash_menu`, `editor.focus` | a boolean |

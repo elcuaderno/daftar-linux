@@ -57,6 +57,7 @@ The reader and the editor have the same size, line height and measure, so a line
 | --- | --- |
 | Reading block | The accent at 7% behind the block, with a 2.5 px bar in the accent at 65% where the lines start: at the right for a right-to-left block. It slides to the next block. It is the measure's width with room at each side, or as wide as a block that grew past it; on a part of a callout it is the callout's width, inside its edge. |
 | Reading line | A band in the accent at `appearance.reading_line` percent on the line being read, with a 5 px corner and no bar. |
+| Reading caret | With `appearance.reading_caret = true`, a block on one letter of the line being read: the accent at 30% behind the letter, with a 2 px corner. The letter stays in its own colour. It does not blink. |
 | Caret | Two points wide. It moves between places in 70 ms, stays solid while keys come, and fades slowly after 650 ms with no key. |
 | Current line | A neutral tint (the text colour at 4.5%), weaker than the reading block. |
 | Neovim, normal mode | A block on one letter. It does not blink. Insert mode has the caret above. The mode is shown in the status bar: NORMAL, INSERT, VISUAL. |
@@ -439,6 +440,24 @@ The list of footnotes at the end of the note stays. `appearance.link_preview = f
 
 Settings: `appearance.section_bar`, `appearance.link_preview`.
 
+## Reader: the reading caret
+
+The reading cursor goes a line at a time. With `appearance.reading_caret = true` (a boolean, `false` with no setting) the reader also has a caret, which goes a letter at a time, so a person can read a word, a number or an address letter by letter. The reader is still not an editor: the caret changes nothing and selects nothing.
+
+| Part | Rule |
+| --- | --- |
+| What it is on | One letter (a grapheme: an emoji or a Persian letter with its marks is one) of the reading cursor's block, in the text the reading line counts: not a nested list, a picture, a heading's controls or hidden math text. A space between words is a place; whitespace the page does not draw is not. A block with no letter (a picture, a rule) has no caret, and the next move goes on from it. |
+| The reading cursor follows it | The block and the line the caret is on are the reading cursor's block and line, so the band, the file line the app hears, `e` and read aloud go by the caret. With the caret on, a block of many lines is read a line at a time even when `appearance.reading_line = 0`: the line still moves, only the band is not drawn. |
+| It follows the reading cursor | A move of the reading cursor that is not the caret's (`g`, `G`, `[`, `]`, Space, a scroll, the section bar, a redraw) puts the caret on the first letter of the line read. A click puts it on the letter clicked, or the nearest letter of that line. |
+| `h`, `l` | The letter before, the letter after, in the order the text is written. Past the block's last letter, the first letter of the next block; before its first, the last letter of the block before. |
+| ← and → | As `h` and `l` in a left-to-right block. In a right-to-left block they go the other way, so → always goes right on the screen. |
+| `w`, `b` | The start of the next word, the start of this word or the one before: a word starts at a letter that is not a space after a space, or at the block's start. They go on to the next or the block before as `l` and `h` do. |
+| `0`, `$` | The first letter, the last letter of the line read. |
+| `j`, `k`, ↓, ↑ | The reading cursor's line moves as without the caret, and the caret goes to the letter of the new line nearest the place across the screen it had. That place is kept over many `j` and `k`, so a short line on the way does not pull the caret to the side; a move that is not `j` or `k` sets it again. |
+| Seen | The view scrolls to the caret's line as it scrolls to the reading cursor. |
+| Reduce Motion | The caret does not slide: it is never animated. |
+| Not shown | In a preview card, an embed, print and export, a canvas, a picture and a drill card. |
+
 ## Linux: the caret and the editor's measure (part 2)
 
 ### The caret in the accent
@@ -550,6 +569,18 @@ Ported by name (snake case in Rust, camelCase in Swift and Kotlin). Each is a pu
 26. `everyBlockItemStandsApartAndKeepsTheText`: for every item and the `/` on a blank line between two lines of text, alone in the note, at the note's end, before text on its line, after text on its line and between blank lines: the result is the note with only line breaks and the item's text in place of the `/` and the query. An item that stands apart has a blank line or an end of the note before it and after it, and no blank line is added where one is. `one`, `/`, `three` with the rule gives `one`, blank, `---`, blank, `three`; `/h2` before `three` gives `## three`.
 27. `theTablesKeysNeverTakeALineThatIsNoRow`: in `Intro text`, `| A | B |`, `| --- | --- |`, `| 1 | 2 |`, `A first paragraph.`, `with a | pipe in it` with no blank line, Tab, Shift+Tab and Enter in `1` and `2` format the three rows and leave the other three lines as they are; Tab in `2` puts the new row over `A first paragraph.`; on the three other lines the keys are not the table's. A selection of `1` and Enter goes down; a selection from `1` to `2`, or from the line above, is not the table's.
 
+## Tests every app has (the reading caret)
+
+The note for each is `# Long`, a blank line, then one paragraph of three file lines, each `word1 word2 … word40` and longer than the page is wide, then `Short one.`.
+
+1. `theCaretGoesALetterAtATime`: with `reading_caret` on, `g`, `j` and `l` three times put the caret on the fourth letter of `word1` (`d`), and the app hears file line 2. `h` once puts it on `r`.
+2. `theCaretGoesOnToTheNextBlock`: `$` on the paragraph's last line, then `l`, puts the caret on the `S` of `Short one.`; `h` puts it back on the paragraph's last letter.
+3. `theCaretKeepsItsPlaceAcrossLines`: `w` five times on the paragraph's first line, then `j`, puts the caret on the line under, near the same place across the screen, and the app hears the file line of that line. `k` puts it back on the letter it left.
+4. `theCaretIsOffWithNoSetting`: with no setting, `l` does nothing and no caret is drawn; `j` goes as before.
+5. `aClickPutsTheCaretOnTheLetter`: a click on `word7` of the paragraph's first line puts the caret on a letter of `word7`.
+6. `theCaretMovesTheLineWithNoBand`: with `reading_line = 0` and the caret on, `j` from the paragraph's first line goes to its second line, and no band is drawn.
+7. `theCaretInALongCodeBlockIsQuick`: in a code block of 4,000 lines, ten lines down, `l`, `w`, `h`, `$` and `0` each take under 100 ms: a key measures the lines beside the caret, never the whole block.
+
 ## Where it stands
 
 The table says what is built. What is built is not all proven: until each of these is done, write "not proven" rather than "works" in a release note.
@@ -583,4 +614,5 @@ The table says what is built. What is built is not all proven: until each of the
 | Part 2: reader, the soft change | done (back to reading, a picture of the editor fades out over the page; only between two notes, not to or from a canvas, a picture or a base; a click or a plain key in the frame before the new note is drawn is dropped, since it would act on the note that leaves) | done (the same page; back to reading, a picture of the editor fades out over the page, which has the keys from the start; into the editor, the pane's stack crossfades in 120 ms) | not done: the phone's own Compose reader does not have it yet (the Android section above puts it on the phone) |
 | Part 2: Linux, the caret in the accent and the editor's measure | does not apply | done | does not apply |
 | Part 2: Android, the editor with part 1, the task box and date chips | does not apply | does not apply | done in 0.68.0: Edit in a note's menu; every key lays out the whole note, so a very long note may be slow |
+| The reading caret (`appearance.reading_caret`) | done | done (the Mac's page; its tests in a web view run on the Mac only) | not done: the phone's reader has no reading cursor |
 | One palette file with generators | not started | not started | not started |
