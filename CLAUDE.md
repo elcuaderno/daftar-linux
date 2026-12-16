@@ -74,7 +74,7 @@ Today's Timeline card (`timeline_view.rs`) draws `daftar_core::Timeline` (`timel
 
 ## The reader is shared with the Mac
 
-The reading cursor is a block with a band on one line of it (`reading` in `web/src/reader.js`, the Mac's 0.12.0): a block's lines are its text's rects merged where they share most of their height (`rows`), `j`/`k` go a line at a time, the file line of a line (`sourceLine`) is the block's line plus the `\n` before it, found with `caretRangeFromPoint`, and after a scroll a cursor off screen comes to the first line on screen (`follow`). `appearance.reading_line` is the band's strength, sent as `readingLine`; 0 is none.
+The reading cursor is a block with a band on one line of it (`reading` in `web/src/reader.js`, the Mac's 0.12.0): a block's lines are its text's rects merged where they share most of their height (`rows`), `j`/`k` go a line at a time, the file line of a line (`sourceLine`) is the block's line plus the `\n` before it, found with `caretRangeFromPoint`, and after a scroll a cursor off screen comes to the first line on screen (`follow`). `appearance.reading_line` is the band's strength, sent as `readingLine`; 0 is none. `appearance.reading_caret` (sent as `readingCaret`) adds the reading caret, a block on one letter that `h`, `l`, `w`, `b`, `0`, `$` and `j`/`k` move (`caret` in `web/src/reader.js`, its pure rules in `web/src/caret.js`); the page is the Mac's, so the rules are in the Mac's `CLAUDE.md`.
 
 `web/` is a copy of `daftar-mac/web/`. The page talks to its host through `window.webkit.messageHandlers`, which WebKitGTK has as WKWebView does, so it runs unchanged. A change to `web/src` belongs in both repositories; keep the two copies the same, and keep a Linux-only need in the host, not in the page.
 

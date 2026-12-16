@@ -155,6 +155,7 @@ const ALLOWED: &[(&str, Rule)] = &[
     ("appearance.fold_sections", Rule::Choice(&["vault", "always", "never"])),
     ("appearance.link_preview", Rule::Bool),
     ("appearance.section_bar", Rule::Bool),
+    ("appearance.reading_caret", Rule::Bool),
     ("appearance.persian_calendar", Rule::Bool),
     ("appearance.remote_images", Rule::OnlyFalse),
     ("calendar.place", Rule::Place),

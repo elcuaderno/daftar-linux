@@ -217,6 +217,7 @@ pub const ROWS: &[Row] = &[
     row(Page::Appearance, "Text", "appearance.reading_line", "Reading line", &["band", "cursor"]),
     row(Page::Reading, "Notes", "appearance.fold_sections", "Notes open folded", &["fold", "collapse"]),
     row(Page::Reading, "Notes", "appearance.section_bar", "Section bar", &[]),
+    row(Page::Reading, "Notes", "appearance.reading_caret", "Reading caret", &["cursor", "letter", "caret browsing"]),
     row(Page::Reading, "Notes", "appearance.link_preview", "Link preview", &["hover", "card"]),
     row(Page::Reading, "Notes", "appearance.remote_images", "Pictures from the web", &["images", "remote"]),
     row(Page::Reading, "Export as PDF", "export.contents", "Table of contents", &["pdf"]),

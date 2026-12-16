@@ -509,6 +509,7 @@ impl Reader {
         object.insert("remoteImages".into(), json!(settings.remote_images()));
         object.insert("linkPreview".into(), json!(settings.link_preview()));
         object.insert("sectionBar".into(), json!(settings.section_bar()));
+        object.insert("readingCaret".into(), json!(settings.reading_caret()));
         object.insert("fontText".into(), json!(font_text));
         object.insert("fontCode".into(), json!(font_code));
         if !keep_scroll {

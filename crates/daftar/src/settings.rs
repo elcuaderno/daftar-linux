@@ -337,6 +337,12 @@ impl AppSettings {
         self.file.bool("appearance.section_bar").unwrap_or(true)
     }
 
+    /// The reader has a caret on one letter of the line being read, which
+    /// the keys move a letter at a time (`appearance.reading_caret`).
+    pub fn reading_caret(&self) -> bool {
+        self.file.bool("appearance.reading_caret").unwrap_or(false)
+    }
+
     /// The reader's font families as CSS, Persian always cascading to Vazirmatn.
     pub fn font_css(&self) -> (String, String) {
         let font = self.file.string("appearance.font").unwrap_or_default();

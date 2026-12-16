@@ -277,6 +277,20 @@ pub fn present(parent: &impl IsA<gtk::Widget>, settings: Rc<RefCell<AppSettings>
     }
     place.put("appearance.section_bar", &bar);
     from_vault(&settings, "appearance.section_bar", &bar);
+    let caret = adw::SwitchRow::builder()
+        .title("Reading caret")
+        .subtitle("A caret on one letter of the line being read: h and l move it a letter at a time, w and b a word, j and k a line")
+        .active(settings.borrow().reading_caret())
+        .build();
+    {
+        let (write, hooks) = (write.clone(), hooks.clone());
+        caret.connect_active_notify(move |row| {
+            write("appearance.reading_caret", Value::Bool(row.is_active()));
+            (hooks.reader)();
+        });
+    }
+    place.put("appearance.reading_caret", &caret);
+    from_vault(&settings, "appearance.reading_caret", &caret);
     let place_row = adw::ComboRow::builder()
         .title("Holidays")
         .subtitle("The public holidays and feasts of where you live, on Today, home and the day picker")
