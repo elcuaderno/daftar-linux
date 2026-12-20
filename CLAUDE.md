@@ -12,7 +12,7 @@ The repository is **public**; the vault it reads is private. Every test fixture 
 
 ```bash
 just test     # cargo test + node --test for the renderer
-just lint     # cargo fmt --check + clippy -D warnings, as CI runs them, with the lints of [workspace.lints]
+just lint     # cargo fmt --check + clippy -D warnings, as CI runs them, with the lints of [workspace.lints]; a Mac leaves out the GTK app
 just run      # build and start; `just run Notes/Inbox.md` opens that note
 just cli …    # the command line on the configured vault: `just cli tasks --due today`
 just app      # the release binary

@@ -12,10 +12,10 @@ test: web
     cargo test --workspace
     cd web && node --test test/*.test.mjs
 
-# Formatting and clippy, as CI runs them.
+# Formatting and clippy, as CI runs them. WebKitGTK 6 is only for Linux, so a Mac leaves out the app crate.
 lint: web
     cargo fmt --check
-    cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy --workspace {{ if os() == "macos" { "--exclude daftar " } else { "" } }}--all-targets -- -D warnings
 
 # The core's slow paths timed on a made-up vault of 20,000 notes: the index, a tasks query, a rename of a much-linked note.
 bench:
