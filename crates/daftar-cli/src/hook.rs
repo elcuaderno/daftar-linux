@@ -1,6 +1,8 @@
 //! `daftar-cli hook`: the vault's git hooks and what they run. Before a
-//! commit, the staged notes are formatted (and staged again), linted and
-//! audited strictly; the rest of the vault is audited for errors only, so a
+//! commit, what is staged is first scanned for secrets with gitleaks when
+//! the vault has a `.gitleaks.toml` at its root, then the staged notes are
+//! formatted (and staged again), linted and audited strictly; the rest of
+//! the vault is audited for errors only, so a
 //! warning a note got from the passing days (a quiet job process) never
 //! stops a commit of another note, while a broken link anywhere does.
 //!
@@ -126,6 +128,46 @@ pub fn uninstall(git: &Git, root: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>),
         }
     }
     Ok((removed, left))
+}
+
+/// The vault's secret scan, at its root. A vault that has one asks the
+/// pre-commit hook to scan what is staged with gitleaks and this file, and
+/// to stop the commit when it finds a secret or gitleaks is not there.
+pub const SECRETS_CONFIG: &str = ".gitleaks.toml";
+
+/// The arguments of gitleaks that scan what is staged in the vault at
+/// [root] with its [SECRETS_CONFIG], or nothing when the vault has none.
+/// Only what is staged is read, so a secret already committed stops no
+/// commit, and the secret is never printed.
+pub fn secret_scan(root: &Path) -> Option<Vec<String>> {
+    let config = root.join(SECRETS_CONFIG);
+    config.is_file().then(|| {
+        let mut line: Vec<String> =
+            ["git", "--staged", "--no-banner", "--no-color", "--redact", "--verbose", "--log-level", "error", "--config"]
+                .map(String::from)
+                .to_vec();
+        line.push(config.display().to_string());
+        line.push(".".into());
+        line
+    })
+}
+
+/// Scans what is staged in [root] with [program] (gitleaks) and the
+/// arguments of [secret_scan]: an error when it finds a secret, when it
+/// fails, or when it is not there.
+fn scan_secrets(root: &Path, program: &str, arguments: &[String]) -> Result<(), String> {
+    let status = Command::new(program).args(arguments).current_dir(root).stdin(Stdio::null()).status();
+    match status {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) if status.code() == Some(1) => Err(format!(
+            "a secret is staged: take it out, keep it in a password store and write where in the note; {SECRETS_CONFIG} has the rules"
+        )),
+        Ok(status) => Err(format!("{program} failed ({status})")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(format!("{program} is not on $PATH, and {SECRETS_CONFIG} asks for a secret scan before each commit: install it"))
+        }
+        Err(e) => Err(format!("{program}: {e}")),
+    }
 }
 
 /// Markdown notes git lists with [arguments] before `-- *.md`, from the
@@ -254,12 +296,22 @@ pub fn pre_commit(root: &Path, git: &Git) -> Result<(), String> {
     if git.is_read_only() {
         return Err(format!("{}: pre-commit refused the commit", daftar_core::VaultEdits::READ_ONLY));
     }
+    let paint = Paint::new("pre-commit");
+    let began = std::time::Instant::now();
+    // Every staged file, not only the notes: a secret in a script or a
+    // config file is as bad as one in a note.
+    if let Some(arguments) = secret_scan(root) {
+        let what = "scanning what is staged for secrets";
+        eprintln!("{}", paint.start(what));
+        if let Err(message) = scan_secrets(root, "gitleaks", &arguments) {
+            eprintln!("{}", paint.failed(&message));
+            return Err("pre-commit stopped the commit at the secret scan".to_string());
+        }
+    }
     let (notes, gone) = staged(git)?;
     if notes.is_empty() && !gone {
         return Ok(());
     }
-    let paint = Paint::new("pre-commit");
-    let began = std::time::Instant::now();
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     for step in steps(&notes) {
         let what = label(&step, notes.len(), "staged");
@@ -506,6 +558,34 @@ mod tests {
         git(root, &["commit", "-qm", "one"]);
         git(root, &["rm", "-q", "B.md"]);
         assert_eq!(staged(&repository).unwrap(), (Vec::new(), true));
+    }
+
+    #[test]
+    fn a_vault_with_a_gitleaks_config_scans_what_is_staged() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(secret_scan(root), None);
+        fs::write(root.join(SECRETS_CONFIG), "[extend]\nuseDefault = true\n").unwrap();
+        let arguments = secret_scan(root).unwrap();
+        assert_eq!(arguments[..2], ["git", "--staged"]);
+        assert!(arguments.contains(&"--redact".to_string()));
+        assert_eq!(arguments[arguments.len() - 2], root.join(SECRETS_CONFIG).display().to_string());
+
+        // A stand-in for gitleaks: it finds a secret when a file says so,
+        // as gitleaks exits 1 on a finding.
+        let stand_in = root.join("gitleaks");
+        fs::write(&stand_in, "#!/bin/sh\n! grep -rqs 'PIN: 0000' found\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let program = stand_in.to_str().unwrap();
+        assert_eq!(scan_secrets(root, program, &arguments), Ok(()));
+        fs::write(root.join("found"), "- PIN: 0000\n").unwrap();
+        assert!(scan_secrets(root, program, &arguments).unwrap_err().contains("a secret is staged"));
+        let missing = root.join("no-gitleaks");
+        assert!(scan_secrets(root, missing.to_str().unwrap(), &arguments).unwrap_err().contains("install it"));
     }
 
     #[test]

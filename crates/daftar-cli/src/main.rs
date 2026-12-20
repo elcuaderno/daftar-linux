@@ -473,9 +473,10 @@ enum Command {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
-    /// The vault's git hooks: `install` writes `pre-commit`, which formats,
-    /// lints and audits the staged notes (`check --strict` on them) and the
-    /// whole vault for errors, as CI does, and `post-merge` and
+    /// The vault's git hooks: `install` writes `pre-commit`, which scans
+    /// what is staged for secrets when the vault has a `.gitleaks.toml`,
+    /// then formats, lints and audits the staged notes (`check --strict` on
+    /// them) and the whole vault for errors, as CI does, and `post-merge` and
     /// `post-rewrite`, which after a pull audit and lint the notes it
     /// brought and refresh search by meaning in the background.
     Hook {
@@ -1067,8 +1068,10 @@ enum HookAction {
     },
     /// Removes the hooks `install` wrote, and leaves any of your own.
     Uninstall,
-    /// What the pre-commit hook runs: the staged notes formatted and staged
-    /// again, linted and audited strictly, and the vault audited for errors.
+    /// What the pre-commit hook runs: what is staged scanned for secrets
+    /// with gitleaks when the vault has a `.gitleaks.toml` (no gitleaks, no
+    /// commit), the staged notes formatted and staged again, linted and
+    /// audited strictly, and the vault audited for errors.
     PreCommit,
     /// What the post-merge hook runs after a merge or a fast-forward: the
     /// notes between ORIG_HEAD and HEAD audited and linted, their findings
