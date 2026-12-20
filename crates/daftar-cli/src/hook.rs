@@ -570,22 +570,23 @@ mod tests {
         assert_eq!(arguments[..2], ["git", "--staged"]);
         assert!(arguments.contains(&"--redact".to_string()));
         assert_eq!(arguments[arguments.len() - 2], root.join(SECRETS_CONFIG).display().to_string());
+        let missing = root.join("no-gitleaks");
+        assert!(scan_secrets(root, missing.to_str().unwrap(), &arguments).unwrap_err().contains("install it"));
 
         // A stand-in for gitleaks: it finds a secret when a file says so,
-        // as gitleaks exits 1 on a finding.
-        let stand_in = root.join("gitleaks");
-        fs::write(&stand_in, "#!/bin/sh\n! grep -rqs 'PIN: 0000' found\n").unwrap();
+        // as gitleaks exits 1 on a finding. A shell script, so not on
+        // Windows, which runs no script as a program.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            let stand_in = root.join("gitleaks");
+            fs::write(&stand_in, "#!/bin/sh\n! grep -rqs 'PIN: 0000' found\n").unwrap();
             fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755)).unwrap();
+            let program = stand_in.to_str().unwrap();
+            assert_eq!(scan_secrets(root, program, &arguments), Ok(()));
+            fs::write(root.join("found"), "- PIN: 0000\n").unwrap();
+            assert!(scan_secrets(root, program, &arguments).unwrap_err().contains("a secret is staged"));
         }
-        let program = stand_in.to_str().unwrap();
-        assert_eq!(scan_secrets(root, program, &arguments), Ok(()));
-        fs::write(root.join("found"), "- PIN: 0000\n").unwrap();
-        assert!(scan_secrets(root, program, &arguments).unwrap_err().contains("a secret is staged"));
-        let missing = root.join("no-gitleaks");
-        assert!(scan_secrets(root, missing.to_str().unwrap(), &arguments).unwrap_err().contains("install it"));
     }
 
     #[test]
