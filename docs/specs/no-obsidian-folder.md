@@ -31,6 +31,8 @@ A vault may set every key above: none starts a program or reaches outside the va
 
 For each setting an app reads the new place. When the new place is not there at all (the key is not set, or the `.daftar/` file does not exist), it reads `.obsidian/` as before, so an Obsidian vault and a vault not moved yet still work. A setting is never merged from both: the new place wins whole. For the statuses, any `[tasks.statuses.*]` section means the plugin's file is not read.
 
+The files of `.obsidian/` come with the repository too, so their paths (`attachmentFolderPath`, the daily notes' `folder` and `template`, the templates' `folder`) follow the rule of `vault-config.md`: one that leads outside the vault is as not set. A template named without `.md` is checked with it, as that is the file read, and a template's text is read only after its links are resolved inside the vault: a new note must never start with a file from outside, which the next sync would push.
+
 ## 3. Writing
 
 Where an app writes one of these today (an icon set from the sidebar, a bookmark, a status), it writes the new place when the vault has it (`.daftar/icons.json` exists, `.daftar.toml` has `[tasks.statuses.*]`), else the old place, as before. It never creates a file in `.obsidian/` in a vault that has none.

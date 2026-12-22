@@ -152,6 +152,7 @@ fn draw_rows(rows: &gtk::Box, state: &Rc<RefCell<State>>, again: &Rc<dyn Fn()>, 
             let id = placed.task.id();
             let row = gtk::Box::builder().spacing(10).margin_top(6).margin_bottom(6).margin_start(10).margin_end(10).build();
             let check = gtk::CheckButton::builder().active(!state.borrow().skipped.contains(&id)).tooltip_text("Plan this task").build();
+            check.update_property(&[gtk::accessible::Property::Label(&crate::task_rows::box_label("Plan", &placed.task.task.text))]);
             {
                 let (state, id, again) = (state.clone(), id.clone(), again.clone());
                 // Leaving a task out does not place the others again.

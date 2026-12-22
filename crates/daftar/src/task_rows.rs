@@ -21,6 +21,17 @@ pub struct RowActions {
     pub edit: AtLine,
 }
 
+/// What a screen reader says of a box that does [verb] to the task with
+/// [text]: `Complete: Buy milk`, cut when it is long.
+pub fn box_label(verb: &str, text: &str) -> String {
+    const LONGEST: usize = 80;
+    let text = plain(text);
+    match text.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{verb}: {}…", text[..end].trim_end()),
+        None => format!("{verb}: {text}"),
+    }
+}
+
 /// What holds a task, under its text (`docs/specs/work-items.md`, 4.1): who
 /// it waits for, muted as a reason is; the open task that blocks it, in the
 /// warning color, which opens that task's note at its line; and its epic
@@ -95,6 +106,7 @@ fn row_with(actions: &RowActions, work: &WorkItems, task: &VaultTask, tint: &str
     let t = &task.task;
     let row = gtk::Box::builder().spacing(8).css_classes(["daftar-task", tint]).build();
     let check = gtk::CheckButton::builder().valign(gtk::Align::Start).tooltip_text("Complete").build();
+    check.update_property(&[gtk::accessible::Property::Label(&box_label("Complete", &t.text))]);
     // The phone's squares: open, and in progress half filled.
     check.set_inconsistent(daftar_core::TaskState::new(t.status) == daftar_core::TaskType::InProgress);
     {
@@ -247,4 +259,17 @@ fn row_with(actions: &RowActions, work: &WorkItems, task: &VaultTask, tint: &str
         "x ticks it, p postpones it a day"
     }));
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_box_names_its_task() {
+        assert_eq!(box_label("Complete", "Buy milk"), "Complete: Buy milk");
+        // Cut between letters, whatever their length in bytes.
+        let long = box_label("Plan", &"ب".repeat(100));
+        assert_eq!(long, format!("Plan: {}…", "ب".repeat(80)));
+    }
 }

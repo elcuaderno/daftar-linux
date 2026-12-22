@@ -44,10 +44,11 @@ A repository is text that other people and other computers can change. It must n
 | `plan.length`, `plan.buffer`, `plan.step`, `calendar.block`, `calendar.block_title` | yes ([day-planning.md](day-planning.md) §3.2, §4.1) |
 | `areas.<id>.*` | yes, from the shared section only: an `areas` table under `[linux]`, `[macos]` or `[android]` is ignored ([redesign.md](redesign.md) §2.1) |
 | `vault`, `vault_settings` | never |
+| `git.tracked_hooks_note` | never: it silences a warning about the vault itself (`hooks-tracked` of `daftar-cli doctor`) |
 | `editor.vim_mode`, `editor.neovide`, `editor.nvim`, `editor.nvim_config`, `terminal.shell` | never: they name or start a program |
 | `wakatime.*` | never: it sends the notes' paths to a service |
 
-A key the list refuses is ignored in `.daftar.toml`, and `daftar-cli doctor` warns of it by name (`vault-config-refused`), so a vault that tries is seen. A new setting is added to this table, with its line, in the same change that adds it to the template; a key not in the table is refused.
+A key the list refuses is ignored in `.daftar.toml`, and `daftar-cli doctor` warns of it by name (`vault-config-refused`), so a vault that tries is seen. A path that leads outside the vault is ignored too, and `doctor` names its key (`vault-path-outside`). A new setting is added to this table, with its line, in the same change that adds it to the template; a key not in the table is refused.
 
 - **What is refused, and named**: `vault` and `vault_settings` at the top, and a key under one of the app's own sections that is not on the list: the rows that say never, and another app's own setting too. The app's sections are `appearance`, `calendar`, `editor`, `git`, `notifications`, `terminal`, `scratchpad`, `capture`, `meaning`, `home`, `files`, `wakatime`, `export` and `plan`. A computer that declines the vault's settings still names them.
 - **What is left alone**, with no warning: a key the app does not know under `notifications`, `scratchpad` or `capture` (the sections a vault may set whole), a key of any other section (`[check]`, `[audit]`, `[reader]`, `[agents]`, `[okf]`), and an unknown key at the top.

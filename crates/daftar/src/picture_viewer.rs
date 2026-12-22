@@ -2,17 +2,19 @@
 //! wheel, a pinch, + and − zoom around the pointer, a drag pans, a double
 //! click goes between fitting the window and the actual size (0 and 1 too),
 //! ← and → go to the note's other pictures, and Escape closes it. An SVG is
-//! drawn again at each zoom, so it stays sharp; a GIF keeps playing.
+//! drawn again at each zoom, so it stays sharp. A GIF plays unless the
+//! desktop's animations are off, and its button or Space stops and plays it.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
+use daftar_core::Vault;
 use gtk::{gdk, gio, glib};
 
-use crate::editor::media::{Loaded, play};
+use crate::editor::media::{Loaded, autoplay, play};
 
 /// The largest an SVG is drawn, in pixels across.
 const SHARPEST: f64 = 8192.0;
@@ -28,6 +30,8 @@ struct Viewer {
     scroller: gtk::ScrolledWindow,
     title: adw::WindowTitle,
     label: gtk::Label,
+    /// Plays or stops a picture that moves; hidden for one that does not.
+    motion: gtk::Button,
     tick: RefCell<Option<gtk::TickCallbackId>>,
     /// Where the pointer was, in the window and in the picture as a share of
     /// it, for the scroll to put that point back under it once laid out.
@@ -54,6 +58,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, files: Vec<PathBuf>, at: usize) {
         scroller,
         title,
         label,
+        motion: gtk::Button::new(),
         tick: RefCell::new(None),
         anchor: Cell::new(None),
         redraw: RefCell::new(None),
@@ -69,6 +74,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, files: Vec<PathBuf>, at: usize) {
         header.pack_start(&previous);
         header.pack_start(&next);
     }
+    header.pack_start(&viewer.motion);
     header.pack_end(&open);
     header.pack_end(&actual);
     header.pack_end(&fit);
@@ -85,6 +91,8 @@ pub fn show(parent: &impl IsA<gtk::Widget>, files: Vec<PathBuf>, at: usize) {
     let v = viewer.clone();
     next.connect_clicked(move |_| v.step(1));
     let v = viewer.clone();
+    viewer.motion.connect_clicked(move |_| v.play_or_stop());
+    let v = viewer.clone();
     out.connect_clicked(move |_| v.zoom_to(v.scale.get() * 0.8, None));
     let v = viewer.clone();
     zoom_in.connect_clicked(move |_| v.zoom_to(v.scale.get() * 1.25, None));
@@ -94,8 +102,9 @@ pub fn show(parent: &impl IsA<gtk::Widget>, files: Vec<PathBuf>, at: usize) {
     actual.connect_clicked(move |_| v.zoom_to(1.0, None));
     let v = viewer.clone();
     open.connect_clicked(move |_| {
-        let file = gio::File::for_path(&v.files[v.at.get()]);
-        let _ = gio::AppInfo::launch_default_for_uri(&file.uri(), gio::AppLaunchContext::NONE);
+        if let Some(file) = opened_outside(&v.files[v.at.get()]) {
+            let _ = gio::AppInfo::launch_default_for_uri(&gio::File::for_path(file).uri(), gio::AppLaunchContext::NONE);
+        }
     });
 
     let keys = gtk::EventControllerKey::new();
@@ -111,6 +120,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, files: Vec<PathBuf>, at: usize) {
             gdk::Key::_1 | gdk::Key::KP_1 => v.zoom_to(1.0, None),
             gdk::Key::Left | gdk::Key::Page_Up => v.step(-1),
             gdk::Key::Right | gdk::Key::Page_Down => v.step(1),
+            gdk::Key::space if v.motion.is_visible() => v.play_or_stop(),
             _ => return glib::Propagation::Proceed,
         }
         glib::Propagation::Stop
@@ -198,7 +208,37 @@ pub fn show(parent: &impl IsA<gtk::Widget>, files: Vec<PathBuf>, at: usize) {
     });
 }
 
+/// The file Open gives the system for the picture at [file], its links
+/// resolved: none when the name is a link to something that is no document.
+fn opened_outside(file: &Path) -> Option<PathBuf> {
+    let file = file.canonicalize().ok()?;
+    (file.is_file() && Vault::opens_outside(file.file_name()?.to_str()?)).then_some(file)
+}
+
 impl Viewer {
+    /// A picture that moves stops where it is, or plays from its start.
+    fn play_or_stop(&self) {
+        let playing = self.tick.borrow_mut().take();
+        if let Some(tick) = playing {
+            tick.remove();
+        } else if let Some(animation) = self.loaded.borrow().as_ref().and_then(|loaded| loaded.animation.as_ref()) {
+            self.tick.replace(Some(play(&self.picture, animation)));
+        }
+        self.show_motion();
+    }
+
+    /// The button says what it does now.
+    fn show_motion(&self) {
+        let (icon, tip) = if self.tick.borrow().is_some() {
+            ("media-playback-pause-symbolic", "Stop the animation (Space)")
+        } else {
+            ("media-playback-start-symbolic", "Play the animation (Space)")
+        };
+        self.motion.set_icon_name(icon);
+        self.motion.set_tooltip_text(Some(tip));
+        self.motion.set_visible(self.loaded.borrow().as_ref().is_some_and(|loaded| loaded.animation.is_some()));
+    }
+
     fn step(self: &Rc<Self>, by: isize) {
         let count = self.files.len() as isize;
         if count < 2 {
@@ -229,13 +269,14 @@ impl Viewer {
             );
             self.picture.set_paintable(Some(&loaded.texture));
             if let Some(animation) = &loaded.animation {
-                self.tick.replace(Some(play(&self.picture, animation)));
+                self.tick.replace(autoplay(&self.picture, animation));
             }
         } else {
             self.title.set_subtitle("Not a picture Daftar can show");
             self.picture.set_paintable(gdk::Paintable::NONE);
         }
         self.loaded.replace(loaded);
+        self.show_motion();
         self.fit.set(0.0);
         self.refit();
     }
@@ -306,5 +347,24 @@ impl Viewer {
             }
         });
         self.redraw.replace(Some(source));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_that_is_a_link_to_a_script_is_not_opened() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        std::fs::write(at("sea.png"), "png").unwrap();
+        std::fs::write(at("run.sh"), "#!/bin/sh\n").unwrap();
+        std::os::unix::fs::symlink(at("run.sh"), at("sky.png")).unwrap();
+        std::os::unix::fs::symlink(at("sea.png"), at("beach.png")).unwrap();
+        assert_eq!(opened_outside(&at("sky.png")), None);
+        assert_eq!(opened_outside(&at("gone.png")), None);
+        // The file itself is opened, so a link changed after the check changes nothing.
+        assert_eq!(opened_outside(&at("beach.png")), Some(at("sea.png").canonicalize().unwrap()));
     }
 }

@@ -408,7 +408,7 @@ pub fn run(root: &Path, hidden: &ExcludedFiles, setting: Option<&str>, action: O
         return Ok(());
     }
     let Ok(text) = fs::read_to_string(root.join(&inbox)) else {
-        eprintln!("daftar-cli: there is no {inbox}, so nothing to triage");
+        err!("daftar-cli: there is no {inbox}, so nothing to triage");
         return Ok(());
     };
     let items = Inbox::items(&text);
@@ -416,7 +416,7 @@ pub fn run(root: &Path, hidden: &ExcludedFiles, setting: Option<&str>, action: O
         if json_out {
             out!("[]");
         } else {
-            eprintln!("daftar-cli: {inbox} is empty");
+            err!("daftar-cli: {inbox} is empty");
         }
         return Ok(());
     }
@@ -432,9 +432,15 @@ pub fn run(root: &Path, hidden: &ExcludedFiles, setting: Option<&str>, action: O
     let walking = !json_out && !list && (interactive || (std::io::stdin().is_terminal() && std::io::stdout().is_terminal()));
     if walking {
         let candidates = candidates(&index, hidden, &inbox);
-        let outcome =
-            session(root, &inbox, &candidates, &|item| suggest.of(item, limit), &mut std::io::stdin().lock(), &mut std::io::stdout())?;
-        eprintln!("\ndaftar-cli: {} moved, {} skipped, {} left", outcome.moved, outcome.skipped, outcome.left);
+        let outcome = session(
+            root,
+            &inbox,
+            &candidates,
+            &|item| suggest.of(item, limit),
+            &mut std::io::stdin().lock(),
+            &mut crate::terminal::Screen,
+        )?;
+        err!("\ndaftar-cli: {} moved, {} skipped, {} left", outcome.moved, outcome.skipped, outcome.left);
         return Ok(());
     }
     if json_out {

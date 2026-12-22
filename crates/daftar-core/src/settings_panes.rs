@@ -294,6 +294,7 @@ pub const ROWS: &[Row] = &[
 pub const FILE_ONLY: &[(&str, &str)] = &[
     ("export.logo", "daftar-cli export's own setting; the app reads it not"),
     ("export.footer", "daftar-cli export's own setting; the app reads it not"),
+    ("git.tracked_hooks_note", "daftar-cli doctor's own setting; the app reads it not"),
     ("tasks.folders", "a rule of the vault: the folders of its task files"),
 ];
 

@@ -1,13 +1,16 @@
 //! The reading view: the note rendered by `web/src` in a WebKitGTK view,
 //! the same renderer Daftar for macOS uses.
 //!
-//! The page is served from two URI schemes and nothing else: `daftar:` for
-//! the reader's own files, built into the binary, and `vault:` for the
-//! vault's files, which is how an embedded image is loaded. The page cannot
-//! reach the network or the rest of the disk.
+//! The page is served from two URI schemes: `daftar:` for the reader's own
+//! files, built into the binary, and `vault:` for the vault's files, which
+//! is how an embedded image is loaded. A third, `daftar-remote:`, serves a
+//! picture from the web the person clicked while `appearance.remote_images`
+//! is off. From the network the page loads `https:` pictures and nothing
+//! else, and none while that setting is off; the rest of the disk is out of
+//! its reach.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Once;
@@ -16,6 +19,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use include_dir::{Dir, include_dir};
 use serde_json::{Value, json};
+use soup::prelude::SessionExt;
 use webkit6::prelude::*;
 use webkit6::{NavigationPolicyDecision, PolicyDecisionType, URISchemeRequest, URISchemeResponse, WebView};
 
@@ -57,11 +61,22 @@ pub fn detected_url(kind: &str, value: &str) -> Option<String> {
     }
 }
 
+/// A reader's web view, and what its page may load from the web.
+type Page = (glib::WeakRef<WebView>, Rc<RefCell<RemotePictures>>);
+
 thread_local! {
     /// The open vault's folder, for the `vault:` scheme. The schemes belong
     /// to the web context, which every window shares.
     static VAULT_ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    /// Each reader's page with what it may load from the web, for the
+    /// `daftar:` and `daftar-remote:` schemes, which every page shares.
+    static PAGES: RefCell<Vec<Page>> = const { RefCell::new(Vec::new()) };
+    /// Asks a site for a clicked picture: no cookies and no cache.
+    static WEB: soup::Session = soup::Session::builder().user_agent(concat!("Daftar/", env!("CARGO_PKG_VERSION"))).timeout(30).build();
 }
+
+/// The page every reader shows.
+const PAGE: &str = "daftar://reader/index.html";
 
 /// What the reader should show: a note, and where in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,6 +198,7 @@ pub struct Reader {
     /// what a window holds as the reader.
     pub page: gtk::Overlay,
     settings: Rc<RefCell<AppSettings>>,
+    remote: Rc<RefCell<RemotePictures>>,
     state: Rc<RefCell<State>>,
 }
 
@@ -198,10 +214,17 @@ impl Reader {
             web.set_enable_back_forward_navigation_gestures(false);
         }
         let page = gtk::Overlay::builder().child(&view).vexpand(true).hexpand(true).build();
+        let remote = Rc::new(RefCell::new(RemotePictures { shown: settings.borrow().remote_images(), allowed: HashSet::new() }));
+        PAGES.with(|pages| {
+            let mut pages = pages.borrow_mut();
+            pages.retain(|(view, _)| view.upgrade().is_some());
+            pages.push((view.downgrade(), remote.clone()));
+        });
         let reader = Reader {
             view,
             page,
             settings,
+            remote,
             state: Rc::new(RefCell::new(State {
                 ready: false,
                 shown: None,
@@ -224,7 +247,7 @@ impl Reader {
         };
         reader.connect_messages();
         reader.connect_policy();
-        reader.view.load_uri("daftar://reader/index.html");
+        reader.view.load_uri(PAGE);
         reader
     }
 
@@ -298,11 +321,26 @@ impl Reader {
     /// the person was reading with [keep_scroll].
     pub fn show(&self, request: Request, keep_scroll: bool) {
         let mut state = self.state.borrow_mut();
+        // What was asked for in another note is not asked for again.
+        if state.shown.as_ref().is_none_or(|shown| shown.path != request.path) {
+            self.remote.borrow_mut().allowed.clear();
+        }
         state.shown = Some(request.clone());
         state.shows += 1;
         // What the page is given again, drawn from the note as it is now.
         state.blockers.clear();
         state.follows_all = false;
+        // The page's policy lets pictures from the web in or not, and comes
+        // with the page: a change of the setting loads the page again, which
+        // shows the note once it is ready.
+        let remote_images = self.settings.borrow().remote_images();
+        if self.remote.borrow().shown != remote_images {
+            state.ready = false;
+            drop(state);
+            self.remote.borrow_mut().shown = remote_images;
+            self.view.load_uri(PAGE);
+            return;
+        }
         if !state.ready {
             return;
         }
@@ -593,7 +631,7 @@ impl Reader {
                 reader.message(&body);
             }
         });
-        for name in ["embed", "preview", "tasks", "base"] {
+        for name in ["embed", "preview", "tasks", "base", "remoteImage"] {
             manager.register_script_message_handler_with_reply(name, None);
             let reader = self.clone();
             manager.connect_script_message_with_reply_received(Some(name), move |_, value, reply| {
@@ -820,9 +858,12 @@ impl Reader {
         });
     }
 
-    /// The page's other questions: an embedded note, a link's card, a tasks query.
+    /// The page's other questions: an embedded note, a link's card, a tasks
+    /// query, and the address a clicked picture from the web comes by.
     fn answer(&self, name: &str, body: &Value) -> Value {
-        if name == "tasks" {
+        if name == "remoteImage" {
+            json!(self.remote.borrow_mut().allow(body.get("url").and_then(Value::as_str).unwrap_or("")))
+        } else if name == "tasks" {
             let Some(store) = self.state.borrow().store.clone() else { return Value::Null };
             let source = body.get("source").and_then(Value::as_str).unwrap_or("");
             let path = body.get("path").and_then(Value::as_str);
@@ -873,7 +914,7 @@ impl Reader {
         // A frame can go to `vault:`; the window itself only ever shows the reader.
         self.view.connect_load_changed(|view, event| {
             if event == webkit6::LoadEvent::Committed && !view.uri().is_some_and(|uri| uri.starts_with("daftar://reader/")) {
-                view.load_uri("daftar://reader/index.html");
+                view.load_uri(PAGE);
             }
         });
     }
@@ -887,12 +928,17 @@ fn register_schemes() {
         if let Some(security) = context.security_manager() {
             security.register_uri_scheme_as_secure("daftar");
             security.register_uri_scheme_as_secure("vault");
+            security.register_uri_scheme_as_secure(RemotePictures::SCHEME);
         }
         context.register_uri_scheme("daftar", |request| {
             let path = request.path().unwrap_or_default();
             let path = path.trim_start_matches('/');
             match READER.get_file(path) {
-                Some(file) => respond(request, Body::Bytes(file.contents()), path, false),
+                Some(file) => {
+                    // A page no reader is known for gets the stricter policy.
+                    let shown = remote_pictures(request).is_some_and(|remote| remote.borrow().shown);
+                    respond(request, Body::Bytes(file.contents()), path, page_policy(path, shown));
+                }
                 None => fail(request),
             }
         });
@@ -906,11 +952,106 @@ fn register_schemes() {
                 .with(|root| root.borrow().as_ref().and_then(|root| file_in(inside, root)))
                 .filter(|file| !hidden && file.is_file());
             match file {
-                Some(file) => respond(request, Body::File(file), &path, true),
+                Some(file) => respond(request, Body::File(file), &path, vault_policy(&path)),
+                None => fail(request),
+            }
+        });
+        context.register_uri_scheme(RemotePictures::SCHEME, |request| {
+            let target = request.uri().and_then(|uri| RemotePictures::target(&uri));
+            let allowed = |target: &String| remote_pictures(request).is_some_and(|remote| remote.borrow().allowed.contains(target));
+            match target.filter(allowed) {
+                Some(target) => fetch_picture(request, &target),
                 None => fail(request),
             }
         });
     });
+}
+
+/// What the page that makes [request] may load from the web.
+fn remote_pictures(request: &URISchemeRequest) -> Option<Rc<RefCell<RemotePictures>>> {
+    let view = request.web_view()?;
+    PAGES.with(|pages| pages.borrow().iter().find(|(page, _)| page.upgrade().as_ref() == Some(&view)).map(|(_, remote)| remote.clone()))
+}
+
+/// The pictures from the web one page may load (`docs/specs/remote-images.md`).
+/// While `appearance.remote_images` is off the page's policy lets no
+/// `https:` picture in, so a click on a placeholder asks the app: the app
+/// notes that one address and gives back a `daftar-remote:` address for it,
+/// which it serves by asking the site itself. An address nobody clicked is
+/// refused, so nothing the page holds can ask a site by writing a
+/// `daftar-remote:` address of its own.
+struct RemotePictures {
+    /// `appearance.remote_images` when the page was loaded.
+    shown: bool,
+    /// The addresses the person clicked in the note on screen.
+    allowed: HashSet<String>,
+}
+
+impl RemotePictures {
+    const SCHEME: &str = "daftar-remote";
+    const ROUTE: &str = "daftar-remote://picture/?url=";
+
+    /// The person clicked the placeholder of [url]: the address the page
+    /// loads it from, or none when it is no `https:` picture.
+    fn allow(&mut self, url: &str) -> Option<String> {
+        // A space or a Persian letter in percent codes, and what is encoded already as it is.
+        let target = glib::Uri::escape_string(url.trim(), Some("!#$%&'()*+,/:;=?@[]"), false).to_string();
+        let parsed = glib::Uri::parse(&target, glib::UriFlags::ENCODED).ok()?;
+        if !parsed.scheme().eq_ignore_ascii_case("https") || parsed.host().is_none_or(|host| host.is_empty()) {
+            return None;
+        }
+        let route = format!("{}{}", Self::ROUTE, glib::Uri::escape_string(&target, None::<&str>, false));
+        self.allowed.insert(target);
+        Some(route)
+    }
+
+    /// The site's address a `daftar-remote:` address stands for.
+    fn target(route: &str) -> Option<String> {
+        glib::Uri::unescape_string(route.strip_prefix(Self::ROUTE)?, None::<&str>).map(String::from)
+    }
+}
+
+/// Answers [request] with the picture at [target], read as the site sends
+/// it; anything that is no picture fails.
+fn fetch_picture(request: &URISchemeRequest, target: &str) {
+    let Ok(message) = soup::Message::new("GET", target) else { return fail(request) };
+    let (web, request) = (WEB.with(Clone::clone), request.clone());
+    glib::spawn_future_local(async move {
+        let Ok(stream) = web.send_future(&message, glib::Priority::DEFAULT).await else { return fail(&request) };
+        let kind = message.response_headers().and_then(|headers| headers.one("Content-Type")).map_or_default(|kind| kind.to_lowercase());
+        let kind = kind.split(';').next().unwrap_or_default().trim();
+        if message.status_code() != 200 || !kind.starts_with("image/") {
+            return fail(&request);
+        }
+        // The length is not known: the site may send the picture compressed.
+        let response = URISchemeResponse::new(&stream, -1);
+        response.set_status(200, None);
+        response.set_content_type(kind);
+        request.finish_with_response(&response);
+    });
+}
+
+/// The type a file at [path] is served as.
+fn media_type(path: &str) -> String {
+    mime_guess::from_path(path).first_or_octet_stream().essence_str().to_string()
+}
+
+/// The policy the reader's file at [path] gets on top of the page's own:
+/// `index.html` lets no `https:` picture in while pictures from the web are
+/// not [shown], so one the renderer missed is refused before any site is asked.
+fn page_policy(path: &str, shown: bool) -> Option<&'static str> {
+    (path == "index.html" && !shown).then_some("img-src 'self' vault: data: daftar-remote:")
+}
+
+/// The policy a vault's file at [path] gets: one WebKit shows as a document,
+/// which can hold script, runs with no rights. HTML, a web archive and every
+/// kind of XML (a feed and an SVG may carry XHTML's `<script>`), by rule and
+/// not by a list of types: a type nobody listed is the one that gets through.
+fn vault_policy(path: &str) -> Option<&'static str> {
+    let kind = media_type(path);
+    let document = ["html", "xml", "mathml", "webarchive"].iter().any(|word| kind.contains(word));
+    let archive = ["multipart/related", "message/rfc822"].contains(&kind.as_str());
+    (document || archive).then_some("sandbox; default-src 'none'; img-src vault: data:; style-src 'unsafe-inline'")
 }
 
 /// What a scheme serves: a file of the reader, built in, or one of the vault,
@@ -952,14 +1093,12 @@ impl Body {
     }
 }
 
-/// A video or a sound is read in parts, with `Range: bytes=start-end`, and
-/// a page or a picture from the vault with script in it runs with no rights.
-fn respond(request: &URISchemeRequest, data: Body, path: &str, from_vault: bool) {
-    let kind = mime_guess::from_path(path).first_or_octet_stream().essence_str().to_string();
+/// Sends [data], the file at [path], with the [policy] it gets. A video or a
+/// sound is read in parts, with `Range: bytes=start-end`.
+fn respond(request: &URISchemeRequest, data: Body, path: &str, policy: Option<&str>) {
     let headers = soup::MessageHeaders::new(soup::MessageHeadersType::Response);
-    let sandboxed = ["text/html", "image/svg+xml", "application/xhtml+xml", "text/xml", "application/xml"].contains(&kind.as_str());
-    if from_vault && sandboxed {
-        headers.append("Content-Security-Policy", "sandbox; default-src 'none'; img-src vault: data:; style-src 'unsafe-inline'");
+    if let Some(policy) = policy {
+        headers.append("Content-Security-Policy", policy);
     }
     headers.append("Accept-Ranges", "bytes");
     let Some(size) = data.size() else { return fail(request) };
@@ -982,7 +1121,7 @@ fn respond(request: &URISchemeRequest, data: Body, path: &str, from_vault: bool)
     };
     let response = URISchemeResponse::new(&stream, i64::try_from(length).unwrap_or(i64::MAX));
     response.set_status(status, None);
-    response.set_content_type(&kind);
+    response.set_content_type(&media_type(path));
     response.set_http_headers(headers);
     request.finish_with_response(&response);
 }
@@ -1311,7 +1450,39 @@ mod tests {
             the_page_asks_for_a_links_first_lines_and_the_editors_picture_leaves(context);
             a_click_the_page_made_before_it_heard_of_the_next_note_ticks_nothing(context);
             a_blocked_tasks_lock_names_its_blocker_and_opens_it(context);
+            a_picture_from_the_web_waits_for_a_click(context);
         });
+    }
+
+    /// `appearance.remote_images = false` in the real page
+    /// (docs/specs/remote-images.md): no picture until the click, one the
+    /// renderer missed refused by the page's policy, and the page loaded
+    /// again when the setting changes. A part of the test above, which is
+    /// the one test with a display.
+    fn a_picture_from_the_web_waits_for_a_click(context: &glib::MainContext) {
+        use crate::vault_checks::tests::wait;
+        let note = "# Pictures\n\n![chart](https://example.invalid/chart.png)\n";
+        let (reader, _store, window, _root) = reader_of(&[("Pictures.md", note)], "", "[appearance]\nremote_images = false\n");
+        const COUNTS: &str =
+            "`${document.querySelectorAll('#note .remote-image').length} ${document.querySelectorAll('#note img').length}`";
+        assert!(wait(context, || page(context, &reader, COUNTS) == "1 0"), "a placeholder and no picture");
+        page(
+            context,
+            &reader,
+            "document.addEventListener('securitypolicyviolation', (event) => { window.refused = event.blockedURI }); new Image().src = 'https://example.invalid/missed.png'; ''",
+        );
+        assert!(wait(context, || page(context, &reader, "window.refused ?? ''").starts_with("https://example.invalid")), "refused");
+        // The click asks the app, which says how the page reaches this one address.
+        page(context, &reader, "document.querySelector('#note .remote-image').click(); ''");
+        assert!(
+            wait(context, || page(context, &reader, "document.querySelector('#note img')?.src ?? ''").starts_with(RemotePictures::ROUTE)),
+            "the picture comes through the app"
+        );
+        // On again: the page is loaded without the policy, and the note with it.
+        let _ = reader.settings.borrow_mut().set("appearance.remote_images", daftar_core::Value::Bool(true));
+        reader.reload();
+        assert!(wait(context, || page(context, &reader, COUNTS) == "0 1"), "the picture is shown");
+        window.destroy();
     }
 
     /// A blocked task in a note and in a query's answer: the page draws the
@@ -1617,6 +1788,48 @@ a: 1
         assert_eq!(bytes("bytes=0-", CHUNK * 2), Some((0, CHUNK - 1)));
         assert_eq!(bytes("lines=0-", 10), None);
         assert_eq!(bytes(&format!("bytes={}-", usize::MAX), 10), None);
+    }
+
+    #[test]
+    fn the_page_lets_no_picture_from_the_web_in_while_the_setting_is_off() {
+        let policy = page_policy("index.html", false).unwrap();
+        assert!(policy.starts_with("img-src ") && !policy.contains("https:"));
+        assert!(policy.contains(&format!("{}:", RemotePictures::SCHEME)));
+        assert_eq!(page_policy("index.html", true), None);
+        assert_eq!(page_policy("reader.js", false), None);
+    }
+
+    #[test]
+    fn only_a_clicked_https_picture_is_served() {
+        let mut pictures = RemotePictures { shown: false, allowed: HashSet::new() };
+        for refused in ["http://example.org/a.png", "file:///etc/passwd", "https://", "a.png", ""] {
+            assert_eq!(pictures.allow(refused), None, "{refused}");
+        }
+        assert!(pictures.allowed.is_empty());
+        for (written, target) in [
+            ("https://example.org/a.png?x=1&y=2", "https://example.org/a.png?x=1&y=2"),
+            ("https://example.org/a%20b.png", "https://example.org/a%20b.png"),
+            ("https://example.org/a b/é.png", "https://example.org/a%20b/%C3%A9.png"),
+        ] {
+            let route = pictures.allow(written).unwrap();
+            assert!(route.starts_with(RemotePictures::ROUTE), "{route}");
+            assert_eq!(RemotePictures::target(&route).as_deref(), Some(target));
+            assert!(pictures.allowed.contains(target));
+        }
+        // An address the page wrote itself is not among the clicked ones.
+        let unasked = RemotePictures::target("daftar-remote://picture/?url=https%3A%2F%2Fexample.org%2Funasked.png").unwrap();
+        assert!(!pictures.allowed.contains(&unasked));
+        assert_eq!(RemotePictures::target("daftar-remote://other/?url=https%3A%2F%2Fexample.org"), None);
+    }
+
+    #[test]
+    fn every_file_that_can_hold_script_runs_with_no_rights() {
+        for path in ["a.html", "a.htm", "a.xhtml", "a.svg", "a.xml", "a.atom", "a.rss", "a.xsl", "a.rdf", "a.mathml", "a.mml", "a.mht"] {
+            assert!(vault_policy(path).is_some_and(|policy| policy.starts_with("sandbox;")), "{path}: {}", media_type(path));
+        }
+        for path in ["a.png", "a.jpg", "a.pdf", "a.mp4", "a.mp3", "a.txt", "a"] {
+            assert_eq!(vault_policy(path), None, "{path}");
+        }
     }
 
     #[test]

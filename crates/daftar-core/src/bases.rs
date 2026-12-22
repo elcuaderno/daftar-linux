@@ -310,9 +310,17 @@ pub struct BaseEngine<'a> {
     parsed: HashMap<String, Result<Arc<BaseExpr>, BaseParseError>>,
     /// The file `this` is: the base, or the note that embeds it.
     context: String,
+    /// How many `evaluate` calls are open.
+    depth: usize,
     /// What could not be read or worked out, once each, for the page to list.
     pub problems: Vec<String>,
 }
+
+/// The most `evaluate` calls open at once: more than the tallest expression
+/// has levels (`base_expression.rs`), so only a long chain of formulas that
+/// use one another meets it. Without optimisation they take under 2 MB of
+/// stack, a thread's least; past it the app would end.
+const DEEPEST: usize = 256;
 
 static DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?(Z)?$").unwrap());
@@ -344,6 +352,7 @@ impl<'a> BaseEngine<'a> {
             rows: HashMap::new(),
             parsed: HashMap::new(),
             context: String::new(),
+            depth: 0,
             problems: Vec::new(),
         }
     }
@@ -606,6 +615,17 @@ impl<'a> BaseEngine<'a> {
     // Evaluation
 
     pub fn evaluate(&mut self, expression: &BaseExpr, path: &str, locals: &Locals) -> BaseValue {
+        if self.depth == DEEPEST {
+            self.note("Formulas use one another too deeply".into());
+            return BaseValue::Null;
+        }
+        self.depth += 1;
+        let value = self.worked_out(expression, path, locals);
+        self.depth -= 1;
+        value
+    }
+
+    fn worked_out(&mut self, expression: &BaseExpr, path: &str, locals: &Locals) -> BaseValue {
         match expression {
             BaseExpr::Value(value) => value.clone(),
             BaseExpr::List(items) => BaseValue::List(items.iter().map(|i| self.evaluate(i, path, locals)).collect()),
@@ -1676,6 +1696,20 @@ mod tests {
 
     fn evaluate(source: &str) -> String {
         evaluate_in(source, "Shops/Bakery/Bakery.md")
+    }
+
+    #[test]
+    fn the_deepest_expressions_are_worked_out_on_a_small_stack() {
+        assert_eq!(evaluate(&format!("0{}", "+1".repeat(190))), "190");
+        assert_eq!(evaluate(&format!("{}1{}", "if(true, ".repeat(60), ")".repeat(60))), "1");
+        assert_eq!(evaluate(&format!("\"a\"{}", ".lower()".repeat(190))), "a");
+        // Formulas in a chain, each at its own small depth.
+        let chain: String = (0..5000).map(|n| format!("  f{n}: if(true, formula.f{})\n", n + 1)).collect();
+        let index = make_index();
+        let mut engine = BaseEngine::new(&index, now(), types(), |_| None);
+        engine
+            .run(&Base::parse(&format!("formulas:\n{chain}views:\n  - type: table\n    name: All\n    order:\n      - formula.f0\n")), "");
+        assert!(engine.problems.iter().any(|p| p.contains("too deeply")), "{:?}", engine.problems);
     }
 
     #[test]

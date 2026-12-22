@@ -54,7 +54,11 @@ impl Templates {
             let get = |key: &str| own.string(key).unwrap_or_default();
             return Templates::new(&get("templates.folder"), &get("templates.date_format"), &get("templates.time_format"));
         }
-        std::fs::read_to_string(root.join(".obsidian/templates.json")).map_or_default(|t| Templates::from_json(&t))
+        let mut read = std::fs::read_to_string(root.join(".obsidian/templates.json")).map_or_default(|t| Templates::from_json(&t));
+        if !crate::settings::in_vault(&read.folder, Some(root)) {
+            read.folder.clear();
+        }
+        read
     }
 
     /// The notes of [paths] that are templates: those in the folder, or,

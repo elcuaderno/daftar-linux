@@ -174,7 +174,7 @@ impl Epics {
             .css_classes(["daftar-column", tint])
             .build();
         outer.append(&head(&title(&column.status), column.cards.len(), tint));
-        let cards = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+        let cards = crate::board::card_group(&title(&column.status), column.cards.len());
         for card in &column.cards {
             cards.append(&self.card(card, statuses, store, tint));
         }
@@ -249,8 +249,10 @@ impl Epics {
             .spacing(6)
             .css_classes(["board-card"])
             .focusable(true)
+            .accessible_role(gtk::AccessibleRole::Group)
             .tooltip_text(&epic.path)
             .build();
+        body.update_property(&[gtk::accessible::Property::Label(&spoken(card))]);
         if epic.closed {
             body.add_css_class("is-closed");
         }
@@ -445,6 +447,21 @@ fn cards(columns: &[EpicColumn]) -> usize {
     columns.iter().map(|column| column.cards.len()).sum()
 }
 
+/// What a screen reader says of a focused card: the epic, its status, how
+/// far it is, its target day, and its blocked and waiting tasks.
+fn spoken(card: &EpicCard) -> String {
+    let (epic, progress) = (&card.epic, &card.progress);
+    let mut said = vec![epic.name.clone(), title(&epic.status), format!("{} of {} tasks done", progress.done, progress.total())];
+    said.extend(epic.target.map(|day| format!("target {day}")));
+    if progress.blocked > 0 {
+        said.push(format!("{} blocked", progress.blocked));
+    }
+    if progress.waiting > 0 {
+        said.push(format!("{} waiting", progress.waiting));
+    }
+    said.join(", ")
+}
+
 /// A status as a column's title: `active` is Active.
 pub fn title(status: &str) -> String {
     let mut chars = status.chars();
@@ -492,6 +509,20 @@ mod tests {
         assert_eq!(tint("done"), "t-green");
         assert_eq!(tint("shipping"), tint("shipping"));
         assert!(crate::style::TINTS.contains(&tint("shipping").trim_start_matches("t-")));
+    }
+
+    #[test]
+    fn a_card_is_read_as_its_epic_and_how_far_it_is() {
+        let epic = daftar_core::Epic {
+            path: "Work/Launch.md".into(),
+            name: "Launch".into(),
+            status: "active".into(),
+            target: Day::parse("2026-01-02"),
+            id: None,
+            closed: false,
+        };
+        let card = EpicCard { epic, progress: daftar_core::Progress { done: 3, open: 2, blocked: 1, ..Default::default() } };
+        assert_eq!(spoken(&card), "Launch, Active, 3 of 5 tasks done, target 2026-01-02, 1 blocked");
     }
 
     #[test]

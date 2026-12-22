@@ -180,12 +180,13 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-page, .daftar-page > viewport, .daftar-editor { background-color: @daftar_background; }\n\
          .daftar-card { border-radius: 14px; padding: 16px; }\n\
          .daftar-slot { border-radius: 6px; padding: 1px 6px; }\n\
-         .daftar-slot.tentative { border-left-style: dashed; opacity: 0.75; }\n\
-         .daftar-slot.is-past, .daftar-slot.is-dimmed { opacity: 0.45; }\n\
+         .daftar-slot.tentative { border-left-style: dashed; }\n\
+         .daftar-slot.is-past, .daftar-slot.is-dimmed { background-color: transparent; color: @daftar_muted; }\n\
          .daftar-area-badge { border-radius: 999px; padding: 0 6px; font-size: smaller; }\n\
          .daftar-budget.over .budget-booked { color: @daftar_ink_red; font-weight: bold; }\n\
          .daftar-slot.is-current { box-shadow: inset 0 0 0 1px alpha(@daftar_accent, 0.6); }\n\
          .daftar-slot checkbutton { padding: 0; min-height: 0; }\n\
+         .daftar-slot button { padding: 0; min-height: 0; border-radius: 4px; font-weight: normal; }\n\
          .daftar-free { background-color: alpha(@daftar_green, 0.08); border-radius: 6px; padding: 2px 8px; }\n\
          .daftar-free-label { color: @daftar_ink_green; }\n\
          .daftar-hour-rule { background-color: alpha(@daftar_rule, 0.5); }\n\
@@ -203,7 +204,7 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-picker-day.holiday { color: @daftar_ink_red; }\n\
          .daftar-picker-day.today { box-shadow: inset 0 0 0 1px @daftar_accent; }\n\
          .daftar-picker-day.selected { background-color: @daftar_accent; color: @daftar_on_accent; }\n\
-         .daftar-picker-other { font-size: 7pt; opacity: 0.6; }\n\
+         .daftar-picker-other { font-size: 7pt; }\n\
          .daftar-picker-dot { font-size: 7pt; color: @daftar_aqua; margin-top: -4px; }\n\
          .daftar-picker-day.holiday .daftar-picker-dot { color: @daftar_ink_red; }\n\
          .daftar-picker-day.selected .daftar-picker-dot { color: @daftar_on_accent; }\n\
@@ -212,7 +213,7 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-task button.flat { padding: 2px 4px; }\n\
          .daftar-meeting { padding: 3px 0; }\n\
          .daftar-meeting .meeting-bar { border-radius: 2px; min-height: 18px; }\n\
-         .daftar-meeting.is-past { opacity: 0.6; }\n\
+         .daftar-meeting.is-past { color: @daftar_muted; }\n\
          .daftar-meeting .meeting-warning { color: @daftar_ink_red; }\n\
          .daftar-badge { border-radius: 999px; padding: 0 6px; font-weight: bold; font-size: smaller; color: @daftar_on_accent; background-color: @daftar_accent; }\n\
          .daftar-join { background-color: @daftar_blue; color: @daftar_background; font-weight: bold; padding: 2px 12px; min-height: 0; }\n\
@@ -487,6 +488,9 @@ mod tests {
         if value.starts_with('#') {
             return rgb(value);
         }
+        if value == "transparent" {
+            return ground;
+        }
         if value == "white" {
             return [1.0; 3];
         }
@@ -500,6 +504,16 @@ mod tests {
             return over(seen(&parts[1], ground, defined), seen(&parts[0], ground, defined), f);
         }
         panic!("a color the check cannot read: {value}");
+    }
+
+    /// What is past, dimmed or of another month is said by a color or a fill,
+    /// which the test below computes: an opacity on a whole row takes
+    /// its words below what reads, in high contrast too.
+    #[test]
+    fn no_rule_dims_words_by_opacity() {
+        for palette in [&NAZ[..], &DAYLIGHT[..]] {
+            assert!(!css(palette).contains(" opacity:"));
+        }
     }
 
     /// Computed contrast of the stylesheet itself (WCAG 2): every `color:`

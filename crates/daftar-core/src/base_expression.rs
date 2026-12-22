@@ -153,7 +153,7 @@ pub struct BaseParser;
 impl BaseParser {
     pub fn parse(source: &str) -> Result<BaseExpr, BaseParseError> {
         let tokens = tokenize(source)?;
-        let mut parser = Parser { tokens: &tokens, at: 0 };
+        let mut parser = Parser { tokens: &tokens, at: 0, depth: 0, height: 0 };
         let expression = parser.or()?;
         if parser.at != tokens.len() {
             return error(format!("Unexpected {}", describe(&tokens[parser.at])));
@@ -264,9 +264,22 @@ fn describe(token: &Token) -> String {
     }
 }
 
+/// The most brackets, calls and `!` or `-` one in another that are read,
+/// and the most levels of the tree made, a chain (`a + b + c`, `a.b.c`) one
+/// level a link. The parser, the evaluation and the drop of a tree go down
+/// it by recursion, and a stack that overflows ends the app, so a hostile
+/// expression is a listed problem. The Mac's `BaseExpression.swift` has the
+/// same numbers.
+const DEEPEST: usize = 64;
+const TALLEST: usize = 200;
+
 struct Parser<'a> {
     tokens: &'a [Token],
     at: usize,
+    /// How many `or` and `unary` calls are open.
+    depth: usize,
+    /// The levels of the expression read last.
+    height: usize,
 }
 
 type Parsed = Result<BaseExpr, BaseParseError>;
@@ -291,16 +304,36 @@ impl Parser<'_> {
         }
     }
 
+    /// [read] one level further in.
+    fn nested(&mut self, read: impl FnOnce(&mut Self) -> Parsed) -> Parsed {
+        if self.depth == DEEPEST {
+            return error("Nested too deeply");
+        }
+        self.depth += 1;
+        let read = read(self);
+        self.depth -= 1;
+        read
+    }
+
+    /// Notes a tree one level above parts of at most [below] levels.
+    fn raise(&mut self, below: usize) -> Result<(), BaseParseError> {
+        self.height = below + 1;
+        if self.height > TALLEST { error("The expression is too long") } else { Ok(()) }
+    }
+
     fn binary(&mut self, symbols: &[&str], next: fn(&mut Self) -> Parsed) -> Parsed {
         let mut left = next(self)?;
         while let Some(symbol) = symbols.iter().find(|s| self.take(s)) {
-            left = BaseExpr::Binary(symbol.to_string(), Box::new(left), Box::new(next(self)?));
+            let below = self.height;
+            let right = next(self)?;
+            self.raise(below.max(self.height))?;
+            left = BaseExpr::Binary(symbol.to_string(), Box::new(left), Box::new(right));
         }
         Ok(left)
     }
 
     fn or(&mut self) -> Parsed {
-        self.binary(&["||"], Self::and)
+        self.nested(|parser| parser.binary(&["||"], Self::and))
     }
     fn and(&mut self) -> Parsed {
         self.binary(&["&&"], Self::equality)
@@ -319,39 +352,45 @@ impl Parser<'_> {
     }
 
     fn unary(&mut self) -> Parsed {
-        if self.take("!") {
-            return Ok(BaseExpr::Unary("!".into(), Box::new(self.unary()?)));
-        }
-        if self.take("-") {
-            return Ok(BaseExpr::Unary("-".into(), Box::new(self.unary()?)));
+        for symbol in ["!", "-"] {
+            if self.take(symbol) {
+                let operand = self.nested(Self::unary)?;
+                self.raise(self.height)?;
+                return Ok(BaseExpr::Unary(symbol.into(), Box::new(operand)));
+            }
         }
         self.postfix()
     }
 
-    fn arguments(&mut self) -> Result<Vec<BaseExpr>, BaseParseError> {
+    /// Expressions separated by commas, up to and with [close]; the height
+    /// left is the tallest one's.
+    fn items(&mut self, close: &str) -> Result<Vec<BaseExpr>, BaseParseError> {
         let mut items = Vec::new();
-        if self.take(")") {
-            return Ok(items);
-        }
-        loop {
-            items.push(self.or()?);
-            if !self.take(",") {
-                break;
+        let mut tallest = 0;
+        if !self.take(close) {
+            loop {
+                items.push(self.or()?);
+                tallest = tallest.max(self.height);
+                if !self.take(",") {
+                    break;
+                }
             }
+            self.expect(close)?;
         }
-        self.expect(")")?;
+        self.height = tallest;
         Ok(items)
     }
 
     fn postfix(&mut self) -> Parsed {
         let mut expression = self.primary()?;
         loop {
+            let below = self.height;
             if self.take(".") {
                 let Some(Token::Name(name)) = self.tokens.get(self.at) else { return error("Expected a name after “.”") };
                 let name = name.clone();
                 self.at += 1;
                 expression = if self.take("(") {
-                    BaseExpr::Method(Box::new(expression), name, self.arguments()?)
+                    BaseExpr::Method(Box::new(expression), name, self.items(")")?)
                 } else {
                     BaseExpr::Member(Box::new(expression), name)
                 };
@@ -361,16 +400,18 @@ impl Parser<'_> {
                 expression = BaseExpr::Index(Box::new(expression), Box::new(key));
             } else if self.take("(") {
                 let BaseExpr::Name(name) = expression else { return error("Only a function can be called") };
-                expression = BaseExpr::Call(name, self.arguments()?);
+                expression = BaseExpr::Call(name, self.items(")")?);
             } else {
                 return Ok(expression);
             }
+            self.raise(below.max(self.height))?;
         }
     }
 
     fn primary(&mut self) -> Parsed {
         let Some(token) = self.tokens.get(self.at) else { return error("The expression stops too early") };
         self.at += 1;
+        self.height = 1;
         Ok(match token {
             Token::Number(n) => BaseExpr::Value(BaseValue::Number(*n)),
             Token::String(text) => BaseExpr::Value(BaseValue::String(text.clone())),
@@ -397,16 +438,8 @@ impl Parser<'_> {
                 inner
             }
             Token::Symbol(symbol) if symbol == "[" => {
-                let mut items = Vec::new();
-                if !self.take("]") {
-                    loop {
-                        items.push(self.or()?);
-                        if !self.take(",") {
-                            break;
-                        }
-                    }
-                    self.expect("]")?;
-                }
+                let items = self.items("]")?;
+                self.raise(self.height)?;
                 BaseExpr::List(items)
             }
             Token::Symbol(_) => return error(format!("Unexpected {}", describe(token))),
@@ -423,6 +456,31 @@ mod tests {
         assert!(BaseParser::parse("a ==").is_err());
         assert!(BaseParser::parse("\"open").is_err());
         assert!(BaseParser::parse("a b").is_err());
+    }
+
+    #[test]
+    fn a_hostile_expression_is_an_error_and_not_a_crash() {
+        let many = 100_000;
+        for source in [
+            "(".repeat(many),
+            "[".repeat(many),
+            "!".repeat(many),
+            "-".repeat(many),
+            "f(".repeat(many),
+            "a[".repeat(many),
+            format!("a{}", "+1".repeat(many)),
+            format!("a{}", ".b".repeat(many)),
+            format!("a{}", "[0]".repeat(many)),
+            format!("a{}", ".b()".repeat(many)),
+            // A long chain in each of many brackets.
+            format!("{}a{}", "(".repeat(60), format!("{})", "+1".repeat(200)).repeat(60)),
+        ] {
+            assert!(BaseParser::parse(&source).is_err(), "{}", &source[..8]);
+        }
+        // What a person writes is far from the limits.
+        assert!(BaseParser::parse(&vec!["file.hasTag(\"a\")"; 150].join(" || ")).is_ok());
+        assert!(BaseParser::parse(&format!("{}a{}", "(".repeat(50), ")".repeat(50))).is_ok());
+        assert!(BaseParser::parse("if(!(a.b[0] == [1, -2]), \"x\".split(\"/\")[0], now())").is_ok());
     }
 
     #[test]

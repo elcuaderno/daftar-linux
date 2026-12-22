@@ -10,6 +10,14 @@ macro_rules! out {
     };
 }
 
+/// `eprintln!` for what the command says beside it, which may quote a note
+/// or a file's name (`terminal.rs`).
+macro_rules! err {
+    ($($arg:tt)*) => {
+        $crate::terminal::complain(format_args!($($arg)*))
+    };
+}
+
 mod agenda;
 mod alerts;
 mod areas;
@@ -36,6 +44,7 @@ mod plan;
 mod report;
 mod review;
 mod similar;
+mod terminal;
 mod tui;
 mod vault_commands;
 mod watching;
@@ -944,7 +953,7 @@ enum Command {
     /// (an `Origin` that is not localhost) is refused. A read-only clone is
     /// served with the reading tools alone, and not at all when its
     /// `.daftar.toml` says `[agents] read_only_clones = false`.
-    /// `DAFTAR_MCP_TOKEN=… daftar-cli mcp --vault /vault --http
+    /// `DAFTAR_MCP_TOKEN=<token> daftar-cli mcp --vault /vault --http
     /// 0.0.0.0:8080 --pull-every 300`.
     Mcp {
         /// Leaves the tools that write out.
@@ -1099,13 +1108,13 @@ fn main() -> ExitCode {
     clap_complete::CompleteEnv::with_factory(Cli::command).complete();
     let cli = Cli::parse();
     if cli.command.as_ref().is_some_and(needs_model) && !daftar_core::semantic_model::is_downloaded() {
-        eprintln!("daftar-cli: {}", daftar_core::semantic_model::missing());
+        err!("daftar-cli: {}", daftar_core::semantic_model::missing());
         return ExitCode::from(NO_MODEL);
     }
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("daftar-cli: {message}");
+            err!("daftar-cli: {message}");
             if areas::is_refusal(&message) { ExitCode::from(areas::BAD_AREA) } else { ExitCode::FAILURE }
         }
     }
@@ -1357,7 +1366,7 @@ fn run(cli: Cli) -> Result<(), String> {
             for source in sources {
                 let query = TasksQuery::parse(&source, file.as_deref());
                 for line in &query.not_understood {
-                    eprintln!("daftar-cli: not understood, so not applied: {line}");
+                    err!("daftar-cli: not understood, so not applied: {line}");
                 }
                 if strict && !query.not_understood.is_empty() {
                     return Err(format!("{} lines of the query not understood", query.not_understood.len()));
@@ -1476,7 +1485,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let asking = !list && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
             if !asking {
                 if !list {
-                    eprintln!("daftar-cli: not a terminal, so the cards due are listed; drill in a terminal to be asked");
+                    err!("daftar-cli: not a terminal, so the cards due are listed; drill in a terminal to be asked");
                 }
                 for card in &due {
                     out!("{}", drill::line(card, &state));
@@ -1484,11 +1493,11 @@ fn run(cli: Cli) -> Result<(), String> {
                 return Ok(());
             }
             if due.is_empty() {
-                eprintln!("daftar-cli: nothing due of {} cards", deck.len());
+                err!("daftar-cli: nothing due of {} cards", deck.len());
                 return Ok(());
             }
-            let outcome = drill::session(&due, &mut state, &file, today, &mut std::io::stdin().lock(), &mut std::io::stdout())?;
-            eprintln!("\ndaftar-cli: {} rated, {} forgotten, {} left", outcome.rated, outcome.again, outcome.left);
+            let outcome = drill::session(&due, &mut state, &file, today, &mut std::io::stdin().lock(), &mut terminal::Screen)?;
+            err!("\ndaftar-cli: {} rated, {} forgotten, {} left", outcome.rated, outcome.again, outcome.left);
         }
         Command::Inbox { action, inbox: named, json, list, interactive, limit } => {
             let setting = named.or_else(|| config(&root).string("scratchpad.note"));
@@ -1632,7 +1641,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 out!("{}", file.display());
             }
             for file in &left {
-                eprintln!("daftar-cli: {} is a hook of your own; left as it is", file.display());
+                err!("daftar-cli: {} is a hook of your own; left as it is", file.display());
             }
         }
         Command::Hook { action: HookAction::PreCommit } => hook::pre_commit(&root, &repository(&root)?)?,
@@ -1767,7 +1776,7 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Lint { paths, json, fix, ignore, .. } => {
             let outcome = lint::run(&root, &paths, &ignore, fix, report::Mode::of(json), |line| out!("{line}"))?;
             if fix && outcome.fixed > 0 {
-                eprintln!("daftar-cli: fixed {} of {} notes", outcome.fixed, outcome.checked);
+                err!("daftar-cli: fixed {} of {} notes", outcome.fixed, outcome.checked);
             }
             if outcome.problems > 0 {
                 return Err(format!("{} problems in {} of {} notes", outcome.problems, outcome.notes, outcome.checked));
@@ -1777,7 +1786,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let mut text = String::new();
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|e| format!("stdin: {e}"))?;
             let formatted = fmt::formatted(&root, &text, path.as_deref(), &ignore)?;
-            Write::write_all(&mut std::io::stdout().lock(), formatted.as_bytes()).map_err(|e| e.to_string())?;
+            emit_text(&formatted);
         }
         Command::Fmt { paths, check, diff, json, ignore, .. } => {
             let options = fmt::Options { check, diff, mode: report::Mode::of(json) };
@@ -1856,9 +1865,9 @@ fn run(cli: Cli) -> Result<(), String> {
             let outcome = check::run(&root, |path| hidden.contains(path), &options, |line| out!("{line}"));
             if fix {
                 let verb = if dry_run { "would fix" } else { "fixed" };
-                eprintln!("daftar-cli: {verb} {} links", outcome.fixed);
+                err!("daftar-cli: {verb} {} links", outcome.fixed);
             }
-            eprintln!("daftar-cli: {} errors, {} warnings in {} notes", outcome.errors, outcome.warnings, outcome.notes);
+            err!("daftar-cli: {} errors, {} warnings in {} notes", outcome.errors, outcome.warnings, outcome.notes);
             if outcome.errors > 0 || (options.strict && outcome.warnings > 0) {
                 return Err("check failed".to_string());
             }
@@ -1876,7 +1885,7 @@ fn run(cli: Cli) -> Result<(), String> {
             if fix {
                 let (made, refused) = mentions::fix(&root, &found, dry_run, &mut |line| out!("{line}"));
                 let verb = if dry_run { "would link" } else { "linked" };
-                eprintln!("daftar-cli: {verb} {made} mentions in {} notes", found.iter().map(|f| &f.path).collect::<BTreeSet<_>>().len());
+                err!("daftar-cli: {verb} {made} mentions in {} notes", found.iter().map(|f| &f.path).collect::<BTreeSet<_>>().len());
                 if !refused.is_empty() {
                     return Err(format!("{} notes changed since they were read; run it again", refused.len()));
                 }
@@ -1982,7 +1991,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let refused = outcome.refused();
             if !refused.is_empty() {
                 for line in &refused {
-                    eprintln!("{line}");
+                    err!("{line}");
                 }
                 return Err(format!("{} of the plan's tasks were refused: their lines moved", refused.len()));
             }
@@ -1996,6 +2005,9 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Mcp { read_only, http: McpHttp { http: None, .. } } => mcp::run(root, cli.hidden, read_only)?,
         Command::Mcp { read_only, http: McpHttp { http: Some(address), token_env, no_token, pull_every } } => {
             let token = std::env::var(&token_env).ok().filter(|token| !token.trim().is_empty());
+            if token.as_deref().is_some_and(|token| !mcp::http::can_be_sent(token)) {
+                return Err(format!("no agent can send the token in ${token_env}: use letters, digits and signs of ASCII alone"));
+            }
             if token.is_some() && no_token {
                 return Err(format!("--no-token, and ${token_env} holds a token: say which"));
             }
@@ -2022,7 +2034,7 @@ fn run(cli: Cli) -> Result<(), String> {
             for path in &done.removed {
                 out!("{}\t{path}", if dry_run { "would remove" } else { "removed" });
             }
-            eprintln!(
+            err!(
                 "daftar-cli: {} written, {} removed, {} unchanged in {}",
                 done.written.len(),
                 done.removed.len(),
@@ -2035,7 +2047,7 @@ fn run(cli: Cli) -> Result<(), String> {
             for line in found.errors.iter().chain(&found.warnings) {
                 out!("{line}");
             }
-            eprintln!("daftar-cli: {} errors, {} warnings in {} files", found.errors.len(), found.warnings.len(), found.files);
+            err!("daftar-cli: {} errors, {} warnings in {} files", found.errors.len(), found.warnings.len(), found.files);
             if !found.errors.is_empty() {
                 return Err(format!("{} is not a conformant OKF {} bundle", folder.display(), daftar_core::Okf::VERSION));
             }
@@ -2103,24 +2115,16 @@ fn spoken_day(text: Option<&str>, today: Day) -> Result<Day, String> {
 /// Text as it is, with no line added: a reader that stops early (`| head`)
 /// ends the command quietly, as `out!` does.
 fn emit_text(text: &str) {
-    use std::io::Write;
-    let mut stdout = std::io::stdout().lock();
-    if let Err(error) = stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush()) {
+    if let Err(error) = terminal::print(text) {
         if error.kind() != std::io::ErrorKind::BrokenPipe {
-            eprintln!("daftar-cli: {error}");
+            err!("daftar-cli: {error}");
         }
         std::process::exit(i32::from(error.kind() != std::io::ErrorKind::BrokenPipe));
     }
 }
 
 fn emit(line: std::fmt::Arguments) {
-    use std::io::Write;
-    if let Err(error) = writeln!(std::io::stdout().lock(), "{line}") {
-        if error.kind() != std::io::ErrorKind::BrokenPipe {
-            eprintln!("daftar-cli: {error}");
-        }
-        std::process::exit(i32::from(error.kind() != std::io::ErrorKind::BrokenPipe));
-    }
+    emit_text(&format!("{line}\n"));
 }
 
 /// A hit of a search, as `search --json` and `related --json` print it:

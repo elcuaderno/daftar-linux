@@ -149,7 +149,7 @@ pub fn build(root: &Path, vault: &VaultIndex, download: bool) -> Result<(), Stri
         if !download {
             return Err(semantic_model::missing());
         }
-        eprintln!(
+        err!(
             "downloading {} at {} ({} MB) into {}",
             semantic_model::REPOSITORY,
             &semantic_model::REVISION[..8],
@@ -171,7 +171,7 @@ pub fn build(root: &Path, vault: &VaultIndex, download: bool) -> Result<(), Stri
     let started = std::time::Instant::now();
     let mut meaning = Meaning::open(root)?;
     let updated = meaning.update(root, vault, true)?;
-    eprintln!(
+    err!(
         "{} notes, {} sections in {}; {} notes read again, {} sections embedded, {} notes dropped, in {:.1} s",
         meaning.index.note_count(),
         meaning.index.chunk_count(),

@@ -12,7 +12,7 @@ A colour says what a thing is: a heading's level, bold text, code, a link, a cal
 | Headings | One weight (650; 600 for levels 5 and 6). The level is the size and the colour: 1.6, 1.35, 1.12, 1, 1 and 0.875 em. No rule under a heading and no bar beside it. |
 | Bold | The strong colour, weight 650. |
 | Italic | Slanted, in the text's colour. |
-| Highlight | A tint under the text (the highlight colour at 24%, 20% in a callout), and the text keeps its own colours. The six colours of `==🔴…==` tint the same way. At 32% Daylight's tints were muddy and naz's light words lost their contrast on the bright ones. |
+| Highlight | A tint under the text (the highlight colour at 24%, 20% in a callout), and the text keeps its own colours. The six colours of `==🔴…==` tint the same way. At 32% Daylight's tints were muddy and naz's light words lost their contrast on the bright ones. In the reader, bold words and links on a tint take the text colour, a link with its underline and a tag with an outline in its own colour, since none of their colours reads on every tint. The colour is a meaning, so a screen reader hears its name ("red highlight"), which is not drawn, copied or found; and when the system asks for more contrast, each colour has a line of its own kind under the words too: red wavy, orange dashed, green plain, blue dotted, purple double, yellow under and over. |
 | Link | The link colour with a thin underline of the same colour. |
 | Tag | A pill with a 6 px corner, the tag's colour at 11%, no border. Its words are the tag's colour taken 30% toward the text colour, 55% in a callout, where the tag's tint lies over the callout's. A task's date chips and priority mark do the same. |
 | Inline code | The code colour taken 15% toward the text colour, on the code background, 5 px corner, no border. In a callout, on the background colour instead, since Daylight's code background is the tint's own colour. |
@@ -131,13 +131,17 @@ The table sort, the header that stays, the footnote popover, the soft change, th
 | Status | Icon (Lucide) | Colour | The line's text |
 | --- | --- | --- | --- |
 | ` ` Todo, and any TODO type | `square` | list marker | as written |
-| `x`, `X` Done, and any DONE type | `square-check-big` | done | the done colour, struck through with a line in the faint colour |
+| `x`, `X` Done, and any DONE type | `square-check-big` | done | the secondary grey, struck through with a line in the faint colour |
 | `/` In Progress, and any IN_PROGRESS type (`r` In Review) | `square-dot` | accent | as written |
-| `-` Cancelled, and any CANCELLED type | `square-x` | done | the done colour, struck through |
+| `-` Cancelled, and any CANCELLED type | `square-x` | done | the secondary grey, struck through |
 | `>`, `<`, `!`, `?`, `*`, `"`, `i`, `b`, `l`, `I`, `S`, `f`, `k`, `w`, `u`, `p`, `d`, `c` | the reader's icon for the symbol | the reader's colour for the symbol | as written |
 | NON_TASK type, or a symbol the vault does not have | `square-dashed` | list marker | as written |
 
+**Words are never in the faint or the done colour.** Both are under 3:1 on the page (the done colour on dark), so they are for marks: the pipes, the `›`, a strike line, a box. Words that step back (a closed task's text, a `%%` comment, a code comment, a count, a folder, a group's name) are in the secondary grey, 4.5:1 or more on the page: `#a8a8a0` on dark and `#64645d` on light (`#6a6a62`, the muted grey, on Linux).
+
 The strike never covers the date chips or the `[reason:: …]` field, as in the reader.
+
+The reader draws the box and the line of a done or a cancelled task in the muted colour, not in the done colour, which is 2.6:1 on naz's page: a box needs 3:1 to be told from the page.
 
 **A click or a tap on the box** changes the status as the app's task toggle does (Ctrl+Return on Linux, the same command on the Mac; `EditorCommands.toggleTask`, which is `TaskLine.toggled`): an open task becomes `x` with `✅ today`, a repeating one leaves its next occurrence on the line above, a closed one becomes ` ` and loses its ✅ or ❌ date, and a reason goes with the status it was given with. The rules are section 3 of `task-reasons-and-statuses.md`; the click adds none.
 
@@ -277,7 +281,7 @@ The Mac and Linux have a slash menu today (`EditorCommands.slashCommands`, `open
 | Place | Under the `/`, 4 px away, its start edge on the `/`. Over it when there is no room below. It stays inside the editor by 8 px. |
 | Size | 280 px wide. At most 8 rows show; the rest scroll. A row is 32 px high. |
 | Look | The background colour, a 1 px hairline, 12 px corner, a soft shadow. The chosen row has the accent at 14% behind it, 6 px corner. No border in the accent. |
-| A row | The item's icon, 16 px, in its colour; its title in the text colour; its group at the end side in the faint colour, 0.82 em. |
+| A row | The item's icon, 16 px, in its colour; its title in the text colour; its group at the end side in the secondary grey (the text colour on the chosen row), 0.82 em. |
 | Focus | The list never has the keyboard focus. Every key goes to the text first. |
 
 **The items**, in this order. The id is what a test names; the text is what is written, with `▮` for where the caret goes.
@@ -301,7 +305,7 @@ The Mac and Linux have a slash menu today (`EditorCommands.slashCommands`, `open
 | `time` | The time now | Insert | `HH:MM` |
 | `red`, `orange`, `yellow`, `green`, `blue`, `purple` | Red highlight, … | Highlight | `==🔴▮==`, … (yellow is `==▮==`, the default colour) |
 
-The callout kinds put the caret in the title, so a title can be typed at once; today's four leave it in the body, and that changes. The `yellow` item writes no `🟡`, which draws as the default. The Group column is the row's faint word and, with nothing typed, the header over each group.
+The callout kinds put the caret in the title, so a title can be typed at once; today's four leave it in the body, and that changes. The `yellow` item writes no `🟡`, which draws as the default. The Group column is the row's grey word and, with nothing typed, the header over each group.
 
 **Filtering.** What is typed after the `/` up to the caret is the query. The list shows the items whose title or id matches it (`Fuzzy.matches`, the palette's rule), best first, and in the list's order when two match the same. With an empty query every item shows, under its group's header; with a query there are no headers. When nothing matches, the list hides and still listens: one Backspace can bring it back. The first row is chosen whenever the list changes.
 
@@ -351,11 +355,11 @@ Resting the pointer on a link to a note shows a small card with the note's title
 
 | Part | Rule |
 | --- | --- |
-| Head | The note's title, weight 700, in the accent. After it, `› Heading` in the heading 3 colour when the link names a heading. At the end side, the note's folder as `A › B` in the faint colour, 0.82 em. The head is on the panel colour with a hairline under it and stays while the body scrolls. |
+| Head | The note's title, weight 700, in the accent. After it, `› Heading` in the heading 3 colour when the link names a heading. At the end side, the note's folder as `A › B` in the secondary grey, 0.82 em. The head is on the panel colour with a hairline under it and stays while the body scrolls. |
 | Body | The note's first lines (`LinkPreview.excerpt`, below), at 0.9 em. The reader draws them as it draws a note; the editor draws them with the editor's styles, marks hidden. |
 | A link to a heading | The first lines of that heading's section, without the heading itself. |
 | A link to a block | That block alone. |
-| No such note | The head is the link's name in the faint colour, and the body says "No note yet." in italic. |
+| No such note | The head is the link's name in the secondary grey, and the body says "No note yet." in italic. |
 | An empty note | The body says "The note is empty." in italic. |
 
 **The first lines** are one pure rule, the same in every app: the note's text without its front matter; without a first heading whose text is the note's title; from the first line that is not blank; up to 12 lines or 600 characters, whichever comes first, cut at a line's end when one is in reach, with `…` when text was left out. A code block that is cut is closed. An embed in those lines is shown as its link, not followed.
@@ -402,6 +406,7 @@ While any body row of a table is in the view and its header row would be above t
 | Part | Rule |
 | --- | --- |
 | A click on a header cell | Sorts the body rows by that column: the first click from small to large, the second from large to small, the third back to the file's order. A click on another column starts at the first. |
+| With the keyboard | A header cell is a Tab stop, and Return or Space on it is the click. It says its order to a screen reader (`aria-sort`). A table wider than its box is a Tab stop too, and Left and Right scroll it, also from its header cells. |
 | The mark | `↑` (small to large) or `↓` after the header's text, in the accent, 0.8 em. No mark in the file's order. The pointer is a hand over a header cell. |
 | A cell's value | Its text as drawn (a link's shown text, no marks), with the spaces at its ends left out. |
 | A column of numbers | When every cell that is not empty is a number (digits with an optional sign, one `.`, `,` between thousands, and a `%` at the end), the rows are ordered by the number. |
@@ -421,7 +426,7 @@ A footnote reference (`[^1]`) shows its footnote where the reference is, so ther
 | It opens | When the pointer rests on the reference for 350 ms, and at once on a click or a tap on it. A click no longer scrolls to the footnote. |
 | What it shows | The link preview's card: the head says "Footnote" and the reference's label (`Footnote 1`), the body is the footnote's text as the reader draws it, without its back arrow. Links in it work. |
 | It closes | As the preview's card does when it was opened by resting; on Escape, on a click outside it, or on a second click on the reference when it was opened by a click. |
-| Focus | It never takes the keyboard focus. |
+| Focus | It never takes the keyboard focus. When a click or Return opens it, its text is said to a screen reader. Return again on the reference goes to the footnote in the list, where its links are Tab stops, and its back arrow goes back to the reference. |
 | On the phone | A tap opens it as a small sheet over the text; a tap outside closes it. |
 | No such footnote | Nothing opens, and the click does nothing. |
 

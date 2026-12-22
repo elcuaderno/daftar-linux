@@ -1,7 +1,8 @@
 //! Ctrl+Alt+G: the notes around the open one, or the whole vault, as a
 //! graph, as on the Mac. Each top folder has its color, a node grows with its
 //! links, the open note glows, and pointing at a note lights its links. Drag
-//! to move, scroll to zoom, click a note to open it.
+//! to move, scroll to zoom, click a note to open it. With the keyboard, the
+//! arrows go from note to note, + and − zoom, and Enter opens the note.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
@@ -9,7 +10,7 @@ use std::f64::consts::TAU;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
 
 use daftar_core::{GraphLayout, GraphNode, NoteGraph, Vault};
 
@@ -66,6 +67,52 @@ struct State {
     moved: bool,
 }
 
+impl State {
+    /// The keyboard goes [toward] the next note, or to the first one from
+    /// none, moves it into a view of [width] by [height], and gives what a
+    /// screen reader says of it; none when there is nothing that way.
+    fn go(&mut self, toward: (f64, f64), width: f64, height: f64) -> Option<String> {
+        let layout = self.layout.as_ref()?;
+        let next = match self.hovered {
+            Some(at) => step(&layout.x, &layout.y, at, toward)?,
+            None => 0,
+        };
+        let node = self.graph.nodes.get(next)?;
+        let (scale, dx, dy) = transform(layout, self.zoom, self.pan, width, height);
+        let (x, y) = (layout.x[next] * scale + dx, layout.y[next] * scale + dy);
+        if !(0.0..=width).contains(&x) || !(0.0..=height).contains(&y) {
+            self.pan = (self.pan.0 + width / 2.0 - x, self.pan.1 + height / 2.0 - y);
+        }
+        self.hovered = Some(next);
+        Some(format!("{}, {}, {}", node.title, links(node), node.path))
+    }
+}
+
+/// The node an arrow leads to from [at], [toward] a side: the nearest one
+/// that way, one off to the side counting as further.
+fn step(xs: &[f64], ys: &[f64], at: usize, toward: (f64, f64)) -> Option<usize> {
+    let (x, y) = (*xs.get(at)?, *ys.get(at)?);
+    xs.iter()
+        .zip(ys)
+        .enumerate()
+        .filter_map(|(i, (nx, ny))| {
+            let (dx, dy) = (nx - x, ny - y);
+            let (along, aside) = (dx * toward.0 + dy * toward.1, (dx * toward.1 - dy * toward.0).abs());
+            (along > 1e-9).then_some((i, along + 2.0 * aside))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// The zoom one step in, or [out].
+fn zoomed(zoom: f64, out: bool) -> f64 {
+    (zoom * if out { 1.0 / 1.15 } else { 1.15 }).clamp(0.2, 8.0)
+}
+
+fn links(node: &GraphNode) -> String {
+    if node.degree == 1 { "1 link".to_string() } else { format!("{} links", node.degree) }
+}
+
 /// Where the graph's coordinates fall in a view of [width] by [height].
 fn transform(layout: &GraphLayout, zoom: f64, pan: (f64, f64), width: f64, height: f64) -> (f64, f64, f64) {
     let fold = |values: &[f64]| values.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
@@ -107,7 +154,7 @@ pub fn present(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, center: Op
     let fit = gtk::Button::builder().icon_name("zoom-fit-best-symbolic").tooltip_text("Fit the graph to the window").build();
     header.pack_end(&fit);
 
-    let area = gtk::DrawingArea::builder().hexpand(true).vexpand(true).build();
+    let area = gtk::DrawingArea::builder().hexpand(true).vexpand(true).focusable(true).accessible_role(gtk::AccessibleRole::Img).build();
     let spinner = gtk::Spinner::builder().spinning(true).width_request(32).height_request(32).build();
     let overlay = gtk::Overlay::builder().child(&area).build();
     overlay.add_overlay(&spinner);
@@ -145,6 +192,8 @@ pub fn present(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, center: Op
             };
             title.set_title(&name);
             title.set_subtitle(&format!("{} notes · {} links", graph.nodes.len(), graph.edges.len()));
+            let spoken = format!("{name}, {} notes, {} links. The arrows go from note to note.", graph.nodes.len(), graph.edges.len());
+            area.update_property(&[gtk::accessible::Property::Label(&spoken)]);
             fill_legend(&legend, &graph);
             let pin = (!whole.get()).then_some(0);
             {
@@ -243,25 +292,68 @@ pub fn present(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, center: Op
         let (state, area) = (state.clone(), area.clone());
         scroll.connect_scroll(move |_, _, dy| {
             let mut state = state.borrow_mut();
-            state.zoom = (state.zoom * if dy < 0.0 { 1.15 } else { 1.0 / 1.15 }).clamp(0.2, 8.0);
+            state.zoom = zoomed(state.zoom, dy >= 0.0);
             area.queue_draw();
             glib::Propagation::Stop
         });
     }
     area.add_controller(scroll);
 
+    // The note picked opens once the dialog is closed.
+    let chosen: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    {
+        let chosen = chosen.clone();
+        dialog.connect_closed(move |_| {
+            if let Some(path) = chosen.take() {
+                on_open(&path);
+            }
+        });
+    }
+    let keys = gtk::EventControllerKey::new();
+    {
+        let (state, area, dialog, chosen) = (state.clone(), area.clone(), dialog.clone(), chosen.clone());
+        keys.connect_key_pressed(move |_, key, _, held| {
+            if held.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK) {
+                return glib::Propagation::Proceed;
+            }
+            let mut state = state.borrow_mut();
+            let toward = match key {
+                gdk::Key::Left => (-1.0, 0.0),
+                gdk::Key::Right => (1.0, 0.0),
+                gdk::Key::Up => (0.0, -1.0),
+                gdk::Key::Down => (0.0, 1.0),
+                gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add | gdk::Key::minus | gdk::Key::KP_Subtract => {
+                    let out = matches!(key, gdk::Key::minus | gdk::Key::KP_Subtract);
+                    state.zoom = zoomed(state.zoom, out);
+                    area.queue_draw();
+                    return glib::Propagation::Stop;
+                }
+                gdk::Key::Return | gdk::Key::KP_Enter => {
+                    let Some(path) = state.hovered.and_then(|at| state.graph.nodes.get(at)).map(|node| node.path.clone()) else {
+                        return glib::Propagation::Proceed;
+                    };
+                    // Closing may draw the graph once more.
+                    drop(state);
+                    *chosen.borrow_mut() = Some(path);
+                    dialog.close();
+                    return glib::Propagation::Stop;
+                }
+                _ => return glib::Propagation::Proceed,
+            };
+            let said = state.go(toward, f64::from(area.width()), f64::from(area.height()));
+            drop(state);
+            if let Some(said) = said {
+                area.queue_draw();
+                area.announce(&said, gtk::AccessibleAnnouncementPriority::Medium);
+            }
+            glib::Propagation::Stop
+        });
+    }
+    area.add_controller(keys);
+
     let click = gtk::GestureClick::new();
     {
-        let (state, area, dialog) = (state, area.clone(), dialog.clone());
-        let chosen: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-        {
-            let chosen = chosen.clone();
-            dialog.connect_closed(move |_| {
-                if let Some(path) = chosen.take() {
-                    on_open(&path);
-                }
-            });
-        }
+        let (area, dialog) = (area.clone(), dialog.clone());
         click.connect_released(move |_, _, x, y| {
             let state = state.borrow();
             // A drag ends in a release too; only a click opens.
@@ -415,10 +507,10 @@ fn draw(state: &State, area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width:
         }
     }
 
-    // The note under the pointer, in a corner.
+    // The note under the pointer, or the keyboard's, in a corner.
     if let Some(node) = state.hovered.and_then(|h| graph.nodes.get(h)) {
         let text = gtk::pango::Layout::new(&pango);
-        let links = if node.degree == 1 { "1 link".to_string() } else { format!("{} links", node.degree) };
+        let links = links(node);
         text.set_markup(&format!(
             "<b>{}</b>\n<small>{links} · {}</small>",
             glib::markup_escape_text(&node.title),
@@ -443,5 +535,21 @@ mod tests {
         assert_eq!(color_index("a"), 97 % 9);
         assert_eq!(color_index(""), 0);
         assert_eq!(group_color(""), MUTED);
+    }
+
+    #[test]
+    fn an_arrow_goes_to_the_nearest_note_that_way() {
+        //  1
+        //  0   2 . . 3
+        //    4
+        let (xs, ys) = ([0.0, 0.0, 4.0, 10.0, 2.0], [0.0, -2.0, 0.0, 0.0, 3.0]);
+        let (left, right, up, down) = ((-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0));
+        assert_eq!(step(&xs, &ys, 0, right), Some(2));
+        assert_eq!(step(&xs, &ys, 2, right), Some(3));
+        assert_eq!(step(&xs, &ys, 3, right), None);
+        assert_eq!(step(&xs, &ys, 3, left), Some(2));
+        assert_eq!(step(&xs, &ys, 0, up), Some(1));
+        assert_eq!(step(&xs, &ys, 0, down), Some(4));
+        assert_eq!(step(&xs, &ys, 9, down), None);
     }
 }

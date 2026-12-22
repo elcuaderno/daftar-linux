@@ -294,6 +294,13 @@ impl VaultEdits {
         Some(resolved)
     }
 
+    /// The text of the file [path] of the vault at [root]: none when it is
+    /// not there, or when it is a link or a path that leads outside the
+    /// vault, whose text a new note must never take.
+    pub fn text_within(root: &Path, path: &str) -> Option<String> {
+        fs::read_to_string(Self::within(root, path).filter(|file| file.is_file())?).ok()
+    }
+
     /// [edit] applied to each of [paths], several files at a time: a tag
     /// rename can write thousands of notes. For each path, in order, whether
     /// its text changed, or what stopped it.
@@ -316,6 +323,23 @@ impl VaultEdits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_text_of_a_file_outside_the_vault_is_never_read() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("vault");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(base.path().join("key"), "secret").unwrap();
+        fs::write(root.join("a.md"), "mine").unwrap();
+        std::os::unix::fs::symlink("../key", root.join("out.md")).unwrap();
+        std::os::unix::fs::symlink("a.md", root.join("in.md")).unwrap();
+        assert_eq!(VaultEdits::text_within(&root, "a.md").as_deref(), Some("mine"));
+        assert_eq!(VaultEdits::text_within(&root, "in.md").as_deref(), Some("mine"));
+        for path in ["out.md", "../key", "missing.md", ""] {
+            assert_eq!(VaultEdits::text_within(&root, path), None, "{path}");
+        }
+    }
 
     #[cfg(unix)]
     #[test]

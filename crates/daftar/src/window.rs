@@ -1027,6 +1027,13 @@ impl Window {
                     return;
                 }
                 Some(Launch::Note(path, link)) => (Some(path), link),
+                Some(Launch::File(file)) => {
+                    let path = crate::editor::media::vault_path(&store.root, &file);
+                    if path.is_none() {
+                        this.notice(&format!("{} is not in this vault.", file.display()));
+                    }
+                    (path, true)
+                }
                 None => (None, false),
             };
             // A path in the vault, or a name as a link names it: `Inbox`.
@@ -1034,8 +1041,11 @@ impl Window {
                 let index = store.index();
                 if index.files.contains(p) { Some(p.clone()) } else { index.resolve(p, "") }
             });
-            if link && found.is_none() {
-                this.notice(&format!("No place is called “{}”.", open.as_deref().unwrap_or_default()));
+            if link
+                && found.is_none()
+                && let Some(open) = &open
+            {
+                this.notice(&format!("No place is called “{open}”."));
             }
             match found {
                 Some(path) => this.open(&path, None),
@@ -1437,13 +1447,15 @@ impl Window {
         // `Books/` is the folder's overview, shown as a base.
         let overview = path.ends_with('/');
         if !overview && !Vault::opens_in_app(path) {
-            let Some(file) = crate::store::file_in(path, &store.root) else { return };
-            let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(file)));
-            if Vault::opens_outside(path) {
-                launcher.launch(Some(&self.window), gio::Cancellable::NONE, |_| {});
-            } else {
-                // A script or a program is never run from a link.
-                launcher.open_containing_folder(Some(&self.window), gio::Cancellable::NONE, |_| {});
+            if let Some(file) = Vault::outside_file(&store.root, path) {
+                gtk::FileLauncher::new(Some(&gio::File::for_path(file))).launch(Some(&self.window), gio::Cancellable::NONE, |_| {});
+            } else if let Some(file) = crate::store::file_in(path, &store.root).filter(|file| file.exists()) {
+                // A script or a program is never run from a link, nor from a document's name that is a link to one.
+                gtk::FileLauncher::new(Some(&gio::File::for_path(file))).open_containing_folder(
+                    Some(&self.window),
+                    gio::Cancellable::NONE,
+                    |_| {},
+                );
                 self.toasts.add_toast(crate::toast(&format!("{path} could be a program, so it is shown in its folder, not opened.")));
             }
             return;
@@ -2476,12 +2488,27 @@ enum Launch {
     /// A path in the vault, or a note's name; with `true` when a
     /// `daftar://` link named it, which says so when it names nothing.
     Note(String, bool),
+    /// A file on the disk, as a file manager's Open With gives it.
+    File(PathBuf),
 }
 
-/// What [argument] opens: a note by its path or name, or the Mac's
-/// `daftar://open?path=…` link, whose path is a place's id or a note.
+/// What [argument] opens: a note by its path or name, a file by its whole
+/// path or its `file:` address, or the Mac's `daftar://open?path=…` link,
+/// whose path is a place's id or a note. Any page can hold such a link, so
+/// it only goes somewhere: no link writes, and one Daftar does not know
+/// names nothing.
 fn launched(argument: &str) -> Launch {
-    let Some(query) = argument.strip_prefix("daftar://open?") else { return Launch::Note(argument.to_string(), false) };
+    if argument.starts_with('/') {
+        return Launch::File(PathBuf::from(argument));
+    }
+    if argument.starts_with("file:")
+        && let Some(file) = gio::File::for_uri(argument).path()
+    {
+        return Launch::File(file);
+    }
+    let Some(query) = argument.strip_prefix("daftar://open?") else {
+        return Launch::Note(argument.to_string(), argument.starts_with("daftar:"));
+    };
     let path = query
         .split('&')
         .find_map(|pair| pair.strip_prefix("path="))
@@ -2507,6 +2534,12 @@ mod tests {
         assert_eq!(launched("daftar://open?path=nope"), Launch::Note("nope".into(), true));
         assert_eq!(launched("Notes/Inbox.md"), Launch::Note("Notes/Inbox.md".into(), false));
         assert_eq!(launched("epics"), Launch::Note("epics".into(), false));
+        // A file manager gives the file's whole path, or its address.
+        assert_eq!(launched("/home/me/notes/In box.md"), Launch::File("/home/me/notes/In box.md".into()));
+        assert_eq!(launched("file:///home/me/notes/In%20box.md"), Launch::File("/home/me/notes/In box.md".into()));
+        // A link that asks for more than a place to go names nothing.
+        let other = "daftar://capture?text=x";
+        assert_eq!(launched(other), Launch::Note(other.into(), true));
     }
 
     #[test]

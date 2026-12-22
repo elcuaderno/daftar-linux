@@ -421,6 +421,23 @@ impl WebClip {
         }
     }
 
+    /// The most pictures a clip asks for, and the most they may weigh in
+    /// all: a page chooses its pictures, and the vault is a Git repository.
+    const MOST_PICTURES: usize = 100;
+    const MOST_BYTES: usize = 100 * 1024 * 1024;
+
+    /// Whether a clip that asked for [asked] pictures, of [weight] bytes in
+    /// all, takes one more of [more] bytes; why not, when it does not.
+    fn room(asked: usize, weight: usize, more: usize) -> Result<(), String> {
+        if asked >= Self::MOST_PICTURES {
+            return Err(format!("a clip saves {} pictures at most", Self::MOST_PICTURES));
+        }
+        if weight + more > Self::MOST_BYTES {
+            return Err(format!("a clip saves {} MB of pictures at most", Self::MOST_BYTES / 1024 / 1024));
+        }
+        Ok(())
+    }
+
     /// The page [html], read from [url], as a new note in [folder] of the
     /// vault at [root], named [title] or the page's title: [save_clipping].
     pub fn save(
@@ -458,8 +475,11 @@ impl WebClip {
         let mut files = Vault::scan(root);
         let attachments = Vault::attachment_folder(root);
         let mut saved = HashMap::new();
-        for picture in Self::pictures(&clipping.markdown) {
-            let result = fetch(&picture).and_then(|(bytes, media)| {
+        let mut weight = 0;
+        for (at, picture) in Self::pictures(&clipping.markdown).into_iter().enumerate() {
+            let result = Self::room(at, weight, 0).and_then(|()| fetch(&picture)).and_then(|(bytes, media)| {
+                Self::room(at, weight, bytes.len())?;
+                weight += bytes.len();
                 let extension = Self::picture_extension(&picture, media.as_deref())
                     .ok_or_else(|| format!("not a picture ({})", media.unwrap_or_default()))?;
                 Self::create(root, &attachments, &name, &extension, &bytes, &mut files).map_err(|e| e.to_string())
@@ -512,6 +532,26 @@ mod tests {
 </article>
 <footer>© The Example Gazette</footer>
 </body></html>"#;
+
+    #[test]
+    fn a_clip_saves_so_many_pictures_and_no_more() {
+        let root = tempfile::tempdir().unwrap();
+        let pictures: String = (1..=101).map(|n| format!("<p>Picture <img src=\"/{n}.png\"></p>")).collect();
+        let html = format!("<html><body><article>{pictures}</article></body></html>");
+        let asked = std::cell::Cell::new(0);
+        let fetch = |_: &str| {
+            asked.set(asked.get() + 1);
+            Ok((vec![1], Some("image/png".to_string())))
+        };
+        let saved =
+            WebClip::save(root.path(), "https://x.example/p", &html, "", Some("P"), Day::new(2026, 10, 26).unwrap(), fetch).unwrap();
+        assert_eq!((asked.get(), saved.pictures.len(), saved.skipped.len()), (100, 100, 1));
+        assert_eq!(saved.skipped[0].0, "https://x.example/101.png");
+        assert!(fs::read_to_string(root.path().join(&saved.path)).unwrap().contains("![](https://x.example/101.png)"));
+        // By weight, to the byte.
+        assert!(WebClip::room(2, WebClip::MOST_BYTES - 5, 5).is_ok());
+        assert!(WebClip::room(2, WebClip::MOST_BYTES - 5, 6).is_err());
+    }
 
     #[test]
     fn an_article_is_the_text() {

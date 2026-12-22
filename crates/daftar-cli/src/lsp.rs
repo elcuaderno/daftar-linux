@@ -264,7 +264,7 @@ impl Server {
     fn reload(&mut self) {
         self.index = Vault::index(&self.root, None);
         self.lint = crate::lint::config(&self.root).unwrap_or_else(|error| {
-            eprintln!("daftar-cli lsp: {error}");
+            err!("daftar-cli lsp: {error}");
             LintConfig::all()
         });
     }

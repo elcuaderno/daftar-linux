@@ -139,13 +139,7 @@ fn is_daily(target: &str) -> bool {
 /// The text a new periodic note starts with: the Daily notes plugin's
 /// template, filled as the Templates plugin fills it, or nothing.
 fn first_text(root: &Path, title: &str, day: Day, clock: Clock) -> String {
-    let template = DailyNotes::read(root).template;
-    if template.is_empty() {
-        return String::new();
-    }
-    let file = if Vault::is_note(&template) { template } else { format!("{template}.md") };
-    let source = std::fs::read_to_string(root.join(file)).unwrap_or_default();
-    Templates::read(root).fill(&source, title, day, clock)
+    Templates::read(root).fill(&DailyNotes::read(root).template_text(root), title, day, clock)
 }
 
 /// [line] after the last filled line of heading [found]'s section, or right
@@ -296,6 +290,33 @@ mod tests {
         std::fs::write(root.path().join("Templates/Day.md"), "# {{title}}\n{{date:dddd}} {{time}} {{other}}\n## Inbox\n").unwrap();
         assert_eq!(QuickCapture::target_path(root.path(), "DAILY", day), "Journal/2026/10/2026-10-26.md");
         assert_eq!(first_text(root.path(), "2026-10-26", day, Clock::new(9, 5, 0)), "# 2026-10-26\nMonday 09:05 {{other}}\n## Inbox\n");
+    }
+
+    /// A template that leads outside the vault, by a link or by `..`, in
+    /// `.daftar.toml` or in Obsidian's file: none of its text is captured.
+    #[cfg(unix)]
+    #[test]
+    fn a_template_outside_the_vault_is_never_captured() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("vault");
+        std::fs::create_dir_all(root.join(".obsidian")).unwrap();
+        std::fs::write(base.path().join("key.md"), "secret").unwrap();
+        std::os::unix::fs::symlink("../key.md", root.join("t.md")).unwrap();
+        let day = Day::new(2026, 10, 26).unwrap();
+        for (file, text) in [
+            (".daftar.toml", "[daily]\ntemplate = \"t\"\n"),
+            (".daftar.toml", "[daily]\ntemplate = \"t.md\"\n"),
+            (".obsidian/daily-notes.json", r#"{"template":"t"}"#),
+            (".obsidian/daily-notes.json", r#"{"template":"../key"}"#),
+            (".obsidian/daily-notes.json", r#"{"folder":"../out","template":"../key.md"}"#),
+        ] {
+            let _ = std::fs::remove_file(root.join(".daftar.toml"));
+            std::fs::write(root.join(file), text).unwrap();
+            let path = QuickCapture::capture(&root, "daily", "", "- [ ] New", day, Clock::default()).unwrap();
+            assert_eq!(std::fs::read_to_string(root.join(&path)).unwrap(), "- [ ] New\n", "{text}");
+            std::fs::remove_file(root.join(&path)).unwrap();
+        }
+        assert!(!base.path().join("out").exists());
     }
 
     /// The robustness line: every line the note had stays, in order, and the

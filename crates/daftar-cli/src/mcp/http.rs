@@ -55,7 +55,7 @@ impl Listener {
         let root = server.root.clone();
         let reading = if server.read_only { " (read-only)" } else { "" };
         let at = self.address().map_or_else(|| options.address.to_string(), |address| address.to_string());
-        eprintln!("daftar-cli: serving {}{reading} on http://{at}/mcp", root.display());
+        err!("daftar-cli: serving {}{reading} on http://{at}/mcp", root.display());
         let server = Arc::new(Mutex::new(server));
         if let Some(every) = options.pull_every {
             let server = Arc::clone(&server);
@@ -90,7 +90,7 @@ fn pull(root: &Path, server: &Mutex<Server>, every: Duration) {
     let git = daftar_core::Git::new(root);
     loop {
         if let Err(failure) = git.pull() {
-            eprintln!("daftar-cli: the pull failed: {}", failure.to_string().trim());
+            err!("daftar-cli: the pull failed: {}", failure.to_string().trim());
         }
         let mut server = lock(server);
         if server.reopen() {
@@ -101,7 +101,7 @@ fn pull(root: &Path, server: &Mutex<Server>, every: Duration) {
             } else {
                 "the vault is served with every tool"
             };
-            eprintln!("daftar-cli: after the pull, {now}");
+            err!("daftar-cli: after the pull, {now}");
         }
         drop(server);
         thread::sleep(every);
@@ -122,7 +122,7 @@ fn respond(mut request: Request, token: Option<&str>, server: &Mutex<Server>) {
         _ => text(404, "not found: the MCP endpoint is /mcp\n"),
     };
     if let Err(error) = request.respond(response) {
-        eprintln!("daftar-cli: an answer to {path} was not sent: {error}");
+        err!("daftar-cli: an answer to {path} was not sent: {error}");
     }
 }
 
@@ -174,6 +174,12 @@ fn lets_in(token: Option<&str>, authorization: Option<&str>) -> bool {
     let Some(token) = token else { return true };
     let Some((scheme, given)) = authorization.and_then(|value| value.trim().split_once(' ')) else { return false };
     scheme.eq_ignore_ascii_case("bearer") && same(given.trim().as_bytes(), token.as_bytes())
+}
+
+/// Whether a header can carry [token] as it is: a letter outside ASCII, as
+/// the `…` of an example, a line's end or a space at an end never matches.
+pub fn can_be_sent(token: &str) -> bool {
+    token.trim() == token && token.bytes().all(|byte| byte == b' ' || byte.is_ascii_graphic())
 }
 
 /// [given] is [token], in a time that hangs on the token's length alone.
@@ -281,6 +287,14 @@ mod tests {
         assert_eq!(post(r#"{"jsonrpc":"2.0","id":9,"result":{}}"#).0, 202);
         assert_eq!(post("[]").0, 400);
         assert_eq!(post("not json").0, 400);
+    }
+
+    #[test]
+    fn a_token_no_header_can_carry_is_known() {
+        for (token, sent) in [("s3cret", true), ("a b+/=", true), ("…", false), ("s3cret\n", false), (" s3cret", false), ("a\tb", false)]
+        {
+            assert_eq!(can_be_sent(token), sent, "{token:?}");
+        }
     }
 
     #[test]

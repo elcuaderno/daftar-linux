@@ -455,9 +455,9 @@ impl Inspector {
         }
         self.content.append(&title("Outgoing links", links.len()));
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
-        for (target, found, embed) in links {
+        for (target, found, embed) in &links {
             let row = gtk::Box::builder().spacing(8).margin_top(6).margin_bottom(6).margin_start(8).margin_end(8).build();
-            let icon = match (&found, embed) {
+            let icon = match (found, embed) {
                 (None, _) => "list-add-symbolic",
                 (Some(_), true) => "image-x-generic-symbolic",
                 (Some(_), false) => "go-next-symbolic",
@@ -468,12 +468,7 @@ impl Inspector {
             row.append(&label);
             let item = gtk::ListBoxRow::builder().child(&row).build();
             if let Some(found) = found {
-                item.set_activatable(true);
-                item.set_tooltip_text(Some(&found));
-                let (this, found) = (self.clone(), found);
-                let click = gtk::GestureClick::new();
-                click.connect_released(move |_, _, _, _| (this.open)(&found, 0));
-                item.add_controller(click);
+                item.set_tooltip_text(Some(found));
             } else {
                 item.set_activatable(false);
                 item.set_tooltip_text(Some("Not in the vault yet"));
@@ -481,6 +476,13 @@ impl Inspector {
             }
             list.append(&item);
         }
+        // A click, or Enter on the row with the focus.
+        let this = self.clone();
+        list.connect_row_activated(move |_, row| {
+            if let Some((_, Some(found), _)) = links.get(row.index() as usize) {
+                (this.open)(found, 0);
+            }
+        });
         self.content.append(&list);
     }
 
@@ -493,22 +495,19 @@ impl Inspector {
         if !places.is_empty() {
             self.content.append(&title("Places in this note", places.len()));
             let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
-            for place in places {
+            for place in &places {
                 let row = gtk::Box::builder().spacing(8).margin_top(6).margin_bottom(6).margin_start(8).margin_end(8).build();
                 row.append(&gtk::Image::from_icon_name("mark-location-symbolic"));
-                row.append(&gtk::Label::builder().label(&place).xalign(0.0).wrap(true).hexpand(true).build());
+                row.append(&gtk::Label::builder().label(place).xalign(0.0).wrap(true).hexpand(true).build());
                 let item = gtk::ListBoxRow::builder().child(&row).tooltip_text("Show on a map").build();
-                let click = gtk::GestureClick::new();
-                let widget = self.widget.clone();
-                click.connect_released(move |_, _, _, _| {
-                    if let Some(url) = crate::reader::detected_url("address", &place) {
-                        let window = widget.root().and_downcast::<gtk::Window>();
-                        gtk::UriLauncher::new(&url).launch(window.as_ref(), gio::Cancellable::NONE, |_| {});
-                    }
-                });
-                item.add_controller(click);
                 list.append(&item);
             }
+            list.connect_row_activated(move |list, row| {
+                if let Some(url) = places.get(row.index() as usize).and_then(|place| crate::reader::detected_url("address", place)) {
+                    let window = list.root().and_downcast::<gtk::Window>();
+                    gtk::UriLauncher::new(&url).launch(window.as_ref(), gio::Cancellable::NONE, |_| {});
+                }
+            });
             self.content.append(&list);
         }
         if !note.parsed.tags.is_empty() {

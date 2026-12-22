@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
 
 use super::Window;
 use crate::vault_change;
@@ -45,6 +45,52 @@ impl Window {
         if self.store.borrow().as_ref().is_some_and(|store| same_folder(&store.root, &root)) {
             return;
         }
+        let (this, loading) = (self.clone(), self.loading.get());
+        let vaults = self.settings.borrow().vaults(&glib::home_dir());
+        glib::spawn_future_local(async move {
+            let folder = root.clone();
+            let Ok(asks) = gio::spawn_blocking(move || vault_change::asks_about(&folder, &vaults)).await else { return };
+            // Another vault was opened while this folder was read: that one stays.
+            if this.loading.get() != loading {
+                return;
+            }
+            if asks.is_empty() {
+                this.change_vault(root);
+            } else {
+                this.ask_trust(root, &asks);
+            }
+        });
+    }
+
+    /// The folder at [root] is new here and its git config or hooks, the
+    /// [found] ones, can run a program: the person says whether they trust
+    /// it before git runs there. Cancel keeps the vault as it is.
+    fn ask_trust(&self, root: PathBuf, found: &[String]) {
+        let name = root.file_name().map_or_else(|| root.to_string_lossy(), |name| name.to_string_lossy());
+        let alert = adw::AlertDialog::new(Some(&format!("Trust “{name}”?")), Some(&vault_change::trust_question(found)));
+        alert.add_responses(&[("cancel", "Cancel"), ("trust", "Trust and Open")]);
+        alert.set_response_appearance("trust", adw::ResponseAppearance::Destructive);
+        alert.set_default_response(Some("cancel"));
+        alert.set_close_response("cancel");
+        let this = self.clone();
+        alert.connect_response(Some("trust"), move |_, _| {
+            let (this, root) = (this.clone(), root.clone());
+            glib::spawn_future_local(async move {
+                let folder = root.clone();
+                match gio::spawn_blocking(move || daftar_core::git_trust::trust(&folder)).await {
+                    Ok(Ok(())) => this.change_vault(root),
+                    Ok(Err(why)) => {
+                        this.toasts.add_toast(crate::toast(&format!("The answer was not kept, so the vault stays as it is: {why}.")));
+                    }
+                    Err(_) => {}
+                }
+            });
+        });
+        alert.present(Some(&self.window));
+    }
+
+    /// The rest of `switch_vault`, once git may run at [root].
+    fn change_vault(&self, root: PathBuf) {
         let all = windows();
         // The editors save first: one that cannot keeps its text, and the vault stays.
         for window in &all {
@@ -58,7 +104,7 @@ impl Window {
         if all.iter().any(|window| window.git.is_syncing()) {
             self.toasts.add_toast(crate::toast("The sync finishes first; then the vault changes."));
             let this = self.clone();
-            glib::timeout_add_local_once(Duration::from_millis(300), move || this.switch_vault(root));
+            glib::timeout_add_local_once(Duration::from_millis(300), move || this.change_vault(root));
             return;
         }
         for window in &all {

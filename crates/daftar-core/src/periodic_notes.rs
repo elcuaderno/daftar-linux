@@ -12,6 +12,8 @@ use regex::Regex;
 
 use crate::day::Day;
 use crate::text::trim;
+use crate::vault::Vault;
+use crate::vault_edits::VaultEdits;
 
 /// A moment of the day, for the time tokens of a template.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -222,11 +224,31 @@ impl DailyNotes {
     }
 
     /// The settings of the vault at [root]: `[daily]` in its `.daftar.toml`
-    /// when it sets any of the three, else `.obsidian/daily-notes.json`.
+    /// when it sets any of the three, else `.obsidian/daily-notes.json`,
+    /// whose folder and template are left out by the same rule when they
+    /// lead outside the vault.
     pub fn read(root: &Path) -> DailyNotes {
         Self::from_settings(&crate::OwnSettings::read(root)).unwrap_or_else(|| {
-            std::fs::read_to_string(root.join(".obsidian/daily-notes.json")).map_or_default(|t| DailyNotes::from_json(&t))
+            let mut read = std::fs::read_to_string(root.join(".obsidian/daily-notes.json")).map_or_default(|t| DailyNotes::from_json(&t));
+            if !crate::settings::in_vault(&read.folder, Some(root)) {
+                read.folder.clear();
+            }
+            if !crate::settings::note_in_vault(&read.template, Some(root)) {
+                read.template.clear();
+            }
+            read
         })
+    }
+
+    /// The template's text in the vault at [root]: empty with no template,
+    /// or with one that is not there or leads outside the vault.
+    pub fn template_text(&self, root: &Path) -> String {
+        let template = &self.template;
+        if template.is_empty() {
+            return String::new();
+        }
+        let file = if Vault::is_note(template) { template.clone() } else { format!("{template}.md") };
+        VaultEdits::text_within(root, &file).unwrap_or_default()
     }
 
     /// `daily.format`, `daily.folder` and `daily.template` of [own]; None

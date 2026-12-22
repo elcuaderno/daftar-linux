@@ -36,6 +36,8 @@ vaults = ["~/org", "~/notes-bundle"]
 
 Changing to a vault of the list, or opening a new one, is one path:
 
+**A folder that is not in the list is asked about first** when its own git config or hooks could run a program ([whether git may run in a vault](git-trust.md)): the question names them, and Cancel keeps the vault as it is and `config.toml` as it was. On Linux a vault of the list was opened here before, so a change to it asks nothing.
+
 1. **The editors save first.** When a save fails, or the person keeps an editor open on a question, the change does not happen and the vault stays.
 2. **A sync that is running finishes first**; the change waits for it, with a notice that it does. No sync is started by a change, but the new vault's pull at launch runs when `git.pull_on_launch` is on, as at a start.
 3. **The tabs of the vault being left are kept**, and the tabs the new vault had are opened again, each with its reading place. A vault opened for the first time shows the home page. With more than one window, every window changes: the window the person is in keeps its tabs for the vault being left and opens the new vault's, and the others show the home page in one tab.

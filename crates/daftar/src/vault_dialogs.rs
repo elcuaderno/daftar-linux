@@ -201,6 +201,7 @@ pub fn replace_in_vault(parent: &impl IsA<gtk::Widget>, store: Rc<VaultStore>, f
                         glib::markup_escape_text(&found.suffix),
                     );
                     let label = gtk::Label::builder().use_markup(true).label(&markup).xalign(0.0).wrap(true).hexpand(true).build();
+                    check.update_relation(&[gtk::accessible::Relation::LabelledBy(&[label.upcast_ref()])]);
                     let line = gtk::Box::builder().spacing(8).margin_start(12).margin_end(12).margin_top(2).margin_bottom(2).build();
                     line.append(&check);
                     line.append(&label);

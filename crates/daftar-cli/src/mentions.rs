@@ -204,7 +204,7 @@ pub fn fix(root: &Path, found: &[Found], dry_run: bool, print: &mut impl FnMut(S
         };
         let edit = if dry_run { VaultEdits::look(path, root, linked) } else { VaultEdits::apply(path, root, linked) };
         if let Err(error) = edit {
-            eprintln!("daftar-cli: {path}: {error}");
+            err!("daftar-cli: {path}: {error}");
             refused.push(path.to_string());
             continue;
         }

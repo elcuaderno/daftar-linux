@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>me.parham1995.notes</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>Daftar</name>
+  <summary>Read and write an Obsidian vault kept in Git</summary>
+  <description>
+    <p>
+      Daftar opens a folder of Markdown notes that lives in a Git repository. It reads Obsidian's syntax, and it keeps the notes in step with the repository.
+    </p>
+    <ul>
+      <li>A reader for wikilinks, embeds, callouts, math and diagrams, and an editor beside it</li>
+      <li>Tasks from every note: Today, Upcoming, a board and epics</li>
+      <li>Search, backlinks and a graph of the notes</li>
+      <li>Commit, pull and push, with each conflict shown side by side</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">me.parham1995.notes.desktop</launchable>
+  <icon type="stock">me.parham1995.notes</icon>
+  <developer id="me.parham1995">
+    <name>Parham Alvani</name>
+  </developer>
+  <url type="homepage">https://elcuaderno.github.io</url>
+  <url type="vcs-browser">https://github.com/elcuaderno/daftar-linux</url>
+  <url type="bugtracker">https://github.com/elcuaderno/daftar-linux/issues</url>
+  <provides>
+    <binary>daftar</binary>
+    <mediatype>text/markdown</mediatype>
+    <mediatype>x-scheme-handler/daftar</mediatype>
+  </provides>
+  <content_rating type="oars-1.1" />
+</component>

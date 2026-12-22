@@ -124,7 +124,7 @@ pub fn run(
                 Ok(true) => fixed += 1,
                 Ok(false) => {}
                 // Only findings go to stdout as JSON.
-                Err(failure) if mode == report::Mode::Json => eprintln!("daftar-cli: {path}: not fixed: {failure}"),
+                Err(failure) if mode == report::Mode::Json => err!("daftar-cli: {path}: not fixed: {failure}"),
                 Err(failure) => print(format!("{path}: not fixed: {failure}")),
             }
         }

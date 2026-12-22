@@ -134,6 +134,8 @@ enum Rule {
     /// A path in the vault, or empty for none: relative, with no `..`,
     /// and not a link out.
     InVault,
+    /// A note in the vault, as `InVault`, named with or without `.md`.
+    Note,
     /// `HH:MM-HH:MM`, the start before the end.
     Span,
     /// One character: a task status's symbol.
@@ -179,7 +181,7 @@ const ALLOWED: &[(&str, Rule)] = &[
     ("export.contents", Rule::Bool),
     ("export.landscape", Rule::Bool),
     ("scratchpad.folder", Rule::InVault),
-    ("scratchpad.note", Rule::InVault),
+    ("scratchpad.note", Rule::Note),
     ("capture.hotkey", Rule::Text),
     ("capture.target", Rule::Target),
     ("capture.heading", Rule::Text),
@@ -190,7 +192,7 @@ const ALLOWED: &[(&str, Rule)] = &[
     ("files.ignore", Rule::List),
     ("daily.format", Rule::Text),
     ("daily.folder", Rule::InVault),
-    ("daily.template", Rule::InVault),
+    ("daily.template", Rule::Note),
     ("templates.folder", Rule::InVault),
     ("templates.date_format", Rule::Text),
     ("templates.time_format", Rule::Text),
@@ -249,7 +251,7 @@ fn named_rule(key: &str) -> Option<Rule> {
         return match name {
             "direction" => Some(Rule::Choice(&["rtl", "ltr", "auto"])),
             "folded" => Some(Rule::Bool),
-            "template" => Some(Rule::InVault),
+            "template" => Some(Rule::Note),
             _ => None,
         };
     }
@@ -270,7 +272,7 @@ fn named_rule(key: &str) -> Option<Rule> {
     }
     let name = crate::notification_rules::id_of(key).and_then(|_| key.rsplit_once('.')).map(|(_, name)| name)?;
     match name {
-        "note" => Some(Rule::InVault),
+        "note" => Some(Rule::Note),
         "at" => Some(Rule::Time),
         "heading" => Some(Rule::Name),
         // Lists the rule judges itself: an empty `days`, or a word that is no day, makes it no rule.
@@ -449,6 +451,18 @@ impl Settings {
         self.from_vault.iter().any(|k| k == key)
     }
 
+    /// The keys of `.daftar.toml` that name a path outside the vault, as
+    /// written: each is as not set, and `Git::doctor` says so.
+    pub fn outside(&self) -> Vec<String> {
+        let leaves = |written: &str, value: Option<&Value>| {
+            let key = Platform::of(written).map_or(written, |(_, key)| key);
+            matches!(rule_of(key), Some(Rule::InVault | Rule::Note | Rule::Target))
+                && matches!(value, Some(Value::String(path)) if !path.trim().is_empty())
+                && !matches!(verdict(key, value, self.root.as_deref()), Verdict::Used)
+        };
+        ConfigFile::new(&self.vault).keys().into_iter().filter(|(key, value)| leaves(key, value.as_ref())).map(|(key, _)| key).collect()
+    }
+
     /// The keys of `.daftar.toml` the vault may not set, as it wrote them.
     pub fn refused(&self) -> Vec<&str> {
         self.refused.iter().map(|(key, _)| key.as_str()).collect()
@@ -616,10 +630,14 @@ impl Follows {
     }
 }
 
+/// What a vault may say for [key], when it may say anything.
+fn rule_of(key: &str) -> Option<Rule> {
+    named_rule(key).or_else(|| ALLOWED.iter().find(|(allowed, _)| *allowed == key).map(|(_, rule)| *rule))
+}
+
 fn verdict(key: &str, value: Option<&Value>, root: Option<&Path>) -> Verdict {
     let section = crate::config::last_dot(key).map_or("", |at| &key[..at]);
-    let found = named_rule(key).or_else(|| ALLOWED.iter().find(|(allowed, _)| *allowed == key).map(|(_, rule)| *rule));
-    let Some(rule) = found else {
+    let Some(rule) = rule_of(key) else {
         let refused =
             if section.is_empty() { TOP.contains(&key) } else { SECTIONS.contains(&section) && !OPEN_SECTIONS.contains(&section) };
         return if refused { Verdict::Refused } else { Verdict::Skipped };
@@ -637,7 +655,8 @@ fn verdict(key: &str, value: Option<&Value>, root: Option<&Path>) -> Verdict {
         (Rule::List, Some(Value::Strings(list))) => list.iter().all(|item| one_line(item)),
         (Rule::Time, Some(Value::String(time))) => is_time(time),
         (Rule::InVault, Some(Value::String(path))) => in_vault(path, root),
-        (Rule::Target, Some(Value::String(path))) => path == "daily" || (!path.trim().is_empty() && in_vault(path, root)),
+        (Rule::Note, Some(Value::String(path))) => note_in_vault(path, root),
+        (Rule::Target, Some(Value::String(path))) => path == "daily" || (!path.trim().is_empty() && note_in_vault(path, root)),
         (Rule::Span, Some(Value::String(span))) => working_day(span).is_some(),
         (Rule::Char, Some(Value::String(text))) => text.chars().count() == 1 && one_line(text),
         _ => false,
@@ -671,7 +690,7 @@ pub(crate) fn is_time(text: &str) -> bool {
 
 /// A path the vault may name: relative, with no `..`, and, in the vault at
 /// [root], not a link that leaves it once resolved. Empty is none.
-fn in_vault(path: &str, root: Option<&Path>) -> bool {
+pub(crate) fn in_vault(path: &str, root: Option<&Path>) -> bool {
     let path = path.trim();
     if path.is_empty() {
         return true;
@@ -680,6 +699,13 @@ fn in_vault(path: &str, root: Option<&Path>) -> bool {
         return false;
     }
     root.is_none_or(|root| VaultEdits::within(root, path).is_some())
+}
+
+/// `in_vault` for a note's path, which may leave `.md` out: the file read
+/// is the one with it, so that one is checked too.
+pub(crate) fn note_in_vault(path: &str, root: Option<&Path>) -> bool {
+    let path = path.trim();
+    in_vault(path, root) && (path.is_empty() || crate::Vault::is_note(path) || in_vault(&format!("{path}.md"), root))
 }
 
 #[cfg(test)]

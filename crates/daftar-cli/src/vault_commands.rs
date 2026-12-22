@@ -34,7 +34,7 @@ pub fn rename_tag(root: &Path, index: &VaultIndex, old: &str, new: &str, dry_run
         match outcome {
             Ok(true) => changed.push(path.clone()),
             Ok(false) => {}
-            Err(error) => eprintln!("daftar-cli: {path}: {error}"),
+            Err(error) => err!("daftar-cli: {path}: {error}"),
         }
     }
     changed.sort();
@@ -72,7 +72,7 @@ pub fn replace(
                 VaultReplace::replace(now, &pattern, &matches, &chosen).map_err(|_| daftar_core::Failure::TextMoved)
             });
             if let Err(error) = written {
-                eprintln!("daftar-cli: {path}: {error}");
+                err!("daftar-cli: {path}: {error}");
             }
         }
     }
@@ -155,15 +155,8 @@ pub fn daily(root: &Path, files: &BTreeSet<String>, day: Day, create: bool, cloc
         return Ok(path);
     }
     VaultEdits::writable(root).map_err(|e| e.to_string())?;
-    let template = &periodic.config.template;
-    let source = if template.is_empty() {
-        String::new()
-    } else {
-        let file = if Vault::is_note(template) { template.clone() } else { format!("{template}.md") };
-        fs::read_to_string(root.join(&file)).unwrap_or_default()
-    };
-    let text = Templates::read(root).fill(&source, &Vault::title(&path), day, clock);
-    let file = root.join(&path);
+    let file = VaultEdits::within(root, &path).ok_or_else(|| format!("{path} is outside the vault."))?;
+    let text = Templates::read(root).fill(&periodic.config.template_text(root), &Vault::title(&path), day, clock);
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{path}: {e}"))?;
     }
@@ -261,5 +254,29 @@ mod tests {
         fs::write(root.path().join(&path), "mine").unwrap();
         assert!(daily(root.path(), &index.files, day, true, Clock::default()).is_err());
         assert_eq!(read(&root, &path), "mine");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_daily_note_never_leaves_the_vault() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("vault");
+        fs::create_dir_all(root.join(".obsidian")).unwrap();
+        fs::write(base.path().join("key.md"), "secret").unwrap();
+        std::os::unix::fs::symlink("../key.md", root.join("t.md")).unwrap();
+        let day = Day::new(2026, 10, 26).unwrap();
+        let make = |settings: &str| {
+            fs::write(root.join(".obsidian/daily-notes.json"), settings).unwrap();
+            daily(&root, &BTreeSet::new(), day, true, Clock::default())
+        };
+        // Neither a template by a link nor one by its path gives its text.
+        for (folder, template) in [("A", "t"), ("B", "../key")] {
+            let path = make(&format!(r#"{{"folder":"{folder}","template":"{template}"}}"#)).unwrap();
+            assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "");
+        }
+        // A folder outside is none; a format that climbs out makes nothing.
+        assert_eq!(make(r#"{"folder":"../out"}"#).unwrap(), "2026-10-26.md");
+        assert!(make(r#"{"format":"[../out/]YYYY"}"#).is_err());
+        assert!(!base.path().join("out").exists());
     }
 }

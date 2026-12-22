@@ -7,13 +7,16 @@ Shared by `daftar-cli` (`daftar-linux`) and every app that runs it or starts its
 ## 1. The command
 
 ```bash
-DAFTAR_MCP_TOKEN=… daftar-cli mcp --vault /vault --http 0.0.0.0:8080 --pull-every 300
+export DAFTAR_MCP_TOKEN=<your-token>
+daftar-cli mcp --vault /vault --http 0.0.0.0:8080 --pull-every 300
 ```
+
+Replace `<your-token>` with a long random value, such as the output of `openssl rand -hex 32`. The port is plain HTTP: for agents on other computers, put a reverse proxy with TLS or a VPN in front of it.
 
 | Flag | What it does |
 | --- | --- |
 | `--http <addr:port>` | Serves over HTTP there instead of stdin and stdout. Without it, nothing changes. |
-| `--token-env <NAME>` | The environment variable that holds the bearer token; `DAFTAR_MCP_TOKEN` by default. An empty or blank value is no token. |
+| `--token-env <NAME>` | The environment variable that holds the bearer token; `DAFTAR_MCP_TOKEN` by default. An empty or blank value is no token, and one a header cannot carry (a letter outside ASCII, a space or a line's end at its end) is refused. |
 | `--no-token` | Serves an address that is not loopback with no token, for a server behind something else that checks who asks. Refused when the variable holds a token. |
 | `--pull-every <seconds>` | Pulls the vault with `Git::pull` (a read-only clone: `--ff-only`) at once and then every this many seconds; a failure goes to stderr and the next pull is tried. Refused in a folder that is no git repository. |
 | `--read-only` | As on stdin: the writing tools are left out. |
@@ -47,6 +50,13 @@ The door is the stdio server's ([read-only vault](read-only-vault.md), section 5
 ## 4. The container image
 
 `ghcr.io/elcuaderno/daftar-cli`, tagged with the version and `latest`, for `linux/amd64`, published by each release's CI (`packaging/docker/Dockerfile`): `daftar-cli` built from the source on Debian, with `git`, `openssh-client`, `ca-certificates`, `tini` as PID 1, GitHub's host keys in `/etc/ssh/ssh_known_hosts` and `safe.directory = *`, as a mounted clone is often another user's. `DAFTAR_VAULT=/vault`; the entry point is `daftar-cli`, and the command `mcp --http 0.0.0.0:8080 --read-only`, which refuses to start without `DAFTAR_MCP_TOKEN`. The clone's deploy key is its `core.sshCommand` (`ssh -i /run/secrets/… -o IdentitiesOnly=yes`), or `GIT_SSH_COMMAND`.
+
+It runs as the user `daftar`, uid and gid 10001, not as root. Reading needs only a clone that every user can read. `--pull-every` also writes the clone and reads the key, so one of these holds:
+
+- **The clone and the key belong to 10001**: `chown -R 10001:10001 <clone> <key>`, the key with mode `0400`.
+- **The container runs as their owner**: `--user "$(id -u):$(id -g)"`. A pull over SSH then also needs that uid in the container's `/etc/passwd`, as `ssh` refuses a uid with no entry: `-v /etc/passwd:/etc/passwd:ro` on a Linux host. A pull over HTTPS and a server that does not pull need no entry.
+
+The server needs no more of the system, so it also runs with `--read-only --tmpfs /tmp --cap-drop=ALL --security-opt=no-new-privileges`. An image before this rule ran as root: a clone or a key that only root can read is given to 10001, or the container is run with `--user 0:0` as before.
 
 ## 5. Tests
 

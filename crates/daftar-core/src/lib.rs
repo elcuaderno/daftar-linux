@@ -30,6 +30,7 @@ pub mod folder_overview;
 pub mod folder_rules;
 pub mod fuzzy;
 pub mod git;
+pub mod git_trust;
 pub mod home;
 pub mod html_markdown;
 pub mod icalendar;

@@ -7,9 +7,9 @@ default:
 web:
     cd web && ([ -d node_modules ] || npm ci) && node build.mjs
 
-# The Rust tests and the renderer's tests.
+# The Rust tests and the renderer's tests. WebKitGTK 6 is only for Linux, so a Mac leaves out the app crate.
 test: web
-    cargo test --workspace
+    cargo test --workspace {{ if os() == "macos" { "--exclude daftar" } else { "" } }}
     cd web && node --test test/*.test.mjs
 
 # Formatting and clippy, as CI runs them. WebKitGTK 6 is only for Linux, so a Mac leaves out the app crate.
@@ -38,12 +38,14 @@ install-cli:
     cargo build --release -p daftar-cli
     install -Dm755 target/release/daftar-cli ~/.local/bin/daftar-cli
 
-# Installs for this user: the binaries, the desktop entry and the icon.
+# Installs for this user: the binaries, the desktop entry, its metainfo and the icon. The desktop's list of what opens a file or a link is made again, so `daftar:` links work at once.
 install: app
     install -Dm755 target/release/daftar ~/.local/bin/daftar
     install -Dm755 target/release/daftar-cli ~/.local/bin/daftar-cli
     install -Dm644 data/me.parham1995.notes.desktop ~/.local/share/applications/me.parham1995.notes.desktop
     install -Dm644 data/me.parham1995.notes.png ~/.local/share/icons/hicolor/256x256/apps/me.parham1995.notes.png
+    install -Dm644 data/me.parham1995.notes.metainfo.xml ~/.local/share/metainfo/me.parham1995.notes.metainfo.xml
+    ! command -v update-desktop-database >/dev/null || update-desktop-database ~/.local/share/applications
 
 # Cuts a release: `just release 0.2.0` sets the version everywhere, commits, tags and pushes. The tag's CI publishes the binaries, then starts the tap's bump and moves the AUR packages to them.
 release version:

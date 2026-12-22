@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use rayon::prelude::*;
@@ -238,6 +238,16 @@ fn relative(root: &Path, entry: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| slugs::normalize(&parts.join("/")))
 }
 
+/// Whether [path] is a symbolic link in the vault at [root], or is in a
+/// folder that is one.
+fn is_linked(root: &Path, path: &str) -> bool {
+    let mut at = root.to_path_buf();
+    path.split('/').any(|part| {
+        at.push(part);
+        at.is_symlink()
+    })
+}
+
 /// A walk of [root] that never enters hidden or skipped folders.
 fn walk(root: &Path) -> impl Iterator<Item = walkdir::DirEntry> {
     WalkDir::new(root)
@@ -273,7 +283,8 @@ impl Vault {
     /// A file a link may hand to the app the system gives it to: a document,
     /// a picture, a sound, a film or an archive, which the system opens in a
     /// viewer. Anything else (a script, a `.desktop` file, a program) could
-    /// run, so a click only shows it in its folder.
+    /// run, so a click only shows it in its folder. This judges a name alone:
+    /// a link's name may hide a script, so what is opened is `outside_file`.
     pub fn opens_outside(path: &str) -> bool {
         const DOCUMENTS: [&str; 52] = [
             "pdf", "epub", "djvu", "txt", "csv", "tsv", "rtf", "doc", "docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "key",
@@ -283,6 +294,15 @@ impl Vault {
         ];
         let name = path.rsplit('/').next().unwrap_or(path);
         name.rsplit_once('.').is_some_and(|(stem, extension)| !stem.is_empty() && DOCUMENTS.contains(&extension.to_lowercase().as_str()))
+    }
+
+    /// The file a click on [path] may hand to the system, every link
+    /// resolved: a regular file in the vault at [root] whose own name opens
+    /// outside, as [path]'s does. None for the rest (`doc.pdf`, a link to
+    /// `run.sh`), which a click only shows in its folder.
+    pub fn outside_file(root: &Path, path: &str) -> Option<PathBuf> {
+        let file = crate::VaultEdits::within(root, path)?;
+        (Self::opens_outside(path) && Self::opens_outside(file.file_name()?.to_str()?) && file.is_file()).then_some(file)
     }
 
     /// Whether a vault path is one the app reads at all.
@@ -354,10 +374,11 @@ impl Vault {
             }
         };
         for path in changed.iter().filter(|p| Self::counts(p)) {
-            let metadata = fs::metadata(root.join(path));
+            // A link is no file of the index, as `scan` follows none.
+            let metadata = fs::metadata(root.join(path)).ok().filter(|_| !is_linked(root, path));
             let base = format!("{}/", path.trim_end_matches('/'));
             match metadata {
-                Ok(m) if m.is_dir() => {
+                Some(m) if m.is_dir() => {
                     folders = true;
                     // A folder that came or went: its files are found again.
                     let now: BTreeSet<String> = Self::scan(root).into_iter().filter(|p| p.starts_with(&base)).collect();
@@ -372,13 +393,13 @@ impl Vault {
                         index.files.insert(added);
                     }
                 }
-                Ok(_) => {
+                Some(_) => {
                     index.files.insert(path.clone());
                     if Self::is_note(path) {
                         reread.push(path.clone());
                     }
                 }
-                Err(_) => {
+                None => {
                     folders = true;
                     let gone: Vec<String> = index.files.iter().filter(|p| *p == path || p.starts_with(&base)).cloned().collect();
                     for gone in gone {
@@ -680,8 +701,9 @@ impl ExcludedFiles {
 impl Vault {
     /// Where a new picture goes: the vault's attachment folder,
     /// `files.attachments` in its `.daftar.toml`, else `attachmentFolderPath`
-    /// in Obsidian's `.obsidian/app.json`; the vault's root without one, or
-    /// with one beside the note (`./`), as the app pastes.
+    /// in Obsidian's `.obsidian/app.json`; the vault's root without one, with
+    /// one beside the note (`./`), as the app pastes, or with one that leads
+    /// outside the vault.
     pub fn attachment_folder(root: &Path) -> String {
         let folder = crate::OwnSettings::read(root).string("files.attachments").unwrap_or_else(|| {
             fs::read_to_string(root.join(".obsidian/app.json"))
@@ -691,7 +713,12 @@ impl Vault {
                 .unwrap_or_default()
         });
         let folder = folder.trim();
-        if folder.is_empty() || folder == "/" || folder.starts_with("./") { String::new() } else { folder.trim_matches('/').to_string() }
+        if folder == "/" || folder.starts_with("./") {
+            return String::new();
+        }
+        let folder = folder.trim_matches('/');
+        // Obsidian's file is the vault's too: the same rule as `.daftar.toml`.
+        if crate::settings::in_vault(folder, Some(root)) { folder.to_string() } else { String::new() }
     }
 }
 
@@ -706,6 +733,51 @@ mod tests {
         }
         for path in ["tools/x.sh", "x.desktop", "run.AppImage", "a.command", "Makefile", ".pdf", "x.py", "x.exe", "x.jar"] {
             assert!(!Vault::opens_outside(path), "{path}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_opens_outside_by_the_file_it_goes_to() {
+        use std::os::unix::fs::symlink;
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("vault");
+        fs::create_dir_all(root.join("folder.pdf")).unwrap();
+        for file in ["run.sh", "b.pdf"] {
+            fs::write(root.join(file), "x").unwrap();
+        }
+        fs::write(base.path().join("out.pdf"), "x").unwrap();
+        for (target, link) in [("run.sh", "doc.pdf"), ("b.pdf", "a.pdf"), ("b.pdf", "a.sh"), ("../out.pdf", "out.pdf")] {
+            symlink(target, root.join(link)).unwrap();
+        }
+        let real = Some(root.canonicalize().unwrap().join("b.pdf"));
+        assert_eq!(Vault::outside_file(&root, "b.pdf"), real);
+        assert_eq!(Vault::outside_file(&root, "a.pdf"), real);
+        for path in ["doc.pdf", "a.sh", "out.pdf", "folder.pdf", "missing.pdf", "run.sh", "../out.pdf"] {
+            assert_eq!(Vault::outside_file(&root, path), None, "{path}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_update_leaves_links_out_as_the_scan_does() {
+        let root = make_vault();
+        let index = Vault::index(root.path(), None);
+        fs::create_dir_all(root.path().join("Real")).unwrap();
+        fs::write(root.path().join("Real/a.pdf"), "x").unwrap();
+        std::os::unix::fs::symlink("Real/a.pdf", root.path().join("link.pdf")).unwrap();
+        std::os::unix::fs::symlink("Real", root.path().join("Linked")).unwrap();
+        let updated = Vault::update(&index, &set(&["Real/a.pdf", "link.pdf", "Linked", "Linked/a.pdf"]), root.path(), None);
+        assert!(updated.files.contains("Real/a.pdf") && !updated.files.contains("link.pdf"));
+        assert_eq!(updated.files, Vault::scan(root.path()));
+    }
+
+    #[test]
+    fn an_attachment_folder_outside_the_vault_is_none() {
+        let root = make_vault();
+        for (folder, wanted) in [("uploads/", "uploads"), ("/Media/", "Media"), ("../out", ""), ("a/../../out", ""), ("~/out", "")] {
+            fs::write(root.path().join(".obsidian/app.json"), format!(r#"{{"attachmentFolderPath":"{folder}"}}"#)).unwrap();
+            assert_eq!(Vault::attachment_folder(root.path()), wanted, "{folder}");
         }
     }
 

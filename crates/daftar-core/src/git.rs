@@ -912,6 +912,13 @@ impl Git {
                 &format!("{key} in .daftar.toml is not the vault's to set: it is ignored"),
             ));
         }
+        for key in settings.outside() {
+            found.push(Diagnosis::warning(
+                "vault-path-outside",
+                &format!("{key} in .daftar.toml names a path outside the vault: it is ignored"),
+            ));
+        }
+        found.extend(self.diagnose_hooks(&ConfigFile::new(computer)));
         for line in crate::notification_rules::DigestFilter::of(settings.file()).not_understood() {
             found.push(Diagnosis::warning(
                 "digest-filter-not-understood",
@@ -919,6 +926,26 @@ impl Git {
             ));
         }
         Ok(found)
+    }
+
+    /// Whether git runs its hooks from a folder the repository tracks
+    /// (`core.hooksPath` at `.githooks`): the person's own choice, said once
+    /// as `info`. Only the [computer]'s `config.toml` can silence it, since
+    /// a vault that could would silence it for the ones it warns of.
+    fn diagnose_hooks(&self, computer: &ConfigFile) -> Option<Diagnosis> {
+        if computer.bool("git.tracked_hooks_note") == Some(false) {
+            return None;
+        }
+        let folder = self.ask(&["rev-parse", "--git-path", "hooks"])?;
+        // A folder outside the work tree makes `ls-files` fail, and `.git/hooks` lists nothing.
+        self.ask(&["ls-files", "--", &folder]).filter(|tracked| !tracked.is_empty())?;
+        Some(Diagnosis::info(
+            "hooks-tracked",
+            &format!(
+                "git runs the hooks in {folder}, which the repository tracks, so whoever can push to it can run a program here at a pull; \
+                 `tracked_hooks_note = false` under [git] in config.toml says you know"
+            ),
+        ))
     }
 
     /// This machine's name, for the message.
@@ -1551,6 +1578,46 @@ mod tests {
         // A clone that is not read-only is never touched by the agents key.
         two.set_read_only(false).unwrap();
         assert_eq!(codes(&two), ["changed", "vault-config-refused"]);
+    }
+
+    #[test]
+    fn the_doctor_says_the_hooks_folder_is_tracked_and_only_the_computer_silences_it() {
+        let (_base, vault) = repository();
+        let codes = |computer: &str| {
+            let git = Git::new(&vault.root).with_computer(computer);
+            git.doctor(u64::MAX).unwrap().iter().filter(|d| d.code == "hooks-tracked").map(|d| d.level).collect::<Vec<_>>()
+        };
+        fs::create_dir_all(vault.root.join(".githooks")).unwrap();
+        fs::write(vault.root.join(".githooks/post-merge"), "#!/bin/sh\n").unwrap();
+        git(&vault.root, &["add", "-A"]);
+        // Tracked, and not where git runs the hooks from.
+        assert_eq!(codes(""), [] as [&str; 0]);
+        git(&vault.root, &["config", "core.hooksPath", ".githooks"]);
+        assert_eq!(codes(""), ["info"]);
+        // The vault cannot silence it; the computer can.
+        fs::write(vault.root.join(".daftar.toml"), "[git]\ntracked_hooks_note = false\n").unwrap();
+        assert_eq!(codes(""), ["info"]);
+        assert_eq!(codes("[git]\ntracked_hooks_note = false\n"), [] as [&str; 0]);
+        // In the work tree and not tracked: nobody else writes it.
+        git(&vault.root, &["rm", "-rq", "--cached", ".githooks"]);
+        assert_eq!(codes(""), [] as [&str; 0]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_doctor_names_a_path_that_leads_outside_the_vault() {
+        let (base, vault) = repository();
+        fs::write(base.path().join("key.md"), "secret").unwrap();
+        std::os::unix::fs::symlink("../key.md", vault.root.join("t.md")).unwrap();
+        fs::write(
+            vault.root.join(".daftar.toml"),
+            "[daily]\nfolder = \"Journal\"\ntemplate = \"t\"\n\n[files]\nattachments = \"../out\"\n",
+        )
+        .unwrap();
+        let found = Git::new(&vault.root).with_computer("").doctor(u64::MAX).unwrap();
+        let named: Vec<&str> =
+            found.iter().filter(|d| d.code == "vault-path-outside").map(|d| d.message.split(' ').next().unwrap()).collect();
+        assert_eq!(named, ["daily.template", "files.attachments"]);
     }
 
     #[test]

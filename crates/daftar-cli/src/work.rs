@@ -459,7 +459,7 @@ pub fn archive(
             continue;
         }
         if fs::read_to_string(root.join(&path)).ok().as_deref() != Some(text.as_str()) {
-            eprintln!("daftar-cli: {path} changed while it was read; skipped, nothing of it written");
+            err!("daftar-cli: {path} changed while it was read; skipped, nothing of it written");
             continue;
         }
         // Each archive note written, with what it held before (none when it
@@ -508,7 +508,7 @@ pub fn archive(
             VaultEdits::apply(&path, root, |now| if now == text { Ok(plan.source.clone()) } else { Err(daftar_core::Failure::TextMoved) });
         match written {
             Ok(()) => lines.extend(shown),
-            Err(e) => eprintln!("daftar-cli: {path}: {e}; its trees are in the archive and still in the note, so remove them by hand"),
+            Err(e) => err!("daftar-cli: {path}: {e}; its trees are in the archive and still in the note, so remove them by hand"),
         }
     }
     Ok(lines)

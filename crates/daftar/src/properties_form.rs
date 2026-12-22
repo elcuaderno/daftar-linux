@@ -63,15 +63,20 @@ fn row(key: &str, value: &PropertyValue, kind: PropertyType) -> gtk::ListBoxRow 
         .css_classes(["dimmed"])
         .build();
     line.append(&name);
-    let control = control(key, value, kind);
+    let control = control(key, value, kind, &name);
     control.set_hexpand(true);
     line.append(&control);
     line.append(&menu(key));
     gtk::ListBoxRow::builder().child(&line).activatable(false).build()
 }
 
-/// The control for a value of [kind].
-fn control(key: &str, value: &PropertyValue, kind: PropertyType) -> gtk::Widget {
+/// [name], the property's own label, names [field] to a screen reader.
+fn named(field: &impl IsA<gtk::Accessible>, name: &gtk::Label) {
+    field.update_relation(&[gtk::accessible::Relation::LabelledBy(&[name.upcast_ref()])]);
+}
+
+/// The control for a value of [kind], named by [name].
+fn control(key: &str, value: &PropertyValue, kind: PropertyType, name: &gtk::Label) -> gtk::Widget {
     let text = match value {
         PropertyValue::Text(text) => text.clone(),
         PropertyValue::List(items) => items.join(", "),
@@ -80,6 +85,7 @@ fn control(key: &str, value: &PropertyValue, kind: PropertyType) -> gtk::Widget 
     match kind {
         PropertyType::Checkbox => {
             let check = gtk::CheckButton::builder().active(text.eq_ignore_ascii_case("true")).build();
+            named(&check, name);
             let key = key.to_string();
             check.connect_toggled(move |check| {
                 let value = if check.is_active() { "true" } else { "false" };
@@ -87,10 +93,10 @@ fn control(key: &str, value: &PropertyValue, kind: PropertyType) -> gtk::Widget 
             });
             check.upcast()
         }
-        kind if kind.is_list() => chips(key, &value.items()),
+        kind if kind.is_list() => chips(key, &value.items(), name),
         PropertyType::Date | PropertyType::Datetime => {
             let field = gtk::Box::builder().spacing(4).build();
-            let entry = entry(key, &text, if kind == PropertyType::Date { "YYYY-MM-DD" } else { "YYYY-MM-DDTHH:MM" });
+            let entry = entry(key, &text, if kind == PropertyType::Date { "YYYY-MM-DD" } else { "YYYY-MM-DDTHH:MM" }, name);
             entry.set_hexpand(true);
             entry.set_width_chars(if kind == PropertyType::Date { 10 } else { 16 });
             field.append(&entry);
@@ -125,17 +131,18 @@ fn control(key: &str, value: &PropertyValue, kind: PropertyType) -> gtk::Widget 
             field.upcast()
         }
         PropertyType::Number => {
-            let entry = entry(key, &text, "0");
+            let entry = entry(key, &text, "0", name);
             entry.set_input_purpose(gtk::InputPurpose::Number);
             entry.upcast()
         }
-        _ => entry(key, &text, "Empty").upcast(),
+        _ => entry(key, &text, "Empty", name).upcast(),
     }
 }
 
 /// A text field that sets [key] on Enter or when it loses the focus, if its text changed.
-fn entry(key: &str, text: &str, placeholder: &str) -> gtk::Entry {
+fn entry(key: &str, text: &str, placeholder: &str, name: &gtk::Label) -> gtk::Entry {
     let entry = gtk::Entry::builder().text(text).placeholder_text(placeholder).build();
+    named(&entry, name);
     let shown = Rc::new(RefCell::new(text.to_string()));
     let commit = {
         let key = key.to_string();
@@ -162,7 +169,7 @@ fn entry(key: &str, text: &str, placeholder: &str) -> gtk::Entry {
 }
 
 /// A list's items as chips, each with a button that takes it away, and a field that adds one.
-fn chips(key: &str, items: &[String]) -> gtk::Widget {
+fn chips(key: &str, items: &[String], name: &gtk::Label) -> gtk::Widget {
     let flow =
         gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).column_spacing(4).row_spacing(4).max_children_per_line(8).build();
     for (at, item) in items.iter().enumerate() {
@@ -170,8 +177,11 @@ fn chips(key: &str, items: &[String]) -> gtk::Widget {
         chip.append(
             &gtk::Label::builder().label(item).margin_start(6).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(20).build(),
         );
-        let remove =
-            gtk::Button::builder().icon_name("window-close-symbolic").css_classes(["flat", "circular"]).tooltip_text("Remove").build();
+        let remove = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .css_classes(["flat", "circular"])
+            .tooltip_text(format!("Remove {item}"))
+            .build();
         let (key, items) = (key.to_string(), items.to_vec());
         remove.connect_clicked(move |button| {
             let mut left = items.clone();
@@ -182,6 +192,7 @@ fn chips(key: &str, items: &[String]) -> gtk::Widget {
         flow.append(&chip);
     }
     let add = gtk::Entry::builder().placeholder_text("Add…").width_chars(8).build();
+    named(&add, name);
     let (key, items) = (key.to_string(), items.to_vec());
     add.connect_activate(move |add| {
         let item = add.text().trim().to_string();
@@ -207,6 +218,7 @@ fn menu(key: &str) -> gtk::MenuButton {
         .margin_end(6)
         .build();
     let name = gtk::Entry::builder().text(key).tooltip_text("Rename: a new name, then Enter").build();
+    name.update_property(&[gtk::accessible::Property::Label(&format!("New name of {key}"))]);
     panel.append(&name);
     let remove = gtk::Button::builder().label("Remove Property").css_classes(["destructive-action"]).build();
     panel.append(&remove);
@@ -215,7 +227,7 @@ fn menu(key: &str) -> gtk::MenuButton {
         .icon_name("view-more-symbolic")
         .popover(&popover)
         .css_classes(["flat"])
-        .tooltip_text("Rename or remove")
+        .tooltip_text(format!("Rename or remove {key}"))
         .valign(gtk::Align::Center)
         .build();
     let old = key.to_string();
@@ -246,11 +258,13 @@ fn adder(names: Rc<Vec<String>>, chosen: &Chosen) -> gtk::Widget {
         .margin_end(6)
         .build();
     let name = gtk::Entry::builder().placeholder_text("Name").build();
+    name.update_property(&[gtk::accessible::Property::Label("Property name")]);
     panel.append(&name);
     let suggestions = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     panel.append(&suggestions);
     let titles: Vec<&str> = PropertyType::ALL.iter().map(|t| t.title()).collect();
     let kind = gtk::DropDown::from_strings(&titles);
+    kind.update_property(&[gtk::accessible::Property::Label("Property type")]);
     panel.append(&kind);
     let add = gtk::Button::builder().label("Add").css_classes(["suggested-action"]).build();
     panel.append(&add);
@@ -305,4 +319,34 @@ fn adder(names: Rc<Vec<String>>, chosen: &Chosen) -> gtk::Widget {
 
 fn dim(text: &str) -> gtk::Label {
     gtk::Label::builder().label(text).xalign(0.0).wrap(true).css_classes(["dimmed"]).build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs a display: `xvfb-run -a cargo test -p daftar -- --ignored
+    /// every_field_of_the_form_is_named`.
+    #[test]
+    #[ignore = "needs a display"]
+    fn every_field_of_the_form_is_named() {
+        crate::vault_checks::tests::on_a_loop_of_its_own(|_| {
+            adw::init().unwrap();
+            let note = "---\ndone: true\ndue: 2026-01-02\ntags: [a, b]\ntitle: Plan\n---\n# Plan\n";
+            let form = form(note, &HashMap::new(), Rc::default(), &Chosen::default());
+            let list = form.first_child().unwrap();
+            let fields: Vec<gtk::Widget> = crate::page_header::descendants(&list)
+                .into_iter()
+                .filter(|w| w.is::<gtk::CheckButton>() || w.is::<gtk::Entry>())
+                // The menu's own field has a label and no relation.
+                .filter(|w| w.ancestor(gtk::Popover::static_type()).is_none())
+                .collect();
+            assert_eq!(fields.len(), 4);
+            for field in fields {
+                assert!(gtk::test_accessible_has_relation(&field, gtk::AccessibleRelation::LabelledBy), "{field:?}");
+            }
+            let removes = crate::page_header::descendants(&list).into_iter().filter_map(|w| w.tooltip_text()).collect::<Vec<_>>();
+            assert!(removes.iter().any(|tip| tip == "Remove a") && removes.iter().any(|tip| tip == "Remove b"), "{removes:?}");
+        });
+    }
 }

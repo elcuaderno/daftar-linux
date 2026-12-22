@@ -329,7 +329,7 @@ impl Server {
             "daily_note" => {
                 let day = args.day("day")?;
                 let path = vault_commands::daily(root, &index.files, day, false, Clock::now())?;
-                let text = fs::read_to_string(root.join(&path)).unwrap_or_default();
+                let text = VaultEdits::text_within(root, &path).unwrap_or_default();
                 return Ok(if text.is_empty() { format!("{path}\n\n(not written yet)") } else { format!("{path}\n\n{text}") });
             }
             "job_pipeline" => crate::jobs::pipeline(root, index, |path| !hidden.contains(path), args.0.get("days").and_then(Value::as_i64)),
@@ -1814,6 +1814,21 @@ mod tests {
         assert!(names.contains(&"search") && names.contains(&"toggle_task"));
         let unknown = server.handle(r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_daily_note_that_is_a_link_out_of_the_vault_is_not_read() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("vault");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(base.path().join("key"), "secret").unwrap();
+        std::os::unix::fs::symlink("../key", root.join("2026-10-26.md")).unwrap();
+        fs::write(root.join("2026-10-27.md"), "mine").unwrap();
+        let mut server = server(&root, true);
+        let (said, _) = call(&mut server, "daily_note", json!({ "day": "2026-10-26" }));
+        assert_eq!(said, "2026-10-26.md\n\n(not written yet)");
+        assert_eq!(call(&mut server, "daily_note", json!({ "day": "2026-10-27" })).0, "2026-10-27.md\n\nmine");
     }
 
     /// The server `run` makes for [root]: as far open as the clone and the vault say.

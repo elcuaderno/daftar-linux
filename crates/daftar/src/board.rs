@@ -458,7 +458,7 @@ impl Board {
         );
         head.append(&gtk::Label::builder().label(column.tasks.len().to_string()).css_classes(["daftar-count", &tint, "numeric"]).build());
         outer.append(&head);
-        let cards = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+        let cards = card_group(&column.title, column.tasks.len());
         self.more_cards(&cards, at, Rc::new(column.tasks.clone()), 0, &tint, Rc::new(targets.to_vec()));
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&cards).build();
         follow_focus(&scroller);
@@ -530,6 +530,13 @@ impl Board {
         cards.append(&more);
     }
 
+    /// What the open blockers of [task] are, as its card marks them.
+    fn blocked(&self, task: &VaultTask) -> Option<String> {
+        let work = self.work.borrow();
+        let work = work.as_ref()?;
+        work.blocked_text(work.find(&task.path, task.task.line)?)
+    }
+
     fn card(&self, task: &VaultTask, tint: &str, targets: &[(String, BoardDrop)], at: (usize, usize)) -> gtk::Box {
         let t = &task.task;
         let card = gtk::Box::builder()
@@ -538,7 +545,10 @@ impl Board {
             .css_classes(["board-card"])
             .tooltip_text(&task.path)
             .focusable(true)
+            .accessible_role(gtk::AccessibleRole::Group)
             .build();
+        let status = TaskStatuses::current().status(t.status).name;
+        card.update_property(&[gtk::accessible::Property::Label(&spoken(task, &status, self.blocked(task).as_deref()))]);
         {
             let focused = self.focused.clone();
             let focus = gtk::EventControllerFocus::new();
@@ -553,7 +563,9 @@ impl Board {
         // Space ticks the focused card: the box itself never takes the focus.
         let check = gtk::CheckButton::builder().valign(gtk::Align::Start).active(!t.is_open()).focusable(false).build();
         check.set_inconsistent(daftar_core::TaskState::new(t.status) == daftar_core::TaskType::InProgress);
-        check.set_tooltip_text(Some(if t.is_open() { "Complete" } else { "Open again" }));
+        let does = if t.is_open() { "Complete" } else { "Open again" };
+        check.set_tooltip_text(Some(does));
+        check.update_property(&[gtk::accessible::Property::Label(&crate::task_rows::box_label(does, &t.text))]);
         {
             let toggle = self.toggle();
             let (path, line, status) = (task.path.clone(), t.line, t.status);
@@ -689,6 +701,28 @@ impl Board {
     fn moved(&self) -> Move {
         self.handlers.moved.clone()
     }
+}
+
+/// The box of a column's cards, which a screen reader names by the column's
+/// [title] when the focus comes into it.
+pub fn card_group(title: &str, count: usize) -> gtk::Box {
+    let cards = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).accessible_role(gtk::AccessibleRole::Group).build();
+    cards.update_property(&[gtk::accessible::Property::Label(&format!("{title}, {count}"))]);
+    cards
+}
+
+/// What a screen reader says of a focused card: the task, its [status], its
+/// day, what holds it, and its note.
+fn spoken(task: &VaultTask, status: &str, blocked: Option<&str>) -> String {
+    let t = &task.task;
+    let mut said = vec![plain(&t.text), status.to_string()];
+    if let Some(day) = t.day() {
+        said.push(format!("{} {day}", if t.due.is_some() { "due" } else { "scheduled" }));
+    }
+    said.extend(blocked.map(|by| format!("blocked by {by}")));
+    said.extend(t.waiting.as_deref().map(|who| format!("waiting for {}", plain(who))));
+    said.push(Vault::title(&task.path));
+    said.join(", ")
 }
 
 /// What a card's menu does.
@@ -843,6 +877,38 @@ mod tests {
         assert_eq!(tint(&column("overdue")), "t-red");
         assert_eq!(tint(&column("Tasks/Work.md")), tint(&column("Tasks/Work.md")));
         assert!(crate::style::TINTS.contains(&tint(&column("Tasks/Home.md")).trim_start_matches("t-")));
+    }
+
+    #[test]
+    fn a_card_is_read_as_its_task_its_state_and_its_note() {
+        let plain = task("Tasks/Home.md", "- [ ] Book flights", 0);
+        assert_eq!(spoken(&plain, "Todo", None), "Book flights, Todo, Home");
+        let due = task("Tasks/Work.md", "- [/] Ship the plan 📅 2026-01-02", 0);
+        assert_eq!(spoken(&due, "In Progress", Some("Sign it")), "Ship the plan, In Progress, due 2026-01-02, blocked by Sign it, Work");
+    }
+
+    /// A card with the focus says what it is, not only that it is a panel.
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_card_has_a_role_and_a_name() {
+        crate::vault_checks::tests::on_a_loop_of_its_own(|_| {
+            adw::init().unwrap();
+            let none: AtLine = Rc::new(|_, _| {});
+            let board = Board::new(Handlers {
+                open: none.clone(),
+                toggle: Rc::new(|_, _, _| {}),
+                edit: none.clone(),
+                moved: Rc::new(|_, _| {}),
+                id: none.clone(),
+                block: none,
+            });
+            board.grid.borrow_mut().push(Vec::new());
+            let wrapper = board.card(&task("Tasks/Work.md", "- [ ] Ship the plan", 0), "t-blue", &[], (0, 0));
+            let card = wrapper.first_child().unwrap();
+            assert!(card.is_focusable());
+            assert!(gtk::test_accessible_has_role(&card, gtk::AccessibleRole::Group));
+            assert!(gtk::test_accessible_has_property(&card, gtk::AccessibleProperty::Label));
+        });
     }
 
     /// The one header (redesign.md 12, view test 54): one title "Board"

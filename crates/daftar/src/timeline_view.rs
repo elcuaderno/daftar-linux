@@ -194,7 +194,6 @@ fn slot(item: &TimelineItem, actions: &Actions, areas: &Areas) -> gtk::Widget {
             if meeting.tentative {
                 row.add_css_class("tentative");
             }
-            row.append(&words(&meeting.title));
             let mut tip = vec![format!("{time} {}", meeting.title)];
             if !meeting.calendars.is_empty() {
                 tip.push(meeting.calendars.join(", "));
@@ -210,44 +209,46 @@ fn slot(item: &TimelineItem, actions: &Actions, areas: &Areas) -> gtk::Widget {
             }
             if let Some(join) = meeting.join.clone().filter(|url| url.starts_with("https://") || url.starts_with("http://")) {
                 tip.push(format!("Join: {join}"));
-                row.set_cursor_from_name(Some("pointer"));
-                let click = gtk::GestureClick::new();
-                click.connect_released(move |gesture, _, _, _| {
-                    let window = gesture.widget().and_then(|w| w.root()).and_downcast::<gtk::Window>();
+                let button = pressed(&words(&meeting.title), &format!("Join {}, {time}", meeting.title));
+                button.connect_clicked(move |button| {
+                    let window = button.root().and_downcast::<gtk::Window>();
                     gtk::UriLauncher::new(&join).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
                 });
-                row.add_controller(click);
+                row.append(&button);
+            } else {
+                row.append(&words(&meeting.title));
             }
             row.set_tooltip_text(Some(&tip.join("\n")));
         }
         TimelineEntry::Task(task, text) => {
             row.add_css_class("t-accent");
             let check = gtk::CheckButton::builder().valign(gtk::Align::Start).tooltip_text("Complete").build();
+            check.update_property(&[gtk::accessible::Property::Label(&crate::task_rows::box_label("Complete", text))]);
             check.set_inconsistent(daftar_core::TaskState::new(task.task.status) == daftar_core::TaskType::InProgress);
             {
                 let (toggle, path, line, status) = (actions.toggle.clone(), task.path.clone(), task.task.line, task.task.status);
                 check.connect_toggled(move |_| toggle(&path, line, status));
             }
             row.append(&check);
-            row.append(&words(&crate::today::plain(text)));
-            row.set_tooltip_text(Some(&format!("{}: {}", daftar_core::Vault::title(&task.path), crate::today::plain(text))));
-            row.set_cursor_from_name(Some("pointer"));
-            let click = gtk::GestureClick::new();
+            // The box ticks; the words open the note.
+            let title = crate::today::plain(text);
+            let button = pressed(&words(&title), &format!("{title}, {time}"));
             let (open, path, line) = (actions.open.clone(), task.path.clone(), task.task.line);
-            click.connect_released(move |gesture, _, x, y| {
-                // The box ticks; the rest opens the note.
-                if let Some(widget) = gesture.widget()
-                    && let Some(picked) = widget.pick(x, y, gtk::PickFlags::DEFAULT)
-                    && picked.ancestor(gtk::CheckButton::static_type()).is_some()
-                {
-                    return;
-                }
-                open(&path, line);
-            });
-            row.add_controller(click);
+            button.connect_clicked(move |_| open(&path, line));
+            row.append(&button);
+            row.set_tooltip_text(Some(&format!("{}: {}", daftar_core::Vault::title(&task.path), title)));
         }
     }
     row.upcast()
+}
+
+/// [words] as a button as large as its box, so the keyboard reaches it too;
+/// a screen reader says [spoken].
+fn pressed(words: &gtk::Box, spoken: &str) -> gtk::Button {
+    let button = gtk::Button::builder().child(words).css_classes(["flat"]).hexpand(true).build();
+    button.set_cursor_from_name(Some("pointer"));
+    button.update_property(&[gtk::accessible::Property::Label(spoken)]);
+    button
 }
 
 type Allocate = Box<dyn Fn(i32)>;
@@ -304,5 +305,25 @@ impl Layout {
         layout.imp().size.set(size);
         layout.imp().allocate.replace(Some(Box::new(allocate)));
         layout
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The keyboard reaches what a click opens, and the button is as tall
+    /// as its box, so a click under the words opens it too.
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_box_that_opens_is_a_button_with_a_name() {
+        crate::vault_checks::tests::on_a_loop_of_its_own(|_| {
+            adw::init().unwrap();
+            let words = gtk::Box::builder().valign(gtk::Align::Start).build();
+            let button = pressed(&words, "Ship the plan, 09:00–10:00");
+            assert!(button.is_focusable());
+            assert_eq!(button.valign(), gtk::Align::Fill);
+            assert!(gtk::test_accessible_has_property(&button, gtk::AccessibleProperty::Label));
+        });
     }
 }

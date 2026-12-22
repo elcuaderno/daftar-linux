@@ -954,7 +954,7 @@ pub fn run_on(index: &VaultIndex, root: &Path, hidden: impl Fn(&str) -> bool, op
     if !web.is_empty() {
         let mut addresses: Vec<String> = web.keys().cloned().collect();
         addresses.sort();
-        eprintln!("daftar-cli: asking {} web addresses", addresses.len());
+        err!("daftar-cli: asking {} web addresses", addresses.len());
         let agent = concat!("daftar-cli/", env!("CARGO_PKG_VERSION"));
         let answers = daftar_core::web_fetch::answers(&addresses, agent);
         let mut dead: Vec<(&String, String)> = Vec::new();
@@ -990,17 +990,17 @@ pub fn run_on(index: &VaultIndex, root: &Path, hidden: impl Fn(&str) -> bool, op
                 }
             }
         } else if !on_github.is_empty() {
-            eprintln!(
+            err!(
                 "daftar-cli: {} GitHub addresses answer 404, which a private repository does too; set GH_TOKEN to tell them apart",
                 on_github.len()
             );
         }
         if unanswered > 0 && !options.unreachable {
-            eprintln!("daftar-cli: {unanswered} web addresses did not answer (a private network, or gone); --unreachable lists them");
+            err!("daftar-cli: {unanswered} web addresses did not answer (a private network, or gone); --unreachable lists them");
         }
         let copies: Vec<Option<String>> = if options.archive {
             let gone: Vec<String> = dead.iter().map(|(url, _)| (*url).clone()).collect();
-            eprintln!("daftar-cli: asking the Wayback Machine for {} dead addresses", gone.len());
+            err!("daftar-cli: asking the Wayback Machine for {} dead addresses", gone.len());
             daftar_core::web_fetch::archived(&gone, agent)
         } else {
             vec![None; dead.len()]
@@ -1026,7 +1026,7 @@ pub fn run_on(index: &VaultIndex, root: &Path, hidden: impl Fn(&str) -> bool, op
     found.retain(|(path, _, error, kind, _)| chosen(path) && (*error || !options.skip.covers(kind, path)));
     let fixed = if options.mode == report::Mode::Json {
         // Only findings go to stdout as JSON; what was mended goes to stderr.
-        mend(root, &fixes, options.dry_run, &mut |line| eprintln!("{line}"))
+        mend(root, &fixes, options.dry_run, &mut |line| err!("{line}"))
     } else {
         mend(root, &fixes, options.dry_run, &mut print)
     };
@@ -1151,7 +1151,7 @@ fn mend(
         };
         let edit = if dry_run { VaultEdits::look(path, root, fixed) } else { VaultEdits::apply(path, root, fixed) };
         if let Err(error) = edit {
-            eprintln!("daftar-cli: {path}: {error}");
+            err!("daftar-cli: {path}: {error}");
             continue;
         }
         for (line, kind, before, after) in changes {

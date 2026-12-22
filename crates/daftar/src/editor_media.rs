@@ -84,6 +84,12 @@ impl Loaded {
     }
 }
 
+/// Plays [animation] in [picture] unless the person turned the desktop's
+/// animations off: the first frame then stays, and the viewer's button plays it.
+pub(crate) fn autoplay(picture: &gtk::Picture, animation: &gtk::gdk_pixbuf::PixbufAnimation) -> Option<gtk::TickCallbackId> {
+    picture.settings().is_gtk_enable_animations().then(|| play(picture, animation))
+}
+
 /// Plays [animation] in [picture] while it is on screen: a tick of the
 /// frame clock shows the frame that is due. The id ends it.
 pub(crate) fn play(picture: &gtk::Picture, animation: &gtk::gdk_pixbuf::PixbufAnimation) -> gtk::TickCallbackId {
@@ -318,7 +324,7 @@ impl Editor {
                 picture.set_size_request(*width, *height);
                 picture.set_visible(true);
                 if let Some(animation) = &loaded.animation {
-                    playing.push(play(&picture, animation));
+                    playing.extend(autoplay(&picture, animation));
                 }
                 widgets.push((line, picture, tag.clone()));
             }
@@ -472,6 +478,21 @@ mod tests {
         assert_eq!(fit(1200, 600, 600), (600, 300));
         assert_eq!(fit(400, 1600, 600), (105, 420));
         assert_eq!(fit(0, 10, 600), (0, 0));
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_picture_does_not_move_with_the_animations_off() {
+        crate::vault_checks::tests::on_a_loop_of_its_own(|_| {
+            adw::init().unwrap();
+            let picture = gtk::Picture::new();
+            let frames = gtk::gdk_pixbuf::PixbufSimpleAnim::new(1, 1, 10.0);
+            let settings = picture.settings();
+            let before = settings.is_gtk_enable_animations();
+            settings.set_gtk_enable_animations(false);
+            assert!(autoplay(&picture, frames.upcast_ref()).is_none());
+            settings.set_gtk_enable_animations(before);
+        });
     }
 
     #[test]

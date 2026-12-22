@@ -302,9 +302,9 @@ pub fn pre_commit(root: &Path, git: &Git) -> Result<(), String> {
     // config file is as bad as one in a note.
     if let Some(arguments) = secret_scan(root) {
         let what = "scanning what is staged for secrets";
-        eprintln!("{}", paint.start(what));
+        err!("{}", paint.start(what));
         if let Err(message) = scan_secrets(root, "gitleaks", &arguments) {
-            eprintln!("{}", paint.failed(&message));
+            err!("{}", paint.failed(&message));
             return Err("pre-commit stopped the commit at the secret scan".to_string());
         }
     }
@@ -315,7 +315,7 @@ pub fn pre_commit(root: &Path, git: &Git) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     for step in steps(&notes) {
         let what = label(&step, notes.len(), "staged");
-        eprintln!("{}", paint.start(&what));
+        err!("{}", paint.start(&what));
         let quiet = step[0] == "fmt";
         let mut command = Command::new(&me);
         command.arg("--vault").arg(root).args(&step).current_dir(root);
@@ -324,7 +324,7 @@ pub fn pre_commit(root: &Path, git: &Git) -> Result<(), String> {
         }
         let status = command.status().map_err(|e| format!("{}: {e}", me.display()))?;
         if !status.success() {
-            eprintln!("{}", paint.failed(&format!("{what} failed; `git commit --no-verify` commits anyway")));
+            err!("{}", paint.failed(&format!("{what} failed; `git commit --no-verify` commits anyway")));
             return Err(format!("pre-commit stopped the commit at `daftar-cli {}`", step[..step.len().min(2)].join(" ")));
         }
         if quiet {
@@ -334,7 +334,7 @@ pub fn pre_commit(root: &Path, git: &Git) -> Result<(), String> {
             git.run(&add).map_err(|e| e.to_string())?;
         }
     }
-    eprintln!("{}", paint.passed(&format!("all checks passed in {:.1}s", began.elapsed().as_secs_f64())));
+    err!("{}", paint.passed(&format!("all checks passed in {:.1}s", began.elapsed().as_secs_f64())));
     Ok(())
 }
 
@@ -368,7 +368,7 @@ fn after_pull(root: &Path, git: &Git, hook: &'static str) {
     let (kept, gone) = match pulled(git) {
         Ok(found) => found,
         Err(message) => {
-            eprintln!("{}", paint.warned(&format!("could not tell what the pull changed: {message}")));
+            err!("{}", paint.warned(&format!("could not tell what the pull changed: {message}")));
             return;
         }
     };
@@ -378,44 +378,44 @@ fn after_pull(root: &Path, git: &Git, hook: &'static str) {
     let me = match std::env::current_exe() {
         Ok(me) => me,
         Err(e) => {
-            eprintln!("{}", paint.warned(&e.to_string()));
+            err!("{}", paint.warned(&e.to_string()));
             return;
         }
     };
     if semantic_model::is_downloaded() {
-        eprintln!("{}", paint.start(&format!("refreshing search by meaning ({})", counted(kept.len() + gone.len(), "pulled"))));
+        err!("{}", paint.start(&format!("refreshing search by meaning ({})", counted(kept.len() + gone.len(), "pulled"))));
         match refresh_in_background(&me, root) {
             Ok(Refresh::Started(log)) => {
-                eprintln!("{}", paint.passed(&format!("refreshing in the background; its log is {}", log.display())));
+                err!("{}", paint.passed(&format!("refreshing in the background; its log is {}", log.display())));
             }
-            Ok(Refresh::Queued) => eprintln!("{}", paint.passed("a refresh already running takes these notes too")),
-            Err(message) => eprintln!("{}", paint.warned(&format!("search by meaning not refreshed: {message}"))),
+            Ok(Refresh::Queued) => err!("{}", paint.passed("a refresh already running takes these notes too")),
+            Err(message) => err!("{}", paint.warned(&format!("search by meaning not refreshed: {message}"))),
         }
     }
     for step in audit_steps(&kept) {
         let what = label(&step, kept.len(), "pulled");
-        eprintln!("{}", paint.start(&what));
+        err!("{}", paint.start(&what));
         let ran = Command::new(&me).arg("--vault").arg(root).args(&step).current_dir(root).stdin(Stdio::null()).output();
         let done = match ran {
             Ok(done) => done,
             Err(e) => {
-                eprintln!("{}", paint.warned(&format!("{}: {e}", me.display())));
+                err!("{}", paint.warned(&format!("{}: {e}", me.display())));
                 continue;
             }
         };
         let findings: Vec<&str> = std::str::from_utf8(&done.stdout).unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).collect();
         for line in &findings {
-            eprintln!("{line}");
+            err!("{line}");
         }
         if findings.is_empty() && !done.status.success() {
-            eprint!("{}", String::from_utf8_lossy(&done.stderr));
+            err!("{}", String::from_utf8_lossy(&done.stderr).trim_end());
         }
         let verb = if step[0] == "lint" { "linting" } else { "auditing" };
         match findings.len() {
-            0 if done.status.success() => eprintln!("{}", paint.passed(&format!("{verb} found nothing"))),
-            0 => eprintln!("{}", paint.warned(&format!("{verb} failed"))),
-            1 => eprintln!("{}", paint.warned(&format!("{verb} found 1 problem"))),
-            n => eprintln!("{}", paint.warned(&format!("{verb} found {n} problems"))),
+            0 if done.status.success() => err!("{}", paint.passed(&format!("{verb} found nothing"))),
+            0 => err!("{}", paint.warned(&format!("{verb} failed"))),
+            1 => err!("{}", paint.warned(&format!("{verb} found 1 problem"))),
+            n => err!("{}", paint.warned(&format!("{verb} found {n} problems"))),
         }
     }
 }

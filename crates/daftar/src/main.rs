@@ -96,8 +96,8 @@ fn hand_over(
 
 fn main() -> glib::ExitCode {
     // `daftar Notes/Inbox.md`, or `daftar Inbox`, opens that note, as
-    // `daftar://open?path=` does on the Mac: for a keybinding in the
-    // compositor or a script.
+    // `daftar://open?path=` does: for a keybinding in the compositor or a
+    // script. The desktop entry gives the link, or a file's address, here too.
     // `daftar --capture` opens Quick Capture from any app: in the running
     // Daftar, or on its own with no window of notes.
     let mut args = std::env::args();

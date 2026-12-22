@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use daftar_core::{SearchIndex, VaultIndex};
+use daftar_core::{SearchIndex, VaultIndex, Vaults, git_trust};
 
 use crate::editor::Editor;
 use crate::settings::AppSettings;
@@ -29,6 +29,31 @@ pub struct Opened {
 /// a disk that is away, or gone) is not, and the notice says so.
 pub fn may_open(root: &Path) -> Result<(), String> {
     if root.is_dir() { Ok(()) } else { Err(format!("{} is not there. The vault stays as it is.", root.display())) }
+}
+
+/// What the person is asked to trust before git first runs in the folder at
+/// [root]: its git settings and hooks that can run a program, when it is not
+/// in the list of [vaults] and not trusted yet. A vault of the list was
+/// opened here before, so nothing is asked about it. The whole folder is
+/// walked for repositories inside it, so never on the main thread.
+pub fn asks_about(root: &Path, vaults: &Vaults) -> Vec<String> {
+    let folder = vaults.folder(&root.to_string_lossy());
+    if vaults.entries().iter().any(|entry| entry.path == folder) || git_trust::is_trusted(root) {
+        return Vec::new();
+    }
+    git_trust::untrusted_local_config(root)
+}
+
+/// The question about [found], the first ones named.
+pub fn trust_question(found: &[String]) -> String {
+    const NAMED: usize = 8;
+    let mut named = found.iter().take(NAMED).map(String::as_str).collect::<Vec<_>>().join("\n");
+    if found.len() > NAMED {
+        named = format!("{named}\nand {} more", found.len() - NAMED);
+    }
+    format!(
+        "Its Git settings or hooks can run a program on this computer when Daftar syncs it. Open it only when you know who made them.\n\n{named}"
+    )
 }
 
 /// Whether [editor] lets its note go before a change of vault: it saves,
@@ -108,7 +133,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    use daftar_core::{Git, TaskFields, TaskStatuses, Vault, Vaults};
+    use daftar_core::{Git, TaskFields, TaskStatuses, Vault};
 
     // Every fixture here is made up. The repository is public; the vault is not.
 
@@ -317,5 +342,32 @@ mod tests {
         assert_eq!(fs::read_to_string(b.join("Beta.md")).unwrap(), "# Beta\n\nWritten by another app.\n");
         assert!(a.join("Alpha.md").exists());
         window.close();
+    }
+
+    #[test]
+    fn a_new_folder_whose_git_can_run_a_program_is_asked_about() {
+        let (home, a, b, settings) = two_vaults();
+        let vaults = settings.vaults(home.path());
+        let git = |root: &Path, arguments: &[&str]| Git::new(root).run(arguments).unwrap();
+        // No repository, then a plain one: nothing to ask.
+        assert_eq!(asks_about(&b, &vaults), [] as [&str; 0]);
+        git(&b, &["init", "-q", "-b", "main"]);
+        assert_eq!(asks_about(&b, &vaults), [] as [&str; 0]);
+        // Git's own watcher is no program; any other value is one.
+        git(&b, &["config", "core.fsmonitor", "false"]);
+        assert_eq!(asks_about(&b, &vaults), [] as [&str; 0]);
+        git(&b, &["config", "core.fsmonitor", "x"]);
+        assert_eq!(asks_about(&b, &vaults), ["core.fsmonitor"]);
+        // The vault in use was opened before, so it is trusted as it is.
+        git(&a, &["config", "core.fsmonitor", "x"]);
+        assert_eq!(asks_about(&a, &vaults), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn the_question_names_what_was_found_and_stays_short() {
+        assert!(trust_question(&["core.fsmonitor".into()]).ends_with("\n\ncore.fsmonitor"));
+        let many: Vec<String> = (0..10).map(|at| format!("filter.f{at}.clean")).collect();
+        let question = trust_question(&many);
+        assert!(question.ends_with("filter.f7.clean\nand 2 more"), "{question}");
     }
 }

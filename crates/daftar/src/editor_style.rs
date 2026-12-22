@@ -1419,7 +1419,8 @@ impl Styler {
                 one(&format!("tag:{color}"), Look { bg: Some((color, 0.16)), ..fg(color) })
             }
             HighlightKind::TaskOpen | HighlightKind::TaskOther => one("task-open", Look { mono: true, ..fg("accent") }),
-            HighlightKind::TaskDone | HighlightKind::TaskCancelled => one("task-done", Look { strike: true, ..fg("faint") }),
+            // Words are never faint (docs/specs/look.md): that grey is under 3:1.
+            HighlightKind::TaskDone | HighlightKind::TaskCancelled => one("task-done", Look { strike: true, ..fg("muted") }),
             HighlightKind::ListMarker => {
                 // One marker colour at every level, as in the reader.
                 one("list", Look { semibold: true, ..fg("accent") })
@@ -1438,7 +1439,8 @@ impl Styler {
                     one(&format!("callout:{color}"), Look { semibold: true, bg: Some((color, 0.1)), ..fg(color) })
                 }
             }
-            HighlightKind::Comment | HighlightKind::Rule => one("faint", fg("faint")),
+            HighlightKind::Comment => one("comment", fg("muted")),
+            HighlightKind::Rule => one("faint", fg("faint")),
             HighlightKind::Math => one("math", Look { mono: true, bg: Some(("purple", 0.08)), ..fg("purple") }),
             HighlightKind::Metadata => one("metadata", Look { scale: Some(0.85), unstruck: true, rank: 1, ..fg("muted") }),
         }
