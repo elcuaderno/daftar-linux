@@ -6,16 +6,27 @@ on:
     tags: ["v*"]
   pull_request:
 
+# A job that needs more says so itself.
+permissions:
+  contents: read
+
 jobs:
+  actionlint:
+    uses: elcuaderno/.github/.github/workflows/actionlint.yaml@main # zizmor: ignore[unpinned-uses]
+
   test:
     runs-on: ubuntu-latest
     # Arch has the newest GTK, libadwaita and WebKitGTK, as the machines
-    # that run Daftar do.
-    container: archlinux:latest
+    # that run Daftar do. It has no pinned version here or below: pacman
+    # brings it to today's packages in any case.
+    container: archlinux:latest # zizmor: ignore[unpinned-images]
     steps:
       - run: pacman -Syu --noconfirm --needed base-devel rust gtk4 libadwaita webkitgtk-6.0 gtksourceview5 vte4 neovim sqlite nodejs npm just git
-      - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Nothing this job builds is released.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning]
         with:
           path: |
             ~/.cargo/registry
@@ -23,6 +34,9 @@ jobs:
           key: cargo-${{ hashFiles('Cargo.lock') }}
       - run: just lint
       - run: just test
+      # A high advisory against a library of the reader page fails the job.
+      - run: npm audit --audit-level=high
+        working-directory: web
 
   cli:
     # The command line runs wherever the vault is, not only on Linux: the
@@ -38,9 +52,14 @@ jobs:
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: rustup update stable --no-self-update && rustup default stable && rustup target add ${{ matrix.target }}
-      - uses: actions/cache@v6
+      # A release is built from the source alone, with no object that an
+      # earlier run on main left in the cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning]
+        if: github.ref_type != 'tag'
         with:
           path: |
             ~/.cargo/registry
@@ -63,33 +82,59 @@ jobs:
             cp "target/${{ matrix.target }}/release/daftar-cli" "$name/"
             tar -czf "$name.tar.gz" "$name"
           fi
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: daftar-cli-${{ matrix.target }}
           path: daftar-cli-*.*
           if-no-files-found: error
 
-  release:
+  app:
+    # The release's GTK app. The build runs the code of every crate and npm
+    # package, so it has no token that writes: `release` publishes what it
+    # uploads, and builds nothing.
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [test, cli]
     runs-on: ubuntu-latest
-    container: archlinux:latest
-    permissions:
-      contents: write
+    container: archlinux:latest # zizmor: ignore[unpinned-images]
     steps:
-      - run: pacman -Syu --noconfirm --needed base-devel rust gtk4 libadwaita webkitgtk-6.0 gtksourceview5 vte4 sqlite nodejs npm just git github-cli
-      - uses: actions/checkout@v7
-      # The container's root does not own the checkout, and git, which gh
-      # and `just aur-push` run, refuses a repository of another user.
-      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: pacman -Syu --noconfirm --needed base-devel rust gtk4 libadwaita webkitgtk-6.0 gtksourceview5 vte4 sqlite nodejs npm just git
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: The tag matches VERSION
         run: test "v$(cat VERSION)" = "${GITHUB_REF_NAME}"
       - run: just app
-      - run: tar -czf "daftar-$(cat VERSION)-x86_64.tar.gz" -C target/release daftar daftar-cli -C ../../data me.parham1995.notes.desktop me.parham1995.notes.png
-      - uses: actions/download-artifact@v8
+      - run: tar -czf "daftar-$(cat VERSION)-x86_64.tar.gz" -C target/release daftar daftar-cli -C ../../data me.parham1995.notes.desktop me.parham1995.notes.metainfo.xml me.parham1995.notes.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          pattern: daftar-cli-*
+          name: daftar-x86_64
+          path: daftar-*-x86_64.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # The attestation: a signing certificate for this run, and its record.
+      id-token: write
+      attestations: write
+    steps:
+      # `app` and `cli` upload archives, which keep their files' modes.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: daftar-*
           merge-multiple: true
+      # One file of checksums, for `sha256sum -c SHA256SUMS`.
+      - run: sha256sum daftar-*.tar.gz daftar-cli-*.zip > SHA256SUMS
+      # `gh attestation verify <file> -R elcuaderno/daftar-linux` then says
+      # that this workflow made the file, and from which commit.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            daftar-*.tar.gz
+            daftar-cli-*.zip
+            SHA256SUMS
       # GitHub fails a call now and then for some minutes: the Mac's 0.9.0
       # upload stopped half way and left an empty draft. Each call is tried
       # again, and the release stays a draft until every file is there and
@@ -98,6 +143,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          # There is no checkout for gh to read the repository from.
+          GH_REPO: ${{ github.repository }}
         run: |
           retry() {
             for wait in 10 20 40 80 0; do
@@ -108,10 +155,7 @@ jobs:
             done
           }
           tag="$GITHUB_REF_NAME"
-          files=(daftar-*.tar.gz daftar-cli-*.zip)
-          # One file of checksums, for `sha256sum -c SHA256SUMS`.
-          sha256sum "${files[@]}" > SHA256SUMS
-          files+=(SHA256SUMS)
+          files=(daftar-*.tar.gz daftar-cli-*.zip SHA256SUMS)
           # A create that made the release and then failed is not made twice.
           draft() { gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --draft --verify-tag --title "$tag" --generate-notes; }
           retry draft
@@ -186,21 +230,41 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/login-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
       - name: The tags
         id: tags
         run: |
           version=$(cat VERSION)
           echo "tags=ghcr.io/elcuaderno/daftar-cli:$version,ghcr.io/elcuaderno/daftar-cli:latest" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v7
+      # With no cache: the image is a release too. It is tried before it is
+      # pushed, and the push reuses this build's layers.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: packaging/docker/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: daftar-cli:check
+      - name: The image starts, and not as root
+        run: |
+          docker run --rm daftar-cli:check --version
+          test "$(docker run --rm --entrypoint id daftar-cli:check -u)" = 10001
+      - id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: packaging/docker/Dockerfile
@@ -212,8 +276,10 @@ jobs:
             org.opencontainers.image.version=${{ steps.tags.outputs.version }}
             org.opencontainers.image.licenses=GPL-3.0-only
             org.opencontainers.image.description=daftar-cli: an Obsidian vault in Git on the command line, and as an MCP server over HTTP
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/elcuaderno/daftar-cli
+          subject-digest: ${{ steps.image.outputs.digest }}
 
   aur:
     # daftar-bin and daftar-cli-bin are built from the release's tarballs, so
@@ -221,7 +287,7 @@ jobs:
     # of a key only for this job, added to the AUR account.
     needs: release
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    container: archlinux:latest # zizmor: ignore[unpinned-images]
     permissions:
       contents: write
     env:
@@ -233,9 +299,13 @@ jobs:
       - run: pacman -Syu --noconfirm --needed base-devel pacman-contrib git openssh just
       # The PKGBUILDs are committed back to main, so the job works on main,
       # not on the tag's detached HEAD.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          # `just aur-push` pushes to main with them.
+          persist-credentials: true
+      # The container's root does not own the checkout, and git, which
+      # `just aur-push` runs, refuses a repository of another user.
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: The AUR's key
         env:
