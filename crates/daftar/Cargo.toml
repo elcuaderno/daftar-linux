@@ -15,6 +15,9 @@ gtk = { version = "0.11.5", package = "gtk4", features = ["v4_14"] }
 include_dir = "0.7.4"
 mime_guess = "2.0.5"
 pangocairo = "0.22.9"
+# GTK's own Pango, named only to turn on `add_font_file` (`fonts.rs`): the
+# code says `gtk::pango`. GTK 4.18, which libadwaita 1.7 comes with, needs 1.56 too.
+pango_1_56 = { version = "0.22.9", package = "pango", features = ["v1_56"] }
 notify = { version = "9.0.0", default-features = false }
 serde_json = "1.0.157"
 soup = { version = "0.9.0", package = "soup3" }

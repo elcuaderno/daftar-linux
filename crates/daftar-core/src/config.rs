@@ -224,9 +224,11 @@ theme = "system"
 dark_palette = "naz"
 # The size of a note's text, in points.
 text_size = 16
-# The font of notes, in the reader and the editor: a font family. Persian
-# always uses Vazirmatn.
-font = "Inter"
+# The font of notes, in the reader and the editor: a font family.
+# "system" is the system's font, with the title and the headings in
+# Literata; any other font is the headings' too. Persian always uses
+# Vazirmatn. Daftar ships both.
+font = "system"
 # Code and the editor's markup.
 code_font = "JetBrains Mono"
 # The widest a line of text is in the reader, in em of the text size:

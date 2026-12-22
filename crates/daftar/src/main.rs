@@ -23,6 +23,7 @@ mod epics;
 mod export;
 mod feed;
 mod files;
+mod fonts;
 mod graph;
 mod history;
 mod home;
@@ -33,6 +34,7 @@ mod neovim_session;
 mod notifier;
 mod page_header;
 mod palette;
+mod panda;
 mod picture_viewer;
 mod places;
 mod plan_day;
@@ -201,14 +203,17 @@ const ORGANISATION: &str = "https://github.com/elcuaderno";
 /// Daftar for Linux's repository, which Open Daftar on GitHub opens.
 const REPOSITORY: &str = "https://github.com/elcuaderno/daftar-linux";
 
-/// What the reading view bundles (`web/package.json`), each with its licence.
-const CREDITS: [(&str, &str); 6] = [
+/// What the reading view bundles (`web/package.json`, and the fonts of
+/// `web/src/fonts`), each with its licence.
+const CREDITS: [(&str, &str); 8] = [
     ("markdown-it", "MIT"),
     ("markdown-it-footnote", "MIT"),
     ("highlight.js", "BSD-3-Clause"),
     ("KaTeX", "MIT"),
     ("Mermaid", "MIT"),
     ("Lucide", "ISC"),
+    ("Literata", "OFL-1.1"),
+    ("Vazirmatn", "OFL-1.1"),
 ];
 
 /// About Daftar (`docs/specs/redesign.md`, section 9.2), the same content

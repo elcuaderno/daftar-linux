@@ -18,7 +18,7 @@ use daftar_core::{LinkCard, LinkPreview, PreviewBody};
 
 use super::Editor;
 use crate::editor_draw::Draw;
-use crate::editor_style::{Metrics, Styler};
+use crate::editor_style::{Metrics, Styler, heading_line};
 use crate::editor_view::EditorView;
 
 /// The card's width and height at most, the room to the link, the room it
@@ -192,14 +192,14 @@ impl Card {
     /// Shows [card] at [at], the link's rectangle in the parent, which is
     /// [width] px wide and [height] high. [path] is the note its head
     /// opens. The body is in [font] at [size] px, the note's at 0.9 em,
-    /// with the code font [code].
+    /// with the code font [code] and its headings in [heading].
     pub fn show(
         &self,
         at: gdk::Rectangle,
         (width, height): (i32, i32),
         card: &LinkCard,
         path: Option<String>,
-        (font, code, size): (&str, &str, f64),
+        (font, heading, code, size): (&str, Option<&'static str>, &str, f64),
         soft: bool,
     ) {
         let wide = card_width(width);
@@ -221,9 +221,16 @@ impl Card {
                 self.view.set_pixels_below_lines(gap);
                 self.view.set_pixels_inside_wrap(gap / 2);
                 self.styler.set_code_font(code);
+                self.styler.set_heading_face(heading);
                 self.styler.set_soft(soft);
                 let bracket = f64::from(self.view.create_pango_layout(Some("[")).pixel_size().0);
-                self.styler.set_metrics(Metrics { size, room: ROOM, bracket, ..Metrics::default() });
+                self.styler.set_metrics(Metrics {
+                    size,
+                    room: ROOM,
+                    bracket,
+                    heading_line: heading_line(&self.view, heading),
+                    ..Metrics::default()
+                });
                 self.styler.set_live(true);
                 self.buffer.set_text(lines);
                 self.styler.restyle_all();
@@ -485,10 +492,10 @@ impl Editor {
         let card = LinkPreview::card(&target, path.as_deref().filter(|_| text.is_some()), text.as_deref());
         let place = self.view.iter_location(&self.iter(link.0));
         let (x, y) = self.view.buffer_to_window_coords(gtk::TextWindowType::Widget, place.x(), place.y());
-        let (font, code, size, soft) = {
+        let (font, heading, code, size, soft) = {
             let settings = self.settings.borrow();
             let code = settings.file.string("appearance.code_font").filter(|f| !f.is_empty()).unwrap_or_else(|| "monospace".into());
-            (settings.font_css().0, code, settings.text_px() as f64, settings.soft_palette())
+            (settings.font_css().0, settings.heading_face(), code, settings.text_px() as f64, settings.soft_palette())
         };
         let opens = path.filter(|_| card.body != PreviewBody::Missing);
         self.card.show(
@@ -496,7 +503,7 @@ impl Editor {
             (self.view.width(), self.view.height()),
             &card,
             opens,
-            (&font, &code, size),
+            (&font, heading, &code, size),
             soft,
         );
         self.hover.shown.set(Some(link));

@@ -2,7 +2,7 @@
 //! the same renderer Daftar for macOS uses.
 //!
 //! The page is served from two URI schemes: `daftar:` for the reader's own
-//! files, built into the binary, and `vault:` for the vault's files, which
+//! files and fonts, built into the binary, and `vault:` for the vault's files, which
 //! is how an embedded image is loaded. A third, `daftar-remote:`, serves a
 //! picture from the web the person clicked while `appearance.remote_images`
 //! is off. From the network the page loads `https:` pictures and nothing
@@ -37,6 +37,11 @@ static READER: Dir = include_dir!("$CARGO_MANIFEST_DIR/reader");
 /// A text file of the bundle, as `tasks.css`: the editor draws the reader's icons.
 pub(crate) fn asset(name: &str) -> Option<&'static str> {
     READER.get_file(name)?.contents_utf8()
+}
+
+/// Any file of the bundle, as `fonts/literata/Literata.ttf`: the editor has the page's fonts (`fonts.rs`).
+pub(crate) fn bundled(name: &str) -> Option<&'static [u8]> {
+    Some(READER.get_file(name)?.contents())
 }
 
 /// Front matter the reader does not print: the plugins' own keys.
@@ -549,6 +554,7 @@ impl Reader {
         object.insert("sectionBar".into(), json!(settings.section_bar()));
         object.insert("readingCaret".into(), json!(settings.reading_caret()));
         object.insert("fontText".into(), json!(font_text));
+        object.insert("fontHeading".into(), json!(settings.heading_css()));
         object.insert("fontCode".into(), json!(font_code));
         if !keep_scroll {
             if let Some(heading) = &request.heading {
@@ -933,11 +939,11 @@ fn register_schemes() {
         context.register_uri_scheme("daftar", |request| {
             let path = request.path().unwrap_or_default();
             let path = path.trim_start_matches('/');
-            match READER.get_file(path) {
-                Some(file) => {
+            match bundled(path) {
+                Some(data) => {
                     // A page no reader is known for gets the stricter policy.
                     let shown = remote_pictures(request).is_some_and(|remote| remote.borrow().shown);
-                    respond(request, Body::Bytes(file.contents()), path, page_policy(path, shown));
+                    respond(request, Body::Bytes(data), path, page_policy(path, shown));
                 }
                 None => fail(request),
             }
@@ -1820,6 +1826,17 @@ a: 1
         let unasked = RemotePictures::target("daftar-remote://picture/?url=https%3A%2F%2Fexample.org%2Funasked.png").unwrap();
         assert!(!pictures.allowed.contains(&unasked));
         assert_eq!(RemotePictures::target("daftar-remote://other/?url=https%3A%2F%2Fexample.org"), None);
+    }
+
+    /// The page's `@font-face` rules load these from its own scheme, as `font-src 'self'` lets them.
+    #[test]
+    fn the_page_has_the_fonts_it_names() {
+        for font in ["literata/Literata.ttf", "literata/Literata-Italic.ttf", "vazirmatn/Vazirmatn.ttf"] {
+            let path = format!("fonts/{font}");
+            assert!(bundled(&path).is_some_and(|data| data.starts_with(&[0, 1, 0, 0])), "{path}");
+            assert_eq!(media_type(&path), "font/ttf");
+        }
+        assert!(asset("reader.css").is_some_and(|css| css.contains("fonts/literata/Literata.ttf")));
     }
 
     #[test]

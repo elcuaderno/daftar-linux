@@ -917,6 +917,7 @@ dependencies = [
  "libadwaita",
  "mime_guess",
  "notify",
+ "pango",
  "pangocairo",
  "serde_json",
  "soup3",

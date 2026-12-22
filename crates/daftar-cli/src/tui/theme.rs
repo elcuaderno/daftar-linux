@@ -1,6 +1,8 @@
 //! Daftar's colors in a terminal: naz on dark and Daylight on light, the
-//! variables of `web/src/reader.css`. The window follows `appearance.theme`;
-//! "system" is dark, since a terminal does not say which it is.
+//! variables of `web/src/reader.css`, and the heading colours it had until the
+//! calm look: a terminal has one letter size, so the colour tells the level.
+//! The window follows `appearance.theme`; "system" is dark, since a terminal
+//! does not say which it is.
 
 use ratatui::style::{Color, Modifier, Style};
 

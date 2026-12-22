@@ -19,6 +19,23 @@ pub const BUNDLED: [(&str, &str); 5] = [
     ("emblem-important-symbolic", include_str!("../../../data/icons/emblem-important-symbolic.svg")),
 ];
 
+/// The symbolic icon of a place's icon key (section 11.3).
+pub fn icon_name(key: &str) -> &'static str {
+    match key {
+        "inbox" => "mail-inbox-symbolic",
+        "today" | "ready" => "emblem-ok-symbolic",
+        "upcoming" | "calendar" => "x-office-calendar-symbolic",
+        "waiting" => "avatar-default-symbolic",
+        "board" => "checkbox-checked-symbolic",
+        "epics" => "emoji-flags-symbolic",
+        "jobs" => "briefcase-symbolic",
+        "cards" => "view-paged-symbolic",
+        "updates" => "starred-symbolic",
+        "search" => "system-search-symbolic",
+        _ => "folder-symbolic",
+    }
+}
+
 /// Where in a search path's folder hicolor finds an icon.
 const PLACE: &str = "hicolor/scalable/actions";
 
@@ -67,7 +84,7 @@ mod tests {
         }
     }
 
-    /// Every icon the places and the empty states name is found, by the
+    /// Every icon the places name is found, by the
     /// theme or among the app's own (spec 11.3): none draws as a broken
     /// picture. Needs a display: `xvfb-run -a cargo test -p daftar --
     /// --ignored every_place_icon`.
@@ -81,7 +98,7 @@ mod tests {
         for key in
             ["inbox", "today", "upcoming", "calendar", "ready", "waiting", "board", "epics", "jobs", "cards", "updates", "search", "vault"]
         {
-            let name = crate::empty_state::icon_name(key);
+            let name = icon_name(key);
             assert!(theme.has_icon(name), "{key}: {name}");
         }
         // Settings' pages too, which name Adwaita's own.

@@ -51,7 +51,7 @@ use crate::editor_caret::Caret;
 use crate::editor_draw::Draw;
 use crate::editor_focus::Focus;
 use crate::editor_popup::{Choice, Popup};
-use crate::editor_style::{Metrics, Styler};
+use crate::editor_style::{Metrics, Styler, heading_line};
 use crate::editor_view::EditorView;
 use crate::neovim_session::{self, Event, MenuItem, NeovimSession};
 use crate::settings::AppSettings;
@@ -686,6 +686,7 @@ impl Editor {
         let code = settings.file.string("appearance.code_font").filter(|f| !f.is_empty()).unwrap_or_else(|| "monospace".into());
         self.font_css.load_from_string(&format!("textview.daftar-editor {{ font-family: {text}; font-size: {size}px; }}"));
         self.styler.set_code_font(&code);
+        self.styler.set_heading_face(settings.heading_face());
         self.styler.set_live(settings.file.bool("editor.live_preview").unwrap_or(true));
         self.styler.set_soft(settings.soft_palette());
         self.focus.set_on(settings.focus());
@@ -733,7 +734,8 @@ impl Editor {
         // A wide table may grow past the measure (`docs/specs/wide-blocks.md`);
         // with no measure there is nothing to grow past.
         let wide = if width > 0.0 { blocks * size } else { 0.0 };
-        self.styler.set_metrics(Metrics { size, room, bracket, line, mono, pane: pane.max(0.0), wide });
+        let heading_line = heading_line(&self.view, self.styler.heading_face());
+        self.styler.set_metrics(Metrics { size, room, bracket, line, mono, pane: pane.max(0.0), wide, heading_line });
     }
 
     /// The measure follows the pane's width, and the late chips the day.
