@@ -11,7 +11,7 @@ A spec says what the Markdown looks like, how each app reads and writes it, what
 | [Properties: the front matter as a form](properties.md) | macOS (`4c26615`), Linux 0.8.1, Android 0.61.0 |
 | [Export: a note as a PDF, by `daftar-cli export`](export.md) | Linux 0.9.0, macOS 0.14.0, Android 0.61.0 (its own PDF writer, without logos, math, Mermaid or footnotes) |
 | [Repeating by the Jalali calendar](jalali-recurrence.md) | Linux 0.13.0, macOS 0.15.0, Android 0.60.0 |
-| [A Jalali task's days in the Jalali calendar](jalali-dates-on-tasks.md) | Not released yet |
+| [A Jalali task's days in the Jalali calendar](jalali-dates-on-tasks.md) | macOS 0.38.1, Linux 0.39.0, Android 0.74.0 |
 | [The holidays of a place, and the day picker](calendar-events.md) | Linux 0.14.0, macOS 0.16.0; not Android yet |
 | [Pictures from the web, only when asked](remote-images.md) | Linux 0.18.0, macOS 0.16.0, Android 0.61.0 |
 | [New Task, and the created date in the task form](new-task.md) | macOS 0.19.0, Linux 0.22.0, Android 0.62.0 |
@@ -36,7 +36,7 @@ A spec says what the Markdown looks like, how each app reads and writes it, what
 | [Daftar's own settings in place of `.obsidian/`](no-obsidian-folder.md) | Linux 0.33.0 (with `daftar-cli migrate-obsidian`), macOS 0.30.0, Android 0.70.0
 | [More of a vault's own settings: the working day, tasks, the digest, the job search, rules and folders](more-vault-settings.md) | Linux 0.33.0, macOS 0.30.0, Android 0.70.0 (no job board on the phone; the folder direction in its reader only)
 | [The MCP server over HTTP: `daftar-cli mcp --http`](mcp-http.md) | Linux 0.36.0 (`daftar-cli`, and the image `ghcr.io/elcuaderno/daftar-cli`); macOS runs `daftar-cli` |
-| [Work items: epics, IDs, dependencies, waiting, and the archive](work-items.md) | Not released yet |
-| [The redesign, waves 1 and 2: places, areas and the focus, a shorter Today, one command table](redesign.md) | Not released yet; the wave 1 releases ship `commands.json` version 1, the wave 2 releases version 2, and day planning version 3 |
-| [The look of a note: reader, editor and cursors](look.md) | Part 1 in Linux 0.30.0, macOS 0.27.0 and Android 0.67.0; part 2 in Linux 0.31.0, macOS 0.28.0 and Android 0.68.0. The spec's last table says what each app still lacks |
-| [Planning the day across calendars: meetings by area, hours per area, a day plan, time blocked in the calendars](day-planning.md) | Linux 0.39.0 (with `daftar-cli plan` and the `plan_day` MCP tool), macOS 0.38.0, Android 0.74.0 (with the blocked time of section 4) |
+| [Work items: epics, IDs, dependencies, waiting, and the archive](work-items.md) | macOS 0.33.1, Linux 0.37.0, Android 0.71.0 |
+| [The redesign, waves 1 and 2: places, areas and the focus, a shorter Today, one command table](redesign.md) | macOS 0.33.1, Linux 0.37.0, Android 0.71.0, both waves at once with `commands.json` version 2 (version 1 was in no release); version 3 came with day planning |
+| [The look of a note: reader, editor and cursors](look.md) | Part 1 in Linux 0.30.0, macOS 0.27.0 and Android 0.67.0; part 2 in Linux 0.31.0, macOS 0.28.0 and Android 0.68.0. The calm look (heading colours, the typeface, the panda) is in Linux 0.42.0, macOS 0.39.0 and Android 0.80.0. The spec's last table says what each app still lacks |
+| [Planning the day across calendars: meetings by area, hours per area, a day plan, time blocked in the calendars](day-planning.md) | Linux 0.39.0 (with `daftar-cli plan` and the `plan_day` MCP tool), macOS 0.38.1, Android 0.74.0 (with the blocked time of section 4) |

@@ -5,6 +5,7 @@ pkgbase = daftar-bin
 	url = https://elcuaderno.github.io/
 	arch = x86_64
 	license = GPL-3.0-only
+	license = OFL-1.1
 	depends = gtk4
 	depends = libadwaita>=1.7
 	depends = webkitgtk-6.0

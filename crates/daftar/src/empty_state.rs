@@ -1,6 +1,6 @@
 //! The one empty-state component (`docs/specs/redesign.md`, section 11): an
-//! `adw::StatusPage` with the place's icon, the title, one line and at most
-//! one button, the words from `daftar_core::EmptyStates`. A page whose whole
+//! `adw::StatusPage` with the panda (`panda.rs`), the title, one line and at
+//! most one button, the words from `daftar_core::EmptyStates`. A page whose whole
 //! content is empty shows it; Today's Do today shows it compact.
 
 use std::rc::Rc;
@@ -12,23 +12,6 @@ use daftar_core::{EmptyAction, EmptyState};
 
 /// What a page does for an action that is its own: Show All Notes, Clear Filter, …
 pub type PageAction = Rc<dyn Fn(&EmptyAction)>;
-
-/// The symbolic icon of an icon key (section 11.3).
-pub fn icon_name(key: &str) -> &'static str {
-    match key {
-        "inbox" => "mail-inbox-symbolic",
-        "today" | "ready" => "emblem-ok-symbolic",
-        "upcoming" | "calendar" => "x-office-calendar-symbolic",
-        "waiting" => "avatar-default-symbolic",
-        "board" => "checkbox-checked-symbolic",
-        "epics" => "emoji-flags-symbolic",
-        "jobs" => "briefcase-symbolic",
-        "cards" => "view-paged-symbolic",
-        "updates" => "starred-symbolic",
-        "search" => "system-search-symbolic",
-        _ => "folder-symbolic",
-    }
-}
 
 /// [line] as Pango markup: escaped, and each span between backticks as code.
 pub fn line_markup(line: &str) -> String {
@@ -74,7 +57,8 @@ pub fn read_new_note_target(target: &str) -> (String, String, String) {
 /// page's own action goes to [page]; with none for it, the button is left out.
 pub fn empty_state(state: &EmptyState, compact: bool, page: Option<PageAction>) -> adw::StatusPage {
     let status = adw::StatusPage::builder()
-        .icon_name(icon_name(state.icon))
+        // Drawn for the eye only: the status page hides its picture from a screen reader.
+        .paintable(&crate::panda::Panda::new())
         // The title is plain text; only the description is markup.
         .title(state.title.as_str())
         .description(line_markup(&state.line))
@@ -124,6 +108,5 @@ mod tests {
         assert_eq!(read_new_note_target(&target), ("Companies".into(), String::new(), "---\njob_stage: applied\n---\n".into()));
         assert_eq!(action_of(&EmptyAction::ShowUpcoming).map(|(name, _)| name), Some("win.upcoming"));
         assert!(action_of(&EmptyAction::ClearFilter).is_none());
-        assert_eq!(icon_name("cards"), "view-paged-symbolic");
     }
 }

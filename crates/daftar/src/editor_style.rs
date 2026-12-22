@@ -17,8 +17,8 @@ use gtk::{glib, pango};
 
 use daftar_core::text::direction;
 use daftar_core::{
-    BlockState, CodeRole, Day, GridLine, GridRole, HighlightKind, HighlightSpan, LivePreview, MarkdownHighlighter, MarkdownTable,
-    PreviewAbove, PreviewBlock, PreviewParts, WideBlock,
+    BlockState, CodeRole, Day, GridLine, GridRole, HeadingLook, HighlightKind, HighlightSpan, LivePreview, MarkdownHighlighter,
+    MarkdownTable, NoteFaces, PreviewAbove, PreviewBlock, PreviewParts, WideBlock,
 };
 
 /// A color of the palette by name: (dark, light), as `NSPalette.pairs`.
@@ -32,9 +32,6 @@ fn pair(name: &str) -> (u32, u32) {
         // The reader's `--table-hairline`.
         "hairline" => (0x4A4A4A, 0xD8D5CC),
         "heading1" => (0xFFE0A0, 0xA85200),
-        "heading2" => (0xFFFF88, 0x8A6A00),
-        "heading3" => (0x60D8FF, 0x0070A0),
-        "heading4" => (0xE0FFD8, 0x0A7A48),
         "strong" => (0xFFB070, 0xA85200),
         "italic" => (0xB8FFD0, 0x0A7A48),
         "raw" => (0xFFD850, 0x8A6A00),
@@ -94,6 +91,9 @@ struct Look {
     flip: bool,
     /// Persian letters, in Vazirmatn as on the phone and the Mac.
     persian: bool,
+    /// A heading's letters, in the heading face when there is one. Its tag
+    /// is under every other: a link, code or Persian in it keeps its own.
+    heading: bool,
     /// A mark live preview hides.
     hidden: bool,
     /// Clear, at its own size: an empty `>` line of a callout keeps its height.
@@ -146,12 +146,27 @@ pub struct Metrics {
     pub mono: f64,
     pub pane: f64,
     pub wide: f64,
+    /// The part of its own height a line in the heading face takes, so it
+    /// is as high as in the text's face (`heading_line`).
+    pub heading_line: f64,
 }
 
 impl Default for Metrics {
     fn default() -> Self {
-        Metrics { size: 16.0, room: 32, bracket: 5.0, line: 0.0, mono: 0.0, pane: 0.0, wide: 0.0 }
+        Metrics { size: 16.0, room: 32, bracket: 5.0, line: 0.0, mono: 0.0, pane: 0.0, wide: 0.0, heading_line: 1.0 }
     }
+}
+
+/// The part of its own height a line in the heading face [face] takes in
+/// [view], so it is as high as a line in the text's face. 1 with no face.
+pub fn heading_line(view: &impl IsA<gtk::Widget>, face: Option<&str>) -> f64 {
+    let Some(face) = face else { return 1.0 };
+    let context = view.pango_context();
+    let text = context.font_description().unwrap_or_default();
+    let mut heading = text.clone();
+    heading.set_family(face);
+    let height = |font: &pango::FontDescription| f64::from(context.metrics(Some(font), None).height());
+    NoteFaces::line(height(&heading), height(&text))
 }
 
 impl Metrics {
@@ -286,6 +301,8 @@ pub struct Styler {
     tags: RefCell<HashMap<String, (gtk::TextTag, Look)>>,
     dark: std::cell::Cell<bool>,
     code_font: RefCell<String>,
+    /// The face of the headings; none while a font is chosen, which is theirs too.
+    heading_face: std::cell::Cell<Option<&'static str>>,
     /// The block lines as they were last styled.
     structure: RefCell<Vec<String>>,
     /// The styling of what came on screen, soon.
@@ -355,6 +372,7 @@ impl Styler {
             tags: RefCell::new(HashMap::new()),
             dark: std::cell::Cell::new(manager.is_dark()),
             code_font: RefCell::new("monospace".into()),
+            heading_face: std::cell::Cell::new(None),
             structure: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
             unstyled: RefCell::new(Vec::new()),
@@ -441,10 +459,21 @@ impl Styler {
         self.dress();
     }
 
+    /// The face the headings are set in, when no font is chosen.
+    pub fn heading_face(&self) -> Option<&'static str> {
+        self.heading_face.get()
+    }
+
+    pub fn set_heading_face(&self, face: Option<&'static str>) {
+        if self.heading_face.replace(face) != face {
+            self.dress();
+        }
+    }
+
     /// Every tag takes its look again: the scheme, the palette, a font or a size changed.
     fn dress(&self) {
         for (tag, look) in self.tags.borrow().values() {
-            apply_look(tag, look, self.dark.get(), &self.code_font.borrow(), self.metrics.get());
+            apply_look(tag, look, self.dark.get(), (&self.code_font.borrow(), self.heading_face.get()), self.metrics.get());
         }
     }
 
@@ -719,8 +748,12 @@ impl Styler {
         }
         let look = look();
         let tag = gtk::TextTag::new(Some(&format!("daftar:{name}")));
-        apply_look(&tag, &look, self.dark.get(), &self.code_font.borrow(), self.metrics.get());
+        apply_look(&tag, &look, self.dark.get(), (&self.code_font.borrow(), self.heading_face.get()), self.metrics.get());
         self.buffer.tag_table().add(&tag);
+        // Under every other tag, whichever was made first.
+        if look.heading {
+            tag.set_priority(0);
+        }
         self.tags.borrow_mut().insert(name.to_string(), (tag.clone(), look));
         // Marks always win: they are the top tags, and a hidden mark over
         // them. Each ranked tag goes to the top in the order of its rank.
@@ -1371,10 +1404,9 @@ impl Styler {
         match span.kind {
             HighlightKind::Heading(level) => {
                 // The reader's sizes, in one weight (docs/specs/look.md).
-                const SCALE: [f64; 6] = [1.6, 1.35, 1.12, 1.0, 1.0, 0.875];
-                const COLOR: [&str; 6] = ["heading1", "heading2", "heading3", "heading4", "pink", "purple"];
-                let at = (level.clamp(1, 6) - 1) as usize;
-                one(&format!("h{}", at + 1), Look { scale: Some(SCALE[at]), semibold: true, ..fg(COLOR[at]) })
+                let level = level.clamp(1, 6) as usize;
+                let look = HeadingLook::of(level);
+                one(&format!("h{level}"), Look { scale: Some(look.scale), semibold: true, heading: true, ..fg(look.colour) })
             }
             HighlightKind::Markup | HighlightKind::BlockId => {
                 // On a highlight the marks dim in the highlight's own text color.
@@ -1483,7 +1515,19 @@ impl Panels {
     }
 }
 
-fn apply_look(tag: &gtk::TextTag, look: &Look, dark: bool, code_font: &str, metrics: Metrics) {
+fn apply_look(tag: &gtk::TextTag, look: &Look, dark: bool, (code_font, heading_face): (&str, Option<&str>), metrics: Metrics) {
+    // First, since it takes the place of the tag's whole font: with a font
+    // chosen, the face it had goes.
+    if look.heading {
+        let mut font = pango::FontDescription::new();
+        if let Some(face) = heading_face {
+            font.set_family(face);
+            let size = NoteFaces::optical_size(look.scale.unwrap_or(1.0) * metrics.size);
+            font.set_variations(Some(&format!("opsz={size}")));
+        }
+        tag.set_font_desc(Some(&font));
+        tag.set_line_height(metrics.heading_line as f32);
+    }
     if let Some((name, alpha)) = look.fg {
         tag.set_foreground_rgba(Some(&rgba(name, alpha, dark)));
     }
@@ -1516,7 +1560,9 @@ fn apply_look(tag: &gtk::TextTag, look: &Look, dark: bool, code_font: &str, metr
         tag.set_justification(gtk::Justification::Right);
     }
     if look.persian {
-        tag.set_family(Some(PERSIAN_FONT));
+        tag.set_family(Some(NoteFaces::PERSIAN));
+        // A heading's line is cut to the text's height for Literata only.
+        tag.set_line_height(1.0);
     }
     if look.hidden {
         // Next to nothing and clear, as the Mac hides them. GtkTextView's
@@ -1576,10 +1622,6 @@ fn apply_look(tag: &gtk::TextTag, look: &Look, dark: bool, code_font: &str, metr
 /// Next to clear: GTK draws a colour with no alpha at all as a solid one.
 const CLEAR: gtk::gdk::RGBA = gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.002);
 
-/// The face Persian is drawn in wherever it appears; the reader's
-/// `Persian Fallback` is the same.
-pub const PERSIAN_FONT: &str = "Vazirmatn";
-
 /// The lines that open or close a block, as written, in order: where they
 /// are does not count, so a new line above a fence keeps the structure.
 /// The Mac's `EditorController.structure(of:)`.
@@ -1632,6 +1674,52 @@ mod tests {
         let byte = |c: f32| (c * 255.0).round() as u32;
         assert_eq!((byte(dark.red()), byte(dark.green()), byte(dark.blue())), (0xE9, 0xB8, 0x7D));
         assert_eq!((byte(light.red()), byte(light.green()), byte(light.blue())), (0xA8, 0x52, 0x00));
+    }
+
+    /// A heading's own look is under what it holds, whichever tag was made
+    /// first: a link keeps its colour, code its font, Persian Vazirmatn.
+    /// A chosen font takes Literata away. Needs a display: `xvfb-run -a
+    /// cargo test -p daftar -- --ignored a_heading_is_under_what_it_holds`.
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_heading_is_under_what_it_holds() {
+        gtk::init().unwrap();
+        adw::init().unwrap();
+        let buffer = gtk::TextBuffer::new(None);
+        let styler = Styler::new(&buffer);
+        styler.set_heading_face(Some(NoteFaces::HEADING));
+        buffer.set_text("[[Plan]] and `code` سلام\n\n## [[Plan]] and `code` سلام 12\n");
+        styler.restyle_all();
+        let table = buffer.tag_table();
+        let tag = |name: &str| table.lookup(&format!("daftar:{name}")).unwrap();
+        let heading = tag("h2");
+        assert_eq!((heading.priority(), heading.scale()), (0, 1.35));
+        assert_eq!(heading.family().as_deref(), Some("Literata"));
+        assert_eq!(heading.font_desc().and_then(|font| font.variations()).as_deref(), Some("opsz=21.6"));
+        assert_eq!(tag("persian").family().as_deref(), Some("Vazirmatn"));
+        // ASCII digits after Persian words are the heading's.
+        let digits = buffer.iter_at_offset(buffer.char_count() - 2);
+        assert!(digits.has_tag(&heading) && !digits.has_tag(&tag("persian")));
+        styler.set_heading_face(None);
+        assert!(!heading.is_family_set() && heading.is_weight_set());
+    }
+
+    /// Every heading reads at 4.5:1 on the page in the three palettes, the
+    /// muted level 6 too.
+    #[test]
+    fn a_heading_of_every_level_reads_in_every_palette() {
+        let luminance = |c: gtk::gdk::RGBA| {
+            let linear = |v: f32| if v <= 0.04045 { f64::from(v) / 12.92 } else { ((f64::from(v) + 0.055) / 1.055).powf(2.4) };
+            0.2126 * linear(c.red()) + 0.7152 * linear(c.green()) + 0.0722 * linear(c.blue())
+        };
+        for (dark, soft) in [(false, false), (true, false), (true, true)] {
+            let page = luminance(rgba_in("background", 1.0, dark, soft));
+            for level in 1..=6 {
+                let words = luminance(rgba_in(HeadingLook::of(level).colour, 1.0, dark, soft));
+                let contrast = (page.max(words) + 0.05) / (page.min(words) + 0.05);
+                assert!(contrast >= 4.5, "level {level}, dark {dark}, soft {soft}: {contrast:.2}");
+            }
+        }
     }
 
     /// A span on a line of a drawn panel takes the panel's look; the lines are in order.

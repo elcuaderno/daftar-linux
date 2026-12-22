@@ -1,15 +1,15 @@
 # The look of a note: reader, editor and cursors
 
-How a note is drawn when it is read and when it is edited, in the three apps. The look was decided on 2026-11-22 ("naz, refined"): the palettes stay, and the decoration that carried no meaning goes. This spec is the one text the apps are built against; a colour or a size that changes here changes in each app.
+How a note is drawn when it is read and when it is edited, in the three apps. The look was decided on 2026-11-22 ("naz, refined"): the palettes stay, and the decoration that carried no meaning goes. This spec is the one text the apps are built against; a colour or a size that changes here changes in each app. The calm look (2026-12-22) changed three parts of it: the headings' colours, the typeface and the empty pages. Too many colours had the same strength, so nothing led the eye.
 
 ## What the look keeps and what it drops
 
-A colour says what a thing is: a heading's level, bold text, code, a link, a callout's kind, a highlight's colour, a task's status, a date that is late. Nothing else is coloured, and nothing is a gradient.
+A colour says what a thing is: a note's title and its first heading, bold text, code, a link, a callout's kind, a highlight's colour, a task's status, a date that is late. Nothing else is coloured, and nothing is a gradient.
 
 | Part | Rule |
 | --- | --- |
-| Title | The heading 1 colour, weight 750, 1.9 em. No gradient. |
-| Headings | One weight (650; 600 for levels 5 and 6). The level is the size and the colour: 1.6, 1.35, 1.12, 1, 1 and 0.875 em. No rule under a heading and no bar beside it. |
+| Title | Literata, the heading 1 colour, weight 750, 1.9 em. No gradient. |
+| Headings | One weight (650; 600 for levels 5 and 6). The level is the size: 1.6, 1.35, 1.12, 1, 1 and 0.875 em. Level 1 has the heading 1 colour, levels 2 to 5 the text colour, and level 6 the muted colour, in the reader and the editor and in the three palettes. In Literata ([Typeface](#typeface)). No rule under a heading and no bar beside it. |
 | Bold | The strong colour, weight 650. |
 | Italic | Slanted, in the text's colour. |
 | Highlight | A tint under the text (the highlight colour at 24%, 20% in a callout), and the text keeps its own colours. The six colours of `==🔴…==` tint the same way. At 32% Daylight's tints were muddy and naz's light words lost their contrast on the bright ones. In the reader, bold words and links on a tint take the text colour, a link with its underline and a tag with an outline in its own colour, since none of their colours reads on every tint. The colour is a meaning, so a screen reader hears its name ("red highlight"), which is not drawn, copied or found; and when the system asks for more contrast, each colour has a line of its own kind under the words too: red wavy, orange dashed, green plain, blue dotted, purple double, yellow under and over. |
@@ -50,6 +50,25 @@ naz, soft is naz with the colour strength capped, for long sessions. It is made 
 The default text size is 16 (`appearance.text_size`) and the default measure is 35 em (`appearance.text_width`), about 70 letters in a line. The line height is 1.65, and 2 for a right-to-left block. A config file that sets a size or a width keeps it.
 
 The reader and the editor have the same size, line height and measure, so a line stays where it is when the mode changes.
+
+## Typeface
+
+| Letters | Face |
+| --- | --- |
+| The title and the headings of a note | Literata, with its weight and optical size axes. The optical size is the heading's own size. |
+| Text | The system's face, as before. |
+| Persian and Arabic letters, in headings and text | Vazirmatn. Never Latin letters or ASCII digits, also in a line that has both. |
+| Code, the app's own labels, the terminal, a PDF export | As before. |
+
+**The app ships both fonts**, so neither depends on what the computer has, and neither is ever loaded from the network. The files are those of google/fonts, under the SIL Open Font License 1.1: each `OFL.txt` goes where its font goes, and About names both fonts in its credits. The desktops keep them in the reader page (`web/src/fonts/`), and the editor uses the same files.
+
+**A chosen font wins.** With `appearance.font` set, by the person or the vault, that font draws the headings too. The names of the system's own face (no value, a blank one, `system`, `SF Pro`, `-apple-system`) choose nothing, since a config file is written with one of them: the headings are then in Literata. There is no other setting. The host gives the page the chosen font as `fontHeading`, and nothing while none is chosen.
+
+**Sizes and lines stay.** Literata's own line is taller than a system face's, so an editor draws a heading's line at the height it had in the text's face, and the text under a heading stays where it was.
+
+## Empty pages
+
+The empty-state component ([redesign.md](redesign.md) §11) shows a small panda with a book in place of the place's icon: one line drawing in one colour, the same `panda-empty.svg` in the three apps, in the colour the icon had. It is decoration, so a screen reader does not hear it. The words, the action and the compact form do not change, and the icons of §11.3 stay on the sidebar's and the drawer's rows.
 
 ## Cursors
 
@@ -355,7 +374,7 @@ Resting the pointer on a link to a note shows a small card with the note's title
 
 | Part | Rule |
 | --- | --- |
-| Head | The note's title, weight 700, in the accent. After it, `› Heading` in the heading 3 colour when the link names a heading. At the end side, the note's folder as `A › B` in the secondary grey, 0.82 em. The head is on the panel colour with a hairline under it and stays while the body scrolls. |
+| Head | The note's title, weight 700, in the accent. After it, `› Heading` in the text colour when the link names a heading. At the end side, the note's folder as `A › B` in the secondary grey, 0.82 em. The head is on the panel colour with a hairline under it and stays while the body scrolls. |
 | Body | The note's first lines (`LinkPreview.excerpt`, below), at 0.9 em. The reader draws them as it draws a note; the editor draws them with the editor's styles, marks hidden. |
 | A link to a heading | The first lines of that heading's section, without the heading itself. |
 | A link to a block | That block alone. |
@@ -538,9 +557,22 @@ Settings: the phone reads `editor.live_preview` and `editor.format_bar` (shared)
 
 ## Tests every app has
 
-- naz, soft: the accent `#ffb040` becomes `#e9b87d`, heading 2 `#ffff88` becomes `#e3e499`, the green `#20ffa0` becomes `#a3ecbf`, the red `#ff5070` becomes `#e1717e`, the grey `#a8a8a0` stays.
+- naz, soft: the accent `#ffb040` becomes `#e9b87d`, the yellow `#ffff88` becomes `#e3e499`, the green `#20ffa0` becomes `#a3ecbf`, the red `#ff5070` becomes `#e1717e`, the grey `#a8a8a0` stays.
 - With no setting, the text size is 16 and the measure is 35 em.
 - A heading in the editor is 1.6 times the text size at level 1.
+
+## Tests every app has (the calm look)
+
+Each app names them in its own style (`only_the_first_heading_has_a_colour_of_its_own` in Rust).
+
+1. `onlyTheFirstHeadingHasAColourOfItsOwn`: the colours of levels 1 to 6 are heading 1, text, text, text, text and muted, in the reader and the editor.
+2. `aHeadingsSizeIsItsLevels`: 1.6, 1.35, 1.12, 1, 1 and 0.875 times the text size, as before.
+3. `aHeadingOfEveryLevelReadsInEveryPalette`: each level's colour has 4.5:1 or more on the page in Daylight, naz and naz, soft. Level 6 is the lowest: `#6a6a62` on `#faf9f5`, `#a8a8a0` on `#323232` and on `#2f2f2d`.
+4. `aChosenFontIsTheHeadingsToo`: with no value, `system` or `SF Pro` the headings are in Literata; with `Inter` they are in Inter.
+5. `persianIsInVazirmatn`: in the heading `## Plan سلام 12` the Persian word is in Vazirmatn, and `Plan` and `12` are in the heading's face.
+6. `theFontsAreShipped`: the app has the three font files (Literata, its italic, Vazirmatn) with their licences, and About names both.
+7. `aHeadingsLineKeepsItsHeight` (the editors): a heading's line in Literata is as high as in the text's face.
+8. `anEmptyPageHasThePanda`: the empty state shows the drawing, and a screen reader is given the title and the line only.
 
 ## Tests every app has (part 2)
 
@@ -620,4 +652,7 @@ The table says what is built. What is built is not all proven: until each of the
 | Part 2: Linux, the caret in the accent and the editor's measure | does not apply | done | does not apply |
 | Part 2: Android, the editor with part 1, the task box and date chips | does not apply | does not apply | done in 0.68.0: Edit in a note's menu; every key lays out the whole note, so a very long note may be slow |
 | The reading caret (`appearance.reading_caret`) | done | done (the Mac's page; its tests in a web view run on the Mac only) | not done: the phone's reader has no reading cursor |
+| The calm look: heading colours, reader and editor | done in 0.39.0 | done in 0.42.0: looked at on a virtual screen only; the reader is the Mac's page | done in 0.80.0 |
+| The calm look: Literata and Vazirmatn shipped | done in 0.39.0 | done in 0.42.0: looked at on a virtual screen only | done in 0.80.0 |
+| The calm look: the panda on empty pages | done in 0.39.0 | done in 0.42.0: looked at on a virtual screen only | done in 0.80.0 |
 | One palette file with generators | not started | not started | not started |

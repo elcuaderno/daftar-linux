@@ -20,7 +20,7 @@ use daftar_core::{
     SidebarSection as Section, TaskView, VaultIndex,
 };
 
-use crate::empty_state::icon_name;
+use crate::icons::icon_name;
 use crate::store::VaultStore;
 
 /// What each row counts, read from [store]'s index: the tasks, the work

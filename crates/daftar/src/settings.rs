@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use daftar_core::jalali::Jalali;
-use daftar_core::{Calendar, CalendarEvent, CalendarEvents, ConfigFile, Day, Happening, Place, Settings, Value};
+use daftar_core::{Calendar, CalendarEvent, CalendarEvents, ConfigFile, Day, Happening, NoteFaces, Place, Settings, Value};
 
 /// `appearance.persian_calendar`, for the pages that show a date and do not
 /// hold the settings: the home page, Today, a daily note's subtitle.
@@ -343,12 +343,23 @@ impl AppSettings {
         self.file.bool("appearance.reading_caret").unwrap_or(false)
     }
 
+    /// The face the headings take, or none when a font is chosen: then that
+    /// font is theirs too.
+    pub fn heading_face(&self) -> Option<&'static str> {
+        NoteFaces::heading(self.file.string("appearance.font").as_deref())
+    }
+
+    /// The headings' font families as CSS while a font is chosen; none
+    /// leaves the page's headings in its own Literata.
+    pub fn heading_css(&self) -> Option<String> {
+        self.heading_face().is_none().then(|| self.font_css().0)
+    }
+
     /// The reader's font families as CSS, Persian always cascading to Vazirmatn.
     pub fn font_css(&self) -> (String, String) {
         let font = self.file.string("appearance.font").unwrap_or_default();
         let text = match font.to_lowercase().as_str() {
-            // The macOS names, from a config file kept in dotfiles for both apps.
-            "" | "system" | "sf pro" | "-apple-system" => "system-ui".to_string(),
+            _ if NoteFaces::is_system(&font) => "system-ui".to_string(),
             "serif" | "new york" | "ui-serif" => "serif".to_string(),
             _ => format!("\"{font}\", system-ui"),
         };
@@ -384,6 +395,18 @@ pub fn scaled(size: i64, scale: f64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With no font chosen the headings are Literata; a chosen one is theirs too.
+    #[test]
+    fn a_chosen_font_is_the_headings_too() {
+        let of = |text: &str| AppSettings::of(PathBuf::new(), text);
+        for none in ["", "[appearance]\nfont = \"system\"\n", ConfigFile::TEMPLATE] {
+            assert_eq!((of(none).heading_face(), of(none).heading_css()), (Some("Literata"), None));
+        }
+        let inter = of("[appearance]\nfont = \"Inter\"\n");
+        assert_eq!(inter.heading_face(), None);
+        assert_eq!(inter.heading_css().as_deref(), Some("\"Inter\", system-ui, \"Persian Fallback\", sans-serif"));
+    }
 
     #[cfg(unix)]
     #[test]

@@ -38,13 +38,15 @@ install-cli:
     cargo build --release -p daftar-cli
     install -Dm755 target/release/daftar-cli ~/.local/bin/daftar-cli
 
-# Installs for this user: the binaries, the desktop entry, its metainfo and the icon. The desktop's list of what opens a file or a link is made again, so `daftar:` links work at once.
+# Installs for this user: the binaries, the desktop entry, its metainfo, the icon and the licences of the fonts in the binary. The desktop's list of what opens a file or a link is made again, so `daftar:` links work at once.
 install: app
     install -Dm755 target/release/daftar ~/.local/bin/daftar
     install -Dm755 target/release/daftar-cli ~/.local/bin/daftar-cli
     install -Dm644 data/me.parham1995.notes.desktop ~/.local/share/applications/me.parham1995.notes.desktop
     install -Dm644 data/me.parham1995.notes.png ~/.local/share/icons/hicolor/256x256/apps/me.parham1995.notes.png
     install -Dm644 data/me.parham1995.notes.metainfo.xml ~/.local/share/metainfo/me.parham1995.notes.metainfo.xml
+    install -Dm644 web/src/fonts/literata/OFL.txt ~/.local/share/licenses/daftar/literata-OFL.txt
+    install -Dm644 web/src/fonts/vazirmatn/OFL.txt ~/.local/share/licenses/daftar/vazirmatn-OFL.txt
     ! command -v update-desktop-database >/dev/null || update-desktop-database ~/.local/share/applications
 
 # Cuts a release: `just release 0.2.0` sets the version everywhere, commits, tags and pushes. The tag's CI publishes the binaries, then starts the tap's bump and moves the AUR packages to them.

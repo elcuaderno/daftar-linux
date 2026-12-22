@@ -179,7 +179,7 @@ mod tests {
         assert_eq!(states.len(), 1);
         assert_eq!(states[0].title(), "All clear");
         assert_eq!(states[0].description().as_deref(), Some("No task can be started today."));
-        assert_eq!(states[0].icon_name().as_deref(), Some("emblem-ok-symbolic"));
+        assert!(states[0].paintable().is_some_and(|picture| picture.is::<crate::panda::Panda>()));
         let buttons: Vec<gtk::Button> =
             crate::page_header::descendants(states[0].upcast_ref()).into_iter().filter_map(|w| w.downcast::<gtk::Button>().ok()).collect();
         assert_eq!(buttons.len(), 1);

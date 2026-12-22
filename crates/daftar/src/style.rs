@@ -224,11 +224,11 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-column .column-dot { border-radius: 999px; min-width: 9px; min-height: 9px; }\n\
          image.folder-logo { border-radius: 3px; }\n\
          .daftar-outline label.outline-h1 { color: @daftar_ink_accent; font-weight: 600; }\n\
-         .daftar-outline label.outline-h2 { color: @daftar_ink_yellow; font-weight: 600; }\n\
-         .daftar-outline label.outline-h3 { color: @daftar_ink_blue; }\n\
-         .daftar-outline label.outline-h4 { color: @daftar_ink_green; }\n\
-         .daftar-outline label.outline-h5 { color: @daftar_ink_pink; }\n\
-         .daftar-outline label.outline-h6 { color: @daftar_ink_purple; }\n\
+         .daftar-outline label.outline-h2 { color: @daftar_text; font-weight: 600; }\n\
+         .daftar-outline label.outline-h3 { color: @daftar_text; }\n\
+         .daftar-outline label.outline-h4 { color: @daftar_text; }\n\
+         .daftar-outline label.outline-h5 { color: @daftar_text; }\n\
+         .daftar-outline label.outline-h6 { color: @daftar_muted; }\n\
          .daftar-tags link { color: @daftar_ink_pink; }\n\
          .daftar-vim-cursor { background-color: alpha(@daftar_accent, 0.45); border-radius: 2px; }\n\
          .daftar-vim-cursor.bar { background-color: @daftar_accent; border-radius: 1px; }\n\
@@ -304,7 +304,7 @@ fn css(palette: &[(&str, &str)]) -> String {
          .daftar-link-card .card-head { background-color: @daftar_panel; border-bottom: 1px solid @daftar_rule; border-radius: 11px 11px 0 0; padding: 7px 12px; }\n\
          .daftar-link-card .card-title { font-weight: 700; color: @daftar_ink_accent; }\n\
          .daftar-link-card .card-title.missing { font-weight: 400; color: @daftar_muted; }\n\
-         .daftar-link-card .card-heading { color: @daftar_ink_blue; }\n\
+         .daftar-link-card .card-heading { color: @daftar_text; }\n\
          .daftar-link-card .card-folder { color: @daftar_muted; font-size: 0.82em; }\n\
          .daftar-link-card .card-words { font-style: italic; color: @daftar_muted; padding: 10px 12px; }\n\
          .daftar-link-card scrolledwindow, .daftar-link-card textview, .daftar-link-card textview text { background: none; }\n",
@@ -368,6 +368,7 @@ fn adwaita(palette: &[(&str, &str)]) -> String {
 pub fn install() {
     let Some(display) = gdk::Display::default() else { return };
     crate::icons::install(&display);
+    crate::fonts::install();
     let provider = gtk::CssProvider::new();
     let manager = adw::StyleManager::default();
     let load = {
