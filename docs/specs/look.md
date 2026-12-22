@@ -652,7 +652,7 @@ The table says what is built. What is built is not all proven: until each of the
 | Part 2: Linux, the caret in the accent and the editor's measure | does not apply | done | does not apply |
 | Part 2: Android, the editor with part 1, the task box and date chips | does not apply | does not apply | done in 0.68.0: Edit in a note's menu; every key lays out the whole note, so a very long note may be slow |
 | The reading caret (`appearance.reading_caret`) | done | done (the Mac's page; its tests in a web view run on the Mac only) | not done: the phone's reader has no reading cursor |
-| The calm look: heading colours, reader and editor | in progress on `feat/calm-look`, not released | in progress on `feat/calm-look`, not released: written and type-checked, not run in the app; the reader is the Mac's page | in progress on `feat/calm-look`, not released |
-| The calm look: Literata and Vazirmatn shipped | in progress on `feat/calm-look`, not released | in progress on `feat/calm-look`, not released: written and type-checked, not run in the app | in progress on `feat/calm-look`, not released |
-| The calm look: the panda on empty pages | in progress on `feat/calm-look`, not released | in progress on `feat/calm-look`, not released: written and type-checked, not run in the app | in progress on `feat/calm-look`, not released |
+| The calm look: heading colours, reader and editor | done in 0.39.0 | done in 0.42.0: looked at on a virtual screen only; the reader is the Mac's page | done in 0.80.0 |
+| The calm look: Literata and Vazirmatn shipped | done in 0.39.0 | done in 0.42.0: looked at on a virtual screen only | done in 0.80.0 |
+| The calm look: the panda on empty pages | done in 0.39.0 | done in 0.42.0: looked at on a virtual screen only | done in 0.80.0 |
 | One palette file with generators | not started | not started | not started |

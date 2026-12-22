@@ -10,7 +10,7 @@ use gtk::glib;
 const SVG: &str = include_str!("../../../data/panda-empty.svg");
 const SIDE: f64 = 96.0;
 /// The width of its lines, in the same units.
-const LINE: f32 = 3.0;
+const LINE: f32 = 2.5;
 
 /// The `d` of each path of [svg].
 fn paths(svg: &str) -> impl Iterator<Item = &str> {
