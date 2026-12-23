@@ -14,6 +14,22 @@ jobs:
   actionlint:
     uses: elcuaderno/.github/.github/workflows/actionlint.yaml@main # zizmor: ignore[unpinned-uses]
 
+  features:
+    # The table of docs/specs/README.md, and the features.json it is made
+    # from, held to the code and to the tags. No other job needs this one, so
+    # a wrong row turns the run red and never stops a release.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The tags, with their files.
+          fetch-depth: 0
+      - run: node tools/features.mjs check
+      - run: node tools/features.mjs table --check
+      # A warning only: the other apps' mains move without this repository.
+      - run: node tools/features.mjs stale
+
   test:
     runs-on: ubuntu-latest
     # Arch has the newest GTK, libadwaita and WebKitGTK, as the machines

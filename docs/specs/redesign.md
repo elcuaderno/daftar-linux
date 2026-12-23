@@ -472,7 +472,7 @@ Commands made from the vault are not rows: one per vault ("Switch to Vault: Work
 - **macOS** keeps a copy at `Sources/DaftarUI/Resources/commands.json` (a `.copy` resource beside `Reader`), and **Android** at `core/src/main/resources/commands.json`, read through the class loader so the JVM tests read it too.
 - `just commands` in `daftar-mac` and `daftar-android` copies the file from the sibling checkout, `../daftar-linux/docs/specs/commands.json`, and fails when there is none.
 - The parity test `theCopyIsTheSpecs` (§17, test 30) compares the copy byte for byte with the sibling checkout when it is there, and on CI with the file `COMMANDS_JSON` names, which the workflow fetches from `daftar-linux`'s `main`. A change to the table is one commit in `daftar-linux` and one `just commands` commit in each other app, as a spec change is now.
-- `version` goes up by one at every change, and `README.md`'s row for this spec names the version each release ships.
+- `version` goes up by one at every change, and this spec's note in `features.json` names the version the releases ship.
 
 ### 8.3 The table in wave 1 and wave 2
 

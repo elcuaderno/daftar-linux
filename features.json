@@ -1,0 +1,602 @@
+{
+  "specs": {
+    "task-reasons-and-statuses": {
+      "title": "Task reasons and custom statuses"
+    },
+    "outline-closing-and-heading-sort": {
+      "title": "Outline: closing headings and sorting the headings under one",
+      "command": "structure.sort-headings"
+    },
+    "properties": {
+      "title": "Properties: the front matter as a form"
+    },
+    "export": {
+      "title": "Export: a note as a PDF, by `daftar-cli export`",
+      "command": "note.export-pdf"
+    },
+    "jalali-recurrence": {
+      "title": "Repeating by the Jalali calendar"
+    },
+    "jalali-dates-on-tasks": {
+      "title": "A Jalali task's days in the Jalali calendar"
+    },
+    "calendar-events": {
+      "title": "The holidays of a place, and the day picker"
+    },
+    "remote-images": {
+      "title": "Pictures from the web, only when asked"
+    },
+    "new-task": {
+      "title": "New Task, and the created date in the task form",
+      "command": "file.new-task"
+    },
+    "quick-add": {
+      "title": "Quick add: a new task typed as one line"
+    },
+    "cli-json": {
+      "title": "daftar-cli for a program: `--json` and `fmt --stdin`"
+    },
+    "problems-and-format": {
+      "title": "The Problems panel, and formatting a note on leaving the editor",
+      "command": "view.problems"
+    },
+    "drill-review": {
+      "title": "Review Cards: the drills in the app",
+      "command": "go.review-cards"
+    },
+    "job-board": {
+      "title": "The job search's board",
+      "command": "go.job-search"
+    },
+    "meaning-search": {
+      "title": "Search by meaning and related notes"
+    },
+    "weekly-review": {
+      "title": "The weekly review page",
+      "command": "go.weekly-review"
+    },
+    "send-to-daftar": {
+      "title": "Send to Daftar from other apps"
+    },
+    "today-timeline": {
+      "title": "Today's timeline: meetings and timed tasks on one axis"
+    },
+    "folded-sections": {
+      "title": "Notes that open folded"
+    },
+    "language-server": {
+      "title": "The language server: `daftar-cli lsp`"
+    },
+    "read-only-vault": {
+      "title": "A read-only vault, and the clone's own git identity"
+    },
+    "git-trust": {
+      "title": "Whether git may run in a vault"
+    },
+    "vault-config": {
+      "title": "The app's settings from the vault"
+    },
+    "open-knowledge-format": {
+      "title": "The Open Knowledge Format: concepts in the vault, and the vault as a bundle"
+    },
+    "several-vaults": {
+      "title": "Several vaults on the desktop: a list, and a change without a restart"
+    },
+    "notification-rules": {
+      "title": "Notification rules: an alert when a note lacks today's heading"
+    },
+    "wide-blocks": {
+      "title": "Wide blocks: tables, code and pictures wider than the prose"
+    },
+    "no-obsidian-folder": {
+      "title": "Daftar's own settings in place of `.obsidian/`"
+    },
+    "more-vault-settings": {
+      "title": "More of a vault's own settings: the working day, tasks, the digest, the job search, rules and folders"
+    },
+    "mcp-http": {
+      "title": "The MCP server over HTTP: `daftar-cli mcp --http`"
+    },
+    "work-items": {
+      "title": "Work items: epics, IDs, dependencies, waiting, and the archive",
+      "command": "go.epics"
+    },
+    "redesign": {
+      "title": "The redesign, waves 1 and 2: places, areas and the focus, a shorter Today, one command table"
+    },
+    "look": {
+      "title": "The look of a note: reader, editor and cursors"
+    },
+    "day-planning": {
+      "title": "Planning the day across calendars: meetings by area, hours per area, a day plan, time blocked in the calendars",
+      "command": "file.plan-day"
+    },
+    "nesting-limits": {
+      "title": "Nesting limits: what a note may nest"
+    }
+  },
+  "features": {
+    "linux": {
+      "task-reasons-and-statuses": {
+        "state": "released",
+        "version": "0.6.0",
+        "evidence": [
+          "crates/daftar-core/src/task_line.rs#reason::"
+        ]
+      },
+      "outline-closing-and-heading-sort": {
+        "state": "released",
+        "version": "0.7.4",
+        "evidence": [
+          "crates/daftar-core/src/sections.rs#sort_children",
+          "crates/daftar/src/inspector.rs#Sort Headings Under"
+        ]
+      },
+      "properties": {
+        "state": "released",
+        "version": "0.8.1",
+        "evidence": [
+          "crates/daftar/src/properties_form.rs"
+        ]
+      },
+      "export": {
+        "state": "released",
+        "version": "0.9.0",
+        "evidence": [
+          "crates/daftar/src/export.rs#export"
+        ]
+      },
+      "jalali-recurrence": {
+        "state": "released",
+        "version": "0.13.0",
+        "evidence": [
+          "crates/daftar-core/src/task_line.rs#jalali"
+        ]
+      },
+      "jalali-dates-on-tasks": {
+        "state": "released",
+        "version": "0.39.0",
+        "evidence": [
+          "crates/daftar/src/task_rows.rs#repeats_by_jalali"
+        ]
+      },
+      "calendar-events": {
+        "state": "released",
+        "version": "0.14.0",
+        "evidence": [
+          "crates/daftar-core/src/calendar_events.rs",
+          "crates/daftar/src/day_picker.rs"
+        ]
+      },
+      "remote-images": {
+        "state": "released",
+        "version": "0.18.0",
+        "evidence": [
+          "crates/daftar-core/src/config.rs#remote_images"
+        ]
+      },
+      "new-task": {
+        "state": "released",
+        "version": "0.22.0",
+        "evidence": [
+          "crates/daftar/src/task_edit.rs#new_task"
+        ]
+      },
+      "quick-add": {
+        "state": "missing"
+      },
+      "cli-json": {
+        "state": "released",
+        "version": "0.25.0",
+        "note": "runs it for Problems and the formatter",
+        "evidence": [
+          "crates/daftar/src/daftar_cli.rs#--json"
+        ]
+      },
+      "problems-and-format": {
+        "state": "released",
+        "version": "0.25.0",
+        "evidence": [
+          "crates/daftar/src/problems_view.rs",
+          "crates/daftar-core/src/config.rs#format_on_save"
+        ]
+      },
+      "drill-review": {
+        "state": "missing"
+      },
+      "job-board": {
+        "state": "missing"
+      },
+      "meaning-search": {
+        "state": "partial",
+        "version": "0.20.0",
+        "lacks": "the search by meaning",
+        "note": "related notes in the inspector",
+        "evidence": [
+          "crates/daftar/src/related.rs#SemanticIndex"
+        ]
+      },
+      "weekly-review": {
+        "state": "missing"
+      },
+      "send-to-daftar": {
+        "state": "missing"
+      },
+      "today-timeline": {
+        "state": "released",
+        "version": "0.24.0",
+        "evidence": [
+          "crates/daftar/src/timeline_view.rs"
+        ]
+      },
+      "folded-sections": {
+        "state": "released",
+        "version": "0.27.0",
+        "evidence": [
+          "crates/daftar-core/src/config.rs#fold_sections"
+        ]
+      },
+      "language-server": {
+        "state": "not planned"
+      },
+      "read-only-vault": {
+        "state": "released",
+        "version": "0.28.0",
+        "evidence": [
+          "crates/daftar-core/src/git.rs#daftar.readonly"
+        ]
+      },
+      "git-trust": {
+        "state": "released",
+        "version": "0.41.0",
+        "evidence": [
+          "crates/daftar-core/src/git_trust.rs#untrusted_local_config",
+          "crates/daftar/src/vault_change.rs#git_trust"
+        ]
+      },
+      "vault-config": {
+        "state": "released",
+        "version": "0.28.0",
+        "parts": [
+          {
+            "what": "a setting changed in the app goes to the vault",
+            "version": "0.29.0"
+          }
+        ],
+        "evidence": [
+          "crates/daftar-core/src/vault_settings.rs#VaultSettings"
+        ]
+      },
+      "open-knowledge-format": {
+        "state": "released",
+        "version": "0.28.0",
+        "evidence": [
+          "crates/daftar-core/src/okf.rs",
+          "crates/daftar/src/inspector.rs#Okf"
+        ]
+      },
+      "several-vaults": {
+        "state": "released",
+        "version": "0.29.0",
+        "evidence": [
+          "crates/daftar-core/src/vaults.rs"
+        ]
+      },
+      "notification-rules": {
+        "state": "partial",
+        "version": "0.32.0",
+        "lacks": "an alert with no Markdown marks",
+        "evidence": [
+          "crates/daftar-core/src/notification_rules.rs",
+          "crates/daftar/src/notifier.rs#NotificationRule"
+        ]
+      },
+      "wide-blocks": {
+        "state": "released",
+        "version": "0.33.0",
+        "note": "the reader, and a wide table in the editor",
+        "evidence": [
+          "crates/daftar-core/src/wide_block.rs#block_width"
+        ]
+      },
+      "no-obsidian-folder": {
+        "state": "released",
+        "version": "0.33.0",
+        "evidence": [
+          "crates/daftar-core/src/own_settings.rs"
+        ]
+      },
+      "more-vault-settings": {
+        "state": "released",
+        "version": "0.33.0",
+        "evidence": [
+          "crates/daftar-core/src/folder_rules.rs",
+          "crates/daftar-core/src/settings.rs#working_day"
+        ]
+      },
+      "mcp-http": {
+        "state": "not planned"
+      },
+      "work-items": {
+        "state": "released",
+        "version": "0.37.0",
+        "evidence": [
+          "crates/daftar-core/src/work_items.rs",
+          "crates/daftar/src/epics.rs"
+        ]
+      },
+      "redesign": {
+        "state": "released",
+        "version": "0.37.0",
+        "note": "`commands.json` version 2 first, version 3 with day planning, in each app",
+        "evidence": [
+          "crates/daftar-core/src/today_layout.rs",
+          "crates/daftar/src/command_table.rs#CommandTable"
+        ]
+      },
+      "look": {
+        "state": "released",
+        "version": "0.30.0",
+        "parts": [
+          {
+            "what": "part 2",
+            "version": "0.31.0"
+          },
+          {
+            "what": "the calm look",
+            "version": "0.42.0"
+          }
+        ],
+        "evidence": [
+          "crates/daftar-core/src/soft_palette.rs",
+          "crates/daftar/src/editor_slash.rs",
+          "crates/daftar/src/fonts.rs"
+        ]
+      },
+      "day-planning": {
+        "state": "released",
+        "version": "0.39.0",
+        "evidence": [
+          "crates/daftar-core/src/day_plan.rs",
+          "crates/daftar/src/plan_day.rs"
+        ]
+      },
+      "nesting-limits": {
+        "state": "released",
+        "version": "0.41.0",
+        "note": "an expression of a base",
+        "parts": [
+          {
+            "what": "the limits for filter lines, YAML and JSON",
+            "version": null
+          }
+        ],
+        "evidence": [
+          "crates/daftar-core/src/base_expression.rs#DEEPEST"
+        ]
+      }
+    },
+    "cli": {
+      "task-reasons-and-statuses": {
+        "state": "released",
+        "version": "0.6.0",
+        "evidence": [
+          "crates/daftar-cli/src/main.rs#reason::"
+        ]
+      },
+      "outline-closing-and-heading-sort": {
+        "state": "released",
+        "version": "0.7.4",
+        "note": "`sort-headings`, and the outline of `tui`",
+        "evidence": [
+          "crates/daftar-cli/src/main.rs#SortHeadings"
+        ]
+      },
+      "properties": {
+        "state": "not planned",
+        "note": "`set-property` writes one property"
+      },
+      "export": {
+        "state": "released",
+        "version": "0.9.0",
+        "evidence": [
+          "crates/daftar-cli/src/export.rs#export.typ"
+        ]
+      },
+      "jalali-recurrence": {
+        "state": "released",
+        "version": "0.13.0",
+        "evidence": [
+          "crates/daftar-cli/src/main.rs#jalali month"
+        ]
+      },
+      "jalali-dates-on-tasks": {
+        "state": "not planned"
+      },
+      "calendar-events": {
+        "state": "released",
+        "version": "0.14.0",
+        "note": "`events`",
+        "evidence": [
+          "crates/daftar-cli/src/main.rs#Events"
+        ]
+      },
+      "remote-images": {
+        "state": "not planned"
+      },
+      "new-task": {
+        "state": "not planned"
+      },
+      "quick-add": {
+        "state": "not planned"
+      },
+      "cli-json": {
+        "state": "released",
+        "version": "0.23.0",
+        "evidence": [
+          "crates/daftar-cli/src/main.rs#meaning-only"
+        ]
+      },
+      "problems-and-format": {
+        "state": "not planned"
+      },
+      "drill-review": {
+        "state": "released",
+        "version": "0.20.0",
+        "note": "`drill`, and the MCP tools",
+        "evidence": [
+          "crates/daftar-cli/src/drill.rs",
+          "crates/daftar-cli/src/mcp.rs#drill_due"
+        ]
+      },
+      "job-board": {
+        "state": "not planned",
+        "note": "`jobs` and the MCP `job_pipeline` give the same data since 0.20.0"
+      },
+      "meaning-search": {
+        "state": "released",
+        "version": "0.20.0",
+        "evidence": [
+          "crates/daftar-cli/src/meaning.rs#SemanticIndex"
+        ]
+      },
+      "weekly-review": {
+        "state": "released",
+        "version": "0.8.0",
+        "note": "`review` writes the note",
+        "evidence": [
+          "crates/daftar-cli/src/review.rs#Review"
+        ]
+      },
+      "send-to-daftar": {
+        "state": "missing",
+        "note": "`capture --scratchpad` is not there"
+      },
+      "today-timeline": {
+        "state": "not planned",
+        "note": "`agenda` lists the day since 0.25.0"
+      },
+      "folded-sections": {
+        "state": "not planned"
+      },
+      "language-server": {
+        "state": "released",
+        "version": "0.25.0",
+        "note": "for any editor, on the Mac too",
+        "evidence": [
+          "crates/daftar-cli/src/lsp.rs#textDocument/"
+        ]
+      },
+      "read-only-vault": {
+        "state": "released",
+        "version": "0.28.0",
+        "evidence": [
+          "crates/daftar-cli/src/main.rs#daftar.readonly"
+        ]
+      },
+      "git-trust": {
+        "state": "not planned",
+        "note": "runs git as a terminal does"
+      },
+      "vault-config": {
+        "state": "released",
+        "version": "0.28.0",
+        "evidence": [
+          "crates/daftar-cli/src/main.rs#VaultSettings"
+        ]
+      },
+      "open-knowledge-format": {
+        "state": "released",
+        "version": "0.28.0",
+        "note": "the audit, the MCP tools and `okf export`",
+        "evidence": [
+          "crates/daftar-cli/src/okf.rs"
+        ]
+      },
+      "several-vaults": {
+        "state": "released",
+        "version": "0.29.0",
+        "note": "`vaults`",
+        "evidence": [
+          "crates/daftar-cli/src/main.rs#Vaults"
+        ]
+      },
+      "notification-rules": {
+        "state": "partial",
+        "version": "0.32.0",
+        "lacks": "an alert with no Markdown marks",
+        "note": "`agenda --notify`",
+        "evidence": [
+          "crates/daftar-cli/src/alerts.rs#NotificationRule"
+        ]
+      },
+      "wide-blocks": {
+        "state": "not planned"
+      },
+      "no-obsidian-folder": {
+        "state": "released",
+        "version": "0.33.0",
+        "note": "`migrate-obsidian`",
+        "evidence": [
+          "crates/daftar-cli/src/migrate.rs#migrate-obsidian"
+        ]
+      },
+      "more-vault-settings": {
+        "state": "released",
+        "version": "0.33.0",
+        "evidence": [
+          "crates/daftar-cli/src/agenda.rs#working_day"
+        ]
+      },
+      "mcp-http": {
+        "state": "released",
+        "version": "0.36.0",
+        "note": "with the image `ghcr.io/elcuaderno/daftar-cli`",
+        "evidence": [
+          "crates/daftar-cli/src/mcp/http.rs#pull_every"
+        ]
+      },
+      "work-items": {
+        "state": "released",
+        "version": "0.37.0",
+        "evidence": [
+          "crates/daftar-cli/src/main.rs#Epics",
+          "crates/daftar-core/src/task_archive.rs"
+        ]
+      },
+      "redesign": {
+        "state": "released",
+        "version": "0.37.0",
+        "note": "section 16: `areas`, `--area`, `tasks --upcoming`",
+        "evidence": [
+          "crates/daftar-cli/src/areas.rs#Areas"
+        ]
+      },
+      "look": {
+        "state": "not planned"
+      },
+      "day-planning": {
+        "state": "released",
+        "version": "0.39.0",
+        "note": "`plan`, and the MCP `plan_day`",
+        "evidence": [
+          "crates/daftar-cli/src/plan.rs#plan_day"
+        ]
+      },
+      "nesting-limits": {
+        "state": "released",
+        "version": "0.41.0",
+        "note": "an expression of a base",
+        "parts": [
+          {
+            "what": "the limits for filter lines, YAML and JSON",
+            "version": null
+          }
+        ],
+        "evidence": [
+          "crates/daftar-core/src/base_expression.rs#DEEPEST"
+        ]
+      }
+    }
+  }
+}

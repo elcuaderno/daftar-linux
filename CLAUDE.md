@@ -8,7 +8,7 @@ Guidance for Claude Code in this repository.
 
 The repository is **public**; the vault it reads is private. Every test fixture is synthetic.
 
-**The GTK app is paused since 2026-12-23**: nobody has a Linux desktop to try it on. Until that changes, `crates/daftar` gets no new page, look or feature, only security fixes, dependency updates and what keeps it building and its tests passing. `daftar-core`, `daftar-cli`, the MCP server and `docs/specs/` go on as before. A rule built in the other apps meanwhile still goes into its spec first, and the spec's table says "not Linux yet", so the app can catch up from the specs. A release tag still publishes the app beside `daftar-cli`.
+**The GTK app is paused since 2026-12-23**: nobody has a Linux desktop to try it on. Until that changes, `crates/daftar` gets no new page, look or feature, only security fixes, dependency updates and what keeps it building and its tests passing. `daftar-core`, `daftar-cli`, the MCP server and `docs/specs/` go on as before. A rule built in the other apps meanwhile still goes into its spec first, and the app's entry in `features.json` is `missing`, so the app can catch up from the specs. A release tag still publishes the app beside `daftar-cli`.
 
 ## Commands: always `just`
 
@@ -19,6 +19,7 @@ just run      # build and start; `just run Notes/Inbox.md` opens that note
 just cli …    # the command line on the configured vault: `just cli tasks --due today`
 just app      # the release binary
 just web      # rebuild the reader bundle only
+just features # the table of docs/specs/README.md, from features.json; `features-refresh` takes the other apps' files first
 just install  # ~/.local/bin/daftar, its desktop entry and icon
 just bench    # the core on a made-up vault of 20,000 notes, timed (crates/daftar-core/tests/bench.rs)
 ```
@@ -46,7 +47,7 @@ Keep logic in `daftar-core`: its tests run in a second and need no display. Each
 
 ## Adding a feature
 
-1. If more than one app will have it, write the spec first in `docs/specs/` (Markdown format, reading, writing, what changes it, how it is shown, queries, and the test cases every app must have) and add it to the table in `docs/specs/README.md`. Build each app against that text, not against another app's code.
+1. If more than one app will have it, write the spec first in `docs/specs/` (Markdown format, reading, writing, what changes it, how it is shown, queries, and the test cases every app must have) and add it to `features.json`, then run `just features`: the table in `docs/specs/README.md` is made from that file and from copies of the other apps' own, never by hand (its section "Where the table comes from"). The change that builds a spec changes its entry too. Build each app against that text, not against another app's code.
 2. Put the rule in `daftar-core` with its tests, by the same names as the Mac's (`daftar-mac/Sources/DaftarCore`), then the CLI command, then the GTK app. A new setting gets a line in `ConfigFile::TEMPLATE` here and in the Mac's template.
 3. Run `just lint` and `just test` before a commit. The lints are `[workspace.lints]` in `Cargo.toml`, which every crate takes: rustc's extras and Clippy's pedantic group on the latest stable Rust, each lint left out there with why. In code, a lint is let off only with `#[expect(..., reason = "…")]`, never a bare `allow`, so one that stops firing says so. `just test` leaves out the app's tests that need a display (`#[ignore = "needs a display"]`); `just test-display` runs each of them in a process and an Xvfb display of its own, since GTK keeps to the thread it started on, and CI runs it after `just test`. The GTK app needs a display: on a machine without one, build and run it under Xvfb (in a container with GTK 4, libadwaita and WebKitGTK 6.0), on a synthetic vault.
 4. Commit straight to `main` and push, with no feature branch or pull request, once `just lint` and `just test` pass. Release when the work is in: here `just release X.Y.Z`; the tag's CI does the rest.

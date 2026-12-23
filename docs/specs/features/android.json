@@ -1,0 +1,262 @@
+{
+  "features": {
+    "android": {
+      "task-reasons-and-statuses": {
+        "state": "released",
+        "version": "0.57.0",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/InlineFields.kt#reason"
+        ]
+      },
+      "outline-closing-and-heading-sort": {
+        "state": "released",
+        "version": "0.58.0",
+        "evidence": [
+          "app/src/main/kotlin/me/parham1995/notes/feature/note/Outline.kt#outline_sort"
+        ]
+      },
+      "properties": {
+        "state": "released",
+        "version": "0.61.0",
+        "evidence": [
+          "app/src/main/kotlin/me/parham1995/notes/feature/note/PropertiesSheet.kt#PropertiesSheet"
+        ]
+      },
+      "export": {
+        "state": "released",
+        "version": "0.61.0",
+        "note": "its own PDF writer, without logos, math, Mermaid or footnotes",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/PrintedNote.kt#PrintedNote"
+        ]
+      },
+      "jalali-recurrence": {
+        "state": "released",
+        "version": "0.60.0",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/TaskRecurrence.kt#jalali month"
+        ]
+      },
+      "jalali-dates-on-tasks": {
+        "state": "released",
+        "version": "0.74.0",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/Jalali.kt#isJalali"
+        ]
+      },
+      "calendar-events": {
+        "state": "missing"
+      },
+      "remote-images": {
+        "state": "released",
+        "version": "0.61.0",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/RemoteImages.kt#RemoteImages"
+        ]
+      },
+      "new-task": {
+        "state": "released",
+        "version": "0.62.0",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/TaskLine.kt#fun written"
+        ]
+      },
+      "quick-add": {
+        "state": "released",
+        "version": "0.78.0",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/QuickAdd.kt#QuickAdd"
+        ]
+      },
+      "cli-json": {
+        "state": "not planned",
+        "note": "`daftar-cli` cannot run there"
+      },
+      "problems-and-format": {
+        "state": "not planned",
+        "note": "`daftar-cli` cannot run there"
+      },
+      "drill-review": {
+        "state": "missing"
+      },
+      "job-board": {
+        "state": "released",
+        "version": "0.78.0",
+        "note": "a list grouped by stage",
+        "evidence": [
+          "app/src/main/kotlin/me/parham1995/notes/feature/jobs/JobSearchScreen.kt#JobSearchScreen"
+        ]
+      },
+      "meaning-search": {
+        "state": "not planned",
+        "note": "`daftar-cli` cannot run there"
+      },
+      "weekly-review": {
+        "state": "partial",
+        "version": "0.71.0",
+        "lacks": "the command, and the preview of a review not written yet",
+        "note": "Today opens the newest review",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/WeeklyReview.kt#newest",
+          "app/src/main/kotlin/me/parham1995/notes/feature/today/TodayScreen.kt#today_review_link"
+        ]
+      },
+      "send-to-daftar": {
+        "state": "partial",
+        "version": "0.24.0",
+        "lacks": "a target of its own for a new task",
+        "note": "shared or selected text goes to the scratchpad by the capture dialog",
+        "evidence": [
+          "app/src/main/kotlin/me/parham1995/notes/feature/capture/CaptureActivity.kt#PROCESS_TEXT"
+        ]
+      },
+      "today-timeline": {
+        "state": "released",
+        "version": "0.63.0",
+        "evidence": [
+          "app/src/main/kotlin/me/parham1995/notes/feature/tasks/TodayTimeline.kt#TodayTimeline"
+        ]
+      },
+      "folded-sections": {
+        "state": "released",
+        "version": "0.64.0",
+        "note": "the hint under the heading, its counts in the phone's language, folds kept by position",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/FoldHint.kt#FoldHint"
+        ]
+      },
+      "language-server": {
+        "state": "not planned",
+        "note": "`daftar-cli` cannot run there"
+      },
+      "read-only-vault": {
+        "state": "released",
+        "version": "0.65.0",
+        "note": "its own key, so not the ssh command rule; the address for GitHub hosts only",
+        "evidence": [
+          "core/sync/src/main/kotlin/me/parham1995/notes/sync/ReadOnlyVault.kt#daftar.readonly"
+        ]
+      },
+      "git-trust": {
+        "state": "not planned",
+        "note": "makes its own clones"
+      },
+      "vault-config": {
+        "state": "released",
+        "version": "0.65.0",
+        "note": "the keys it has a setting for",
+        "parts": [
+          {
+            "what": "a setting changed in the app goes to the vault",
+            "version": "0.66.0"
+          }
+        ],
+        "evidence": [
+          "core/obsidian/src/main/kotlin/me/parham1995/notes/obsidian/SettingsFromVault.kt#SettingsFromVault"
+        ]
+      },
+      "open-knowledge-format": {
+        "state": "released",
+        "version": "0.65.0",
+        "note": "sections 1 to 3",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/Okf.kt#Okf"
+        ]
+      },
+      "several-vaults": {
+        "state": "not planned",
+        "note": "has several vaults of its own"
+      },
+      "notification-rules": {
+        "state": "partial",
+        "version": "0.69.0",
+        "lacks": "an alert with no Markdown marks",
+        "evidence": [
+          "core/obsidian/src/main/kotlin/me/parham1995/notes/obsidian/NotificationRule.kt#NotificationRule"
+        ]
+      },
+      "wide-blocks": {
+        "state": "released",
+        "version": "0.70.0",
+        "note": "the reader on a wide screen",
+        "evidence": [
+          "app/src/main/kotlin/me/parham1995/notes/ui/Reading.kt#blockWidth"
+        ]
+      },
+      "no-obsidian-folder": {
+        "state": "released",
+        "version": "0.70.0",
+        "evidence": [
+          "core/obsidian/src/main/kotlin/me/parham1995/notes/obsidian/DaftarPlaces.kt#.daftar/"
+        ]
+      },
+      "more-vault-settings": {
+        "state": "released",
+        "version": "0.70.0",
+        "note": "the folder direction in its reader only",
+        "evidence": [
+          "core/obsidian/src/main/kotlin/me/parham1995/notes/obsidian/SettingsFromVault.kt#working_day"
+        ]
+      },
+      "mcp-http": {
+        "state": "not planned"
+      },
+      "work-items": {
+        "state": "released",
+        "version": "0.71.0",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/WorkItems.kt#WorkItems"
+        ]
+      },
+      "redesign": {
+        "state": "released",
+        "version": "0.71.0",
+        "evidence": [
+          "core/obsidian/src/main/kotlin/me/parham1995/notes/obsidian/CommandTable.kt#CommandTable",
+          "core/obsidian/src/main/kotlin/me/parham1995/notes/obsidian/AreaConfig.kt#AreaConfig"
+        ]
+      },
+      "look": {
+        "state": "partial",
+        "version": "0.67.0",
+        "lacks": "what the spec's last table lists",
+        "parts": [
+          {
+            "what": "part 2",
+            "version": "0.68.0"
+          },
+          {
+            "what": "the calm look",
+            "version": "0.80.0"
+          }
+        ],
+        "evidence": [
+          "app/src/main/kotlin/me/parham1995/notes/ui/theme/SoftPalette.kt#SoftPalette"
+        ]
+      },
+      "day-planning": {
+        "state": "released",
+        "version": "0.74.0",
+        "note": "with the blocked time of section 4",
+        "evidence": [
+          "core/obsidian/src/main/kotlin/me/parham1995/notes/obsidian/DayPlanning.kt",
+          "core/data/src/main/kotlin/me/parham1995/notes/data/calendar/CalendarBlocker.kt#CalendarBlocker"
+        ]
+      },
+      "nesting-limits": {
+        "state": "released",
+        "version": "0.79.0",
+        "note": "an expression of a base",
+        "parts": [
+          {
+            "what": "the limits for filter lines and YAML",
+            "version": null
+          }
+        ],
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/BaseExpression.kt#MAX_NESTING"
+        ]
+      }
+    }
+  }
+}

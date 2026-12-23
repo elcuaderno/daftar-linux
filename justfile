@@ -34,9 +34,22 @@ test-display filter="": web
     test ${#failed[@]} -eq 0
 
 # Formatting and clippy, as CI runs them. WebKitGTK 6 is only for Linux, so a Mac leaves out the app crate.
-lint: web
+lint: web features-check
     cargo fmt --check
     cargo clippy --workspace {{ if os() == "macos" { "--exclude daftar " } else { "" } }}--all-targets -- -D warnings
+
+# The table of docs/specs/README.md, written again from features.json and the other apps' copies of theirs.
+features:
+    node tools/features.mjs table
+
+# This repository's features.json held to its code, tags and version, and the table to the files; no network.
+features-check:
+    node tools/features.mjs check
+    node tools/features.mjs table --check
+
+# The other apps' features.json, from the checkouts beside this one, else from GitHub's main, then the table. DAFTAR_MAC and DAFTAR_ANDROID name other checkouts, such as worktrees.
+features-refresh:
+    node tools/features.mjs refresh
 
 # The core's slow paths timed on a made-up vault of 20,000 notes: the index, a tasks query, a rename of a much-linked note.
 bench:
@@ -70,7 +83,7 @@ install: app
     install -Dm644 web/src/fonts/vazirmatn/OFL.txt ~/.local/share/licenses/daftar/vazirmatn-OFL.txt
     ! command -v update-desktop-database >/dev/null || update-desktop-database ~/.local/share/applications
 
-# Cuts a release: `just release 0.2.0` sets the version everywhere, commits, tags and pushes. The tag's CI publishes the binaries, then starts the tap's bump and moves the AUR packages to them.
+# Cuts a release: `just release 0.2.0` sets the version everywhere, in features.json too, commits, tags and pushes. The tag's CI publishes the binaries, then starts the tap's bump and moves the AUR packages to them.
 release version:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -80,6 +93,8 @@ release version:
     # perl, not sed -i: BSD sed on macOS reads -E as the backup suffix.
     perl -pi -e "s/^version = \"\Q$old\E\"/version = \"{{version}}\"/; s/daftar-core = \{ version = \"\Q$old\E\"/daftar-core = { version = \"{{version}}\"/" crates/*/Cargo.toml
     cargo update -q -w
+    # What features.json has waiting for a release gets this version, and the table with it.
+    node tools/features.mjs stamp . "{{version}}"
     git commit -qam "release v{{version}}"
     git tag -a "v{{version}}" -m "v{{version}}"
     git push -q origin HEAD "v{{version}}"

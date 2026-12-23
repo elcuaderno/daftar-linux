@@ -4,40 +4,81 @@ Daftar for Linux (this repository), Daftar for macOS (`daftar-mac`) and Daftar f
 
 A spec says what the Markdown looks like, how each app reads and writes it, what changes it on each platform, how it is shown, and which tests every app must have. Everything stays plain Markdown that Obsidian and its Tasks plugin still read.
 
-| Spec | Released in |
+## Which app has what
+
+A version is the first release that has the spec. "In part" is a release that has some of it, and the note says what is not there yet. "Next release" is built and in no release. "Not yet" is not built. A dash is not planned for that column. "Not declared" is an app that has not said.
+
+<!-- features: made by `just features`, never by hand -->
+
+| Spec | macOS | Linux | Android | `daftar-cli` | Notes |
+| --- | --- | --- | --- | --- | --- |
+| [Task reasons and custom statuses](task-reasons-and-statuses.md) | 0.7.0 | 0.6.0 | 0.57.0 | 0.6.0 | |
+| [Outline: closing headings and sorting the headings under one](outline-closing-and-heading-sort.md) | 0.8.0 | 0.7.4 | 0.58.0 | 0.7.4 | `daftar-cli`: `sort-headings`, and the outline of `tui`. |
+| [Properties: the front matter as a form](properties.md) | 0.5.0 | 0.8.1 | 0.61.0 | – | `daftar-cli`: `set-property` writes one property. |
+| [Export: a note as a PDF, by `daftar-cli export`](export.md) | 0.14.0 | 0.9.0 | 0.61.0 | 0.9.0 | Android: its own PDF writer, without logos, math, Mermaid or footnotes. |
+| [Repeating by the Jalali calendar](jalali-recurrence.md) | 0.15.0 | 0.13.0 | 0.60.0 | 0.13.0 | |
+| [A Jalali task's days in the Jalali calendar](jalali-dates-on-tasks.md) | 0.38.1 | 0.39.0 | 0.74.0 | – | |
+| [The holidays of a place, and the day picker](calendar-events.md) | 0.16.0 | 0.14.0 | not yet | 0.14.0 | `daftar-cli`: `events`. |
+| [Pictures from the web, only when asked](remote-images.md) | 0.16.0 | 0.18.0 | 0.61.0 | – | |
+| [New Task, and the created date in the task form](new-task.md) | 0.19.0 | 0.22.0 | 0.62.0 | – | |
+| [Quick add: a new task typed as one line](quick-add.md) | not yet | not yet | 0.78.0 | – | macOS: Today's field adds a task for today and reads no words. |
+| [daftar-cli for a program: `--json` and `fmt --stdin`](cli-json.md) | 0.20.0 | 0.25.0 | – | 0.23.0 | macOS: runs it. Linux: runs it for Problems and the formatter. Android: `daftar-cli` cannot run there. |
+| [The Problems panel, and formatting a note on leaving the editor](problems-and-format.md) | 0.20.0 | 0.25.0 | – | – | Android: `daftar-cli` cannot run there. |
+| [Review Cards: the drills in the app](drill-review.md) | 0.20.0 | not yet | not yet | 0.20.0 | `daftar-cli`: `drill`, and the MCP tools. |
+| [The job search's board](job-board.md) | 0.20.0 | not yet | 0.78.0 | – | Android: a list grouped by stage. `daftar-cli`: `jobs` and the MCP `job_pipeline` give the same data since 0.20.0. |
+| [Search by meaning and related notes](meaning-search.md) | 0.20.0 | 0.20.0, in part | – | 0.20.0 | Linux: related notes in the inspector; not yet: the search by meaning. Android: `daftar-cli` cannot run there. |
+| [The weekly review page](weekly-review.md) | 0.20.0 | not yet | 0.71.0, in part | 0.8.0 | Android: Today opens the newest review; not yet: the command, and the preview of a review not written yet. `daftar-cli`: `review` writes the note. |
+| [Send to Daftar from other apps](send-to-daftar.md) | 0.20.0 | not yet | 0.24.0, in part | not yet | Android: shared or selected text goes to the scratchpad by the capture dialog; not yet: a target of its own for a new task. `daftar-cli`: `capture --scratchpad` is not there. |
+| [Today's timeline: meetings and timed tasks on one axis](today-timeline.md) | 0.22.0 | 0.24.0 | 0.63.0 | – | `daftar-cli`: `agenda` lists the day since 0.25.0. |
+| [Notes that open folded](folded-sections.md) | 0.24.0 | 0.27.0 | 0.64.0 | – | Android: the hint under the heading, its counts in the phone's language, folds kept by position. |
+| [The language server: `daftar-cli lsp`](language-server.md) | – | – | – | 0.25.0 | Android: `daftar-cli` cannot run there. `daftar-cli`: for any editor, on the Mac too. |
+| [A read-only vault, and the clone's own git identity](read-only-vault.md) | 0.25.0 | 0.28.0 | 0.65.0 | 0.28.0 | Android: its own key, so not the ssh command rule; the address for GitHub hosts only. |
+| [Whether git may run in a vault](git-trust.md) | 0.39.0 | 0.41.0 | – | – | Android: makes its own clones. `daftar-cli`: runs git as a terminal does. |
+| [The app's settings from the vault](vault-config.md) | 0.25.0 | 0.28.0 | 0.65.0 | 0.28.0 | macOS: a setting changed in the app goes to the vault since 0.26.0. Linux: a setting changed in the app goes to the vault since 0.29.0. Android: the keys it has a setting for; a setting changed in the app goes to the vault since 0.66.0. |
+| [The Open Knowledge Format: concepts in the vault, and the vault as a bundle](open-knowledge-format.md) | 0.25.0 | 0.28.0 | 0.65.0 | 0.28.0 | macOS: sections 1 to 3. Android: sections 1 to 3. `daftar-cli`: the audit, the MCP tools and `okf export`. |
+| [Several vaults on the desktop: a list, and a change without a restart](several-vaults.md) | 0.26.0 | 0.29.0 | – | 0.29.0 | Android: has several vaults of its own. `daftar-cli`: `vaults`. |
+| [Notification rules: an alert when a note lacks today's heading](notification-rules.md) | 0.29.0 | 0.32.0, in part | 0.69.0, in part | 0.32.0, in part | macOS: an alert with no Markdown marks in the next release. Linux: not yet: an alert with no Markdown marks. Android: not yet: an alert with no Markdown marks. `daftar-cli`: `agenda --notify`; not yet: an alert with no Markdown marks. |
+| [Wide blocks: tables, code and pictures wider than the prose](wide-blocks.md) | 0.30.0 | 0.33.0 | 0.70.0 | – | macOS: the reader, and a wide picture in the editor. Linux: the reader, and a wide table in the editor. Android: the reader on a wide screen. |
+| [Daftar's own settings in place of `.obsidian/`](no-obsidian-folder.md) | 0.30.0 | 0.33.0 | 0.70.0 | 0.33.0 | `daftar-cli`: `migrate-obsidian`. |
+| [More of a vault's own settings: the working day, tasks, the digest, the job search, rules and folders](more-vault-settings.md) | 0.30.0 | 0.33.0 | 0.70.0 | 0.33.0 | Android: the folder direction in its reader only. |
+| [The MCP server over HTTP: `daftar-cli mcp --http`](mcp-http.md) | – | – | – | 0.36.0 | `daftar-cli`: with the image `ghcr.io/elcuaderno/daftar-cli`. |
+| [Work items: epics, IDs, dependencies, waiting, and the archive](work-items.md) | 0.33.1 | 0.37.0 | 0.71.0 | 0.37.0 | |
+| [The redesign, waves 1 and 2: places, areas and the focus, a shorter Today, one command table](redesign.md) | 0.33.1 | 0.37.0 | 0.71.0 | 0.37.0 | Linux: `commands.json` version 2 first, version 3 with day planning, in each app. `daftar-cli`: section 16: `areas`, `--area`, `tasks --upcoming`. |
+| [The look of a note: reader, editor and cursors](look.md) | 0.27.0 | 0.30.0 | 0.67.0, in part | – | macOS: part 2 since 0.28.0; the calm look since 0.39.0. Linux: part 2 since 0.31.0; the calm look since 0.42.0. Android: not yet: what the spec's last table lists; part 2 since 0.68.0; the calm look since 0.80.0. |
+| [Planning the day across calendars: meetings by area, hours per area, a day plan, time blocked in the calendars](day-planning.md) | 0.38.1 | 0.39.0 | 0.74.0 | 0.39.0 | Android: with the blocked time of section 4. `daftar-cli`: `plan`, and the MCP `plan_day`. |
+| [Nesting limits: what a note may nest](nesting-limits.md) | 0.39.0 | 0.41.0 | 0.79.0 | 0.41.0 | macOS: an expression of a base; the limits for filter lines, YAML and JSON in the next release. Linux: an expression of a base; the limits for filter lines, YAML and JSON in the next release. Android: an expression of a base; the limits for filter lines and YAML in the next release. `daftar-cli`: an expression of a base; the limits for filter lines, YAML and JSON in the next release. |
+
+<!-- /features -->
+
+### Where the table comes from
+
+The table is made by `tools/features.mjs`; an edit by hand fails CI. Each repository has a `features.json` at its root that says what its own app has, in the same change as the code: `daftar-mac`, `daftar-android`, and this one for the Linux app (`linux`) and `daftar-cli` (`cli`). This repository's file also lists the specs, in the table's order. `docs/specs/features/` holds a copy of the other two files.
+
+| Field | What it is |
 | --- | --- |
-| [Task reasons and custom statuses](task-reasons-and-statuses.md) | Linux 0.6.0, macOS 0.7.0, Android 0.57.0 |
-| [Outline: closing headings and sorting the headings under one](outline-closing-and-heading-sort.md) | macOS (`723e125`), Android (`ebb7aef`), Linux 0.7.3 |
-| [Properties: the front matter as a form](properties.md) | macOS (`4c26615`), Linux 0.8.1, Android 0.61.0 |
-| [Export: a note as a PDF, by `daftar-cli export`](export.md) | Linux 0.9.0, macOS 0.14.0, Android 0.61.0 (its own PDF writer, without logos, math, Mermaid or footnotes) |
-| [Repeating by the Jalali calendar](jalali-recurrence.md) | Linux 0.13.0, macOS 0.15.0, Android 0.60.0 |
-| [A Jalali task's days in the Jalali calendar](jalali-dates-on-tasks.md) | macOS 0.38.1, Linux 0.39.0, Android 0.74.0 |
-| [The holidays of a place, and the day picker](calendar-events.md) | Linux 0.14.0, macOS 0.16.0; not Android yet |
-| [Pictures from the web, only when asked](remote-images.md) | Linux 0.18.0, macOS 0.16.0, Android 0.61.0 |
-| [New Task, and the created date in the task form](new-task.md) | macOS 0.19.0, Linux 0.22.0, Android 0.62.0 |
-| [Quick add: a new task typed as one line](quick-add.md) | Android 0.78.0; not Linux or macOS yet |
-| [daftar-cli for a program: `--json` and `fmt --stdin`](cli-json.md) | Linux 0.23.0 (`daftar-cli`); macOS 0.20.0 and Linux run it |
-| [The Problems panel, and formatting a note on leaving the editor](problems-and-format.md) | macOS 0.20.0, Linux 0.25.0; not Android, where `daftar-cli` cannot run |
-| [Review Cards: the drills in the app](drill-review.md) | macOS 0.20.0; not Linux or Android yet (`daftar-cli drill` and the MCP tools since Linux 0.20.0) |
-| [The job search's board](job-board.md) | macOS 0.20.0, Android 0.78.0 (a list grouped by stage); not Linux yet |
-| [Search by meaning and related notes](meaning-search.md) | Linux 0.20.0 (`daftar-cli`), macOS 0.20.0; not Android, where `daftar-cli` cannot run |
-| [The weekly review page](weekly-review.md) | macOS 0.20.0; not Linux or Android yet (`daftar-cli review` writes the note) |
-| [Send to Daftar from other apps](send-to-daftar.md) | macOS 0.20.0; not Linux or Android yet |
-| [Today's timeline: meetings and timed tasks on one axis](today-timeline.md) | macOS 0.22.0, Linux 0.24.0, Android 0.63.0 |
-| [Notes that open folded](folded-sections.md) | macOS 0.24.0, Linux 0.27.0, Android 0.64.0 (the hint under the heading, its counts in the phone's language, folds kept by position) |
-| [The language server: `daftar-cli lsp`](language-server.md) | Linux 0.25.0 (`daftar-cli`); macOS runs `daftar-cli`, so it has it too; not Android, where `daftar-cli` cannot run |
-| [A read-only vault, and the clone's own git identity](read-only-vault.md) | Linux 0.28.0, macOS 0.25.0, Android 0.65.0 (its own key, so not the ssh command rule; the address for GitHub hosts only) |
-| [Whether git may run in a vault](git-trust.md) | Linux 0.41.0; not macOS yet; not Android, which makes its own clones |
-| [The app's settings from the vault](vault-config.md) | Linux 0.28.0, macOS 0.25.0, Android 0.65.0 (the keys it has a setting for); a setting changed in the app goes to the vault, with a table for each platform, since Linux 0.29.0, macOS 0.26.0 and Android 0.66.0 |
-| [The Open Knowledge Format: concepts in the vault, and the vault as a bundle](open-knowledge-format.md) | Linux 0.28.0 (`daftar-cli` with the audit, the MCP tools and `okf export`), macOS 0.25.0 and Android 0.65.0 (sections 1 to 3) |
-| [Several vaults on the desktop: a list, and a change without a restart](several-vaults.md) | Linux 0.29.0 (with `daftar-cli vaults`), macOS 0.26.0; Android has several vaults already |
-| [Notification rules: an alert when a note lacks today's heading](notification-rules.md) | Linux 0.32.0 (the app and `daftar-cli agenda --notify`), macOS 0.29.0, Android 0.69.0; an alert with no Markdown marks is on macOS only, not released yet, and not in `daftar-cli`, Linux or Android yet
-| [Wide blocks: tables, code and pictures wider than the prose](wide-blocks.md) | Linux 0.33.0 (the reader, and a wide table in the editor), macOS 0.30.0 (the reader, and a wide picture in the editor), Android 0.70.0 (the reader on a wide screen)
-| [Daftar's own settings in place of `.obsidian/`](no-obsidian-folder.md) | Linux 0.33.0 (with `daftar-cli migrate-obsidian`), macOS 0.30.0, Android 0.70.0
-| [More of a vault's own settings: the working day, tasks, the digest, the job search, rules and folders](more-vault-settings.md) | Linux 0.33.0, macOS 0.30.0, Android 0.70.0 (no job board on the phone; the folder direction in its reader only)
-| [The MCP server over HTTP: `daftar-cli mcp --http`](mcp-http.md) | Linux 0.36.0 (`daftar-cli`, and the image `ghcr.io/elcuaderno/daftar-cli`); macOS runs `daftar-cli` |
-| [Work items: epics, IDs, dependencies, waiting, and the archive](work-items.md) | macOS 0.33.1, Linux 0.37.0, Android 0.71.0 |
-| [The redesign, waves 1 and 2: places, areas and the focus, a shorter Today, one command table](redesign.md) | macOS 0.33.1, Linux 0.37.0, Android 0.71.0, both waves at once with `commands.json` version 2 (version 1 was in no release); version 3 came with day planning |
-| [The look of a note: reader, editor and cursors](look.md) | Part 1 in Linux 0.30.0, macOS 0.27.0 and Android 0.67.0; part 2 in Linux 0.31.0, macOS 0.28.0 and Android 0.68.0. The calm look (heading colours, the typeface, the panda) is in Linux 0.42.0, macOS 0.39.0 and Android 0.80.0. The spec's last table says what each app still lacks |
-| [Planning the day across calendars: meetings by area, hours per area, a day plan, time blocked in the calendars](day-planning.md) | Linux 0.39.0 (with `daftar-cli plan` and the `plan_day` MCP tool), macOS 0.38.1, Android 0.74.0 (with the blocked time of section 4) |
-| [Nesting limits: what a note may nest](nesting-limits.md) | An expression of a base since the security review of 2026-12-22; the rest is not released yet (Linux, macOS, Android) |
+| `state` | `released`, `unreleased` (built, and waiting for a release), `partial`, `missing` or `not planned` |
+| `version` | The first release with it, for `released` and `partial`; `null` for a `partial` that waits for its release |
+| `lacks` | What is not there yet, for `partial` alone |
+| `note` | A few words for the table, when they say something the state does not |
+| `parts` | Parts that came in another release than the rest: `{"what": "part 2", "version": "0.31.0"}`, with `null` until the release |
+| `evidence` | Files that must be in the repository, each a `path`, or `path#text` for a text the file must have |
+
+- **`just features`** writes the table again after a change to `features.json`.
+- **`just features-check`** checks this repository's file and the table, without the network. `just lint` runs it too, and CI.
+- **`just features-refresh`** copies the other two files here, from the checkouts beside this one or else from GitHub, and writes the table. It takes a checkout as it is, on whichever branch.
+
+`just release` here and `just bump` in the other two give the new version to everything that waits for it, so nobody edits a version by hand.
+
+### What is checked, and what is not
+
+Each repository's CI checks its own file: every spec and state is known, a version has a tag and is not newer than the app's own, the evidence is in the code, and nothing still waits for a release that has it. It warns when the tag of a version does not have the evidence. A spec with a `command` is also held to `commands.json`: an app where the command is `later` has not released the spec, and an app that offers the command does not lack it.
+
+CI here reads the copies, so a commit in another repository never breaks it. When a copy is behind the other repository's `main`, CI only warns, and `just features-refresh` mends it.
+
+A declaration can still be wrong. The evidence says that some code is there, not that it does all that the spec asks, and a spec with no command that an app has built and still calls `missing` is not found. The person who builds a spec is the one who changes its entry.
+
+### Add a spec
+
+1. Write `docs/specs/<name>.md`.
+2. In `features.json` here, add `"<name>": {"title": "…"}` at the end of `specs`, with `"command"` when one row of `commands.json` is the way to it, and an entry under both `linux` and `cli`; `{"state": "missing"}` is enough until it is built.
+3. Run `just features`. The other apps are "not declared" until each adds its own entry, in the change that builds it or before.
