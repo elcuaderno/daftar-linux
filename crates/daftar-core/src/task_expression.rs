@@ -54,7 +54,7 @@ impl TaskExpression {
 
     pub fn parse(source: &str) -> Option<TaskExpression> {
         let tokens = tokens(source)?;
-        let mut parser = Parser { tokens: &tokens, at: 0 };
+        let mut parser = Parser { tokens: &tokens, at: 0, depth: 0, steps: 0 };
         let root = parser.expression()?;
         (parser.at == tokens.len()).then_some(TaskExpression { root })
     }
@@ -122,10 +122,22 @@ fn tokens(source: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// The most brackets, arguments, `!` and `? :` one in another that are read,
+/// and the most links of the chains (`a && b && c`, `a.b().c()`) in one
+/// expression or one filter line. Parsing, evaluating and dropping go down
+/// both by recursion, and a stack that overflows ends the app
+/// (docs/specs/nesting-limits.md).
+pub(crate) const DEEPEST: usize = 64;
+pub(crate) const LONGEST: usize = 200;
+
 /// Recursive descent, lowest precedence first: `? :`, `||`, `&&`, equality, `!`.
 struct Parser<'a> {
     tokens: &'a [String],
     at: usize,
+    /// How many `expression` and `!` are open.
+    depth: usize,
+    /// The links of every chain read so far.
+    steps: usize,
 }
 
 impl Parser<'_> {
@@ -141,7 +153,28 @@ impl Parser<'_> {
         true
     }
 
+    /// [read] one level further in.
+    fn nested(&mut self, read: impl FnOnce(&mut Self) -> Option<Node>) -> Option<Node> {
+        if self.depth == DEEPEST {
+            return None;
+        }
+        self.depth += 1;
+        let node = read(self);
+        self.depth -= 1;
+        node
+    }
+
+    /// One more link of a chain, or `None` past the most.
+    fn step(&mut self) -> Option<()> {
+        self.steps += 1;
+        (self.steps <= LONGEST).then_some(())
+    }
+
     fn expression(&mut self) -> Option<Node> {
+        self.nested(Self::conditional)
+    }
+
+    fn conditional(&mut self) -> Option<Node> {
         let condition = self.or()?;
         if !self.take("?") {
             return Some(condition);
@@ -157,6 +190,7 @@ impl Parser<'_> {
     fn or(&mut self) -> Option<Node> {
         let mut left = self.and()?;
         while self.take("||") {
+            self.step()?;
             let right = self.and()?;
             let l = left;
             left = Box::new(move |t| {
@@ -170,6 +204,7 @@ impl Parser<'_> {
     fn and(&mut self) -> Option<Node> {
         let mut left = self.equality()?;
         while self.take("&&") {
+            self.step()?;
             let right = self.equality()?;
             let l = left;
             left = Box::new(move |t| {
@@ -185,6 +220,7 @@ impl Parser<'_> {
         while let Some(op) = self.peek().filter(|op| ["===", "!==", "==", "!="].contains(op)) {
             let negate = op.starts_with('!');
             self.at += 1;
+            self.step()?;
             let right = self.unary()?;
             let l = left;
             left = Box::new(move |t| Value::Bool((l(t) == right(t)) != negate));
@@ -194,7 +230,7 @@ impl Parser<'_> {
 
     fn unary(&mut self) -> Option<Node> {
         if self.take("!") {
-            let inner = self.unary()?;
+            let inner = self.nested(Self::unary)?;
             return Some(Box::new(move |t| Value::Bool(!inner(t).truthy())));
         }
         let base = self.primary()?;
@@ -256,6 +292,7 @@ impl Parser<'_> {
     fn postfix(&mut self, start: Node) -> Option<Node> {
         let mut node = start;
         while self.take(".") {
+            self.step()?;
             let method = self.peek()?.to_string();
             self.at += 1;
             if !self.take("(") {
@@ -293,5 +330,27 @@ impl Parser<'_> {
             };
         }
         Some(node)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_expression_past_the_limits_is_refused() {
+        let many = 100_000;
+        for source in [
+            "(".repeat(many),
+            format!("{}true", "!".repeat(many)),
+            format!("{}true{}", "[".repeat(many), "]".repeat(many)),
+            format!("true{}", " && true".repeat(many)),
+            format!("true{}", " ? true : true".repeat(many)),
+            format!("'a'{}", ".toLowerCase()".repeat(many)),
+        ] {
+            assert!(TaskExpression::parse(&source).is_none(), "{}", &source[..20]);
+        }
+        assert!(TaskExpression::parse(&format!("true{}", " && true".repeat(200))).is_some());
+        assert!(TaskExpression::parse(&format!("{}true{}", "(".repeat(60), ")".repeat(60))).is_some());
     }
 }

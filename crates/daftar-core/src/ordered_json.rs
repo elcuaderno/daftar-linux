@@ -28,7 +28,7 @@ impl std::error::Error for JsonFailure {}
 
 impl OrderedJson {
     pub fn parse(text: &str) -> Result<OrderedJson, JsonFailure> {
-        let mut parser = Parser { chars: text.chars().collect(), at: 0 };
+        let mut parser = Parser { chars: text.chars().collect(), at: 0, depth: 0 };
         let value = parser.value()?;
         parser.space();
         if parser.at == parser.chars.len() { Ok(value) } else { Err(JsonFailure) }
@@ -130,9 +130,15 @@ fn quoted(text: &str) -> String {
     out
 }
 
+/// The most objects and arrays one in another that are read, since reading,
+/// writing and dropping go down them by recursion
+/// (docs/specs/nesting-limits.md).
+const DEEPEST: usize = 64;
+
 struct Parser {
     chars: Vec<char>,
     at: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -158,6 +164,16 @@ impl Parser {
 
     fn value(&mut self) -> Result<OrderedJson, JsonFailure> {
         self.space();
+        if self.depth == DEEPEST && matches!(self.peek(), Some('{' | '[')) {
+            return Err(JsonFailure);
+        }
+        self.depth += 1;
+        let value = self.read();
+        self.depth -= 1;
+        value
+    }
+
+    fn read(&mut self) -> Result<OrderedJson, JsonFailure> {
         match self.peek().ok_or(JsonFailure)? {
             '{' => {
                 self.at += 1;
