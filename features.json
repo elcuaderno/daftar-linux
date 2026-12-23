@@ -116,6 +116,12 @@
     },
     "agent-scope": {
       "title": "A part of the vault for an agent: `daftar-cli mcp --profile`"
+    },
+    "long-notes": {
+      "title": "Long notes: the archive of a note's history, and a limit on its words"
+    },
+    "old-versions": {
+      "title": "Old versions: a current state that names a version before the last"
     }
   },
   "features": {
@@ -380,6 +386,12 @@
       },
       "agent-scope": {
         "state": "not planned"
+      },
+      "long-notes": {
+        "state": "not planned"
+      },
+      "old-versions": {
+        "state": "not planned"
       }
     },
     "cli": {
@@ -608,6 +620,21 @@
         "evidence": [
           "crates/daftar-core/src/agent_scope.rs",
           "crates/daftar-cli/src/mcp/profile.rs#SERVED"
+        ]
+      },
+      "long-notes": {
+        "state": "unreleased",
+        "note": "`archive-history`, and `note_words` in `[check]`",
+        "evidence": [
+          "crates/daftar-core/src/history_archive.rs",
+          "crates/daftar-cli/src/history.rs"
+        ]
+      },
+      "old-versions": {
+        "state": "unreleased",
+        "note": "`check --versions`",
+        "evidence": [
+          "crates/daftar-cli/src/versions.rs"
         ]
       }
     }

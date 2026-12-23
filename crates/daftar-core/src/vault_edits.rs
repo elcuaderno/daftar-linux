@@ -76,7 +76,10 @@ impl VaultEdits {
         if let Some(folder) = file.parent() {
             fs::create_dir_all(folder)?;
         }
-        fs::OpenOptions::new().write(true).create_new(true).open(&file)?.write_all(text.as_bytes())
+        fs::OpenOptions::new().write(true).create_new(true).open(&file)?.write_all(text.as_bytes()).inspect_err(|_| {
+            // Half a note is none: the next try finds the name free.
+            let _ = fs::remove_file(&file);
+        })
     }
 
     /// Deletes the file [path] in the vault at [root]; never outside the

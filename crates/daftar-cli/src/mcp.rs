@@ -413,6 +413,8 @@ impl Server {
                     }),
                     orphans: vault.orphans.then(|| vault.orphan_skip.clone()),
                     okf: vault.okf,
+                    note_words: vault.note_words,
+                    versions: None,
                     skip: vault.skip,
                 };
                 let mut found = Vec::new();
@@ -671,6 +673,8 @@ pub(crate) fn vault_brief(
         }),
         orphans: vault.orphans.then(|| vault.orphan_skip.clone()),
         okf: vault.okf,
+        note_words: vault.note_words,
+        versions: None,
         skip: vault.skip,
     };
     let mut found = Vec::new();

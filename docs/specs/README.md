@@ -48,6 +48,8 @@ A version is the first release that has the spec. "In part" is a release that ha
 | [Planning the day across calendars: meetings by area, hours per area, a day plan, time blocked in the calendars](day-planning.md) | 0.38.1 | 0.39.0 | 0.74.0 | 0.39.0 | Android: with the blocked time of section 4. `daftar-cli`: `plan`, and the MCP `plan_day`. |
 | [Nesting limits: what a note may nest](nesting-limits.md) | 0.39.0 | 0.41.0 | 0.79.0 | 0.41.0 | macOS: an expression of a base; the limits for filter lines, YAML and JSON in the next release. Linux: an expression of a base; the limits for filter lines, YAML and JSON in the next release. Android: an expression of a base; the limits for filter lines and YAML in the next release. `daftar-cli`: an expression of a base; the limits for filter lines, YAML and JSON in the next release. |
 | [A part of the vault for an agent: `daftar-cli mcp --profile`](agent-scope.md) | not declared | – | not declared | next release | |
+| [Long notes: the archive of a note's history, and a limit on its words](long-notes.md) | not declared | – | not declared | next release | `daftar-cli`: `archive-history`, and `note_words` in `[check]`. |
+| [Old versions: a current state that names a version before the last](old-versions.md) | not declared | – | not declared | next release | `daftar-cli`: `check --versions`. |
 
 <!-- /features -->
 

@@ -27,6 +27,7 @@ mod drill;
 mod export;
 mod figures;
 mod fmt;
+mod history;
 mod hook;
 mod ics;
 mod images;
@@ -47,6 +48,7 @@ mod similar;
 mod terminal;
 mod tui;
 mod vault_commands;
+mod versions;
 mod watching;
 mod work;
 
@@ -309,6 +311,33 @@ enum Command {
         note: String,
         /// The heading's text, or a line, from 1, in its section.
         heading: String,
+    },
+    /// Moves the old entries of a note's dated history to a note beside it,
+    /// which the history links to: `daftar-cli archive-history Ship
+    /// --before 2026-12-01`. An entry is a paragraph that starts with a bold
+    /// date (`**2026-11-20** — …`) with all under it, to the next entry or
+    /// heading; none is changed, and the links to its blocks follow.
+    /// Refused, with the places, when a link would break. Prints each entry.
+    #[command(group = clap::ArgGroup::new("cut").required(true))]
+    ArchiveHistory {
+        #[arg(add = ArgValueCandidates::new(note_candidates))]
+        note: String,
+        /// Moves the entries dated before this day (YYYY-MM-DD).
+        #[arg(long, value_name = "DAY", group = "cut")]
+        before: Option<String>,
+        /// Moves all but this many of the newest entries.
+        #[arg(long, value_name = "N", group = "cut")]
+        keep: Option<usize>,
+        /// The heading of the history.
+        #[arg(long, default_value = "History")]
+        heading: String,
+        /// The archive note; else the one the history links to already, else
+        /// `<note> <heading>.md` in the note's folder.
+        #[arg(long)]
+        to: Option<String>,
+        /// Says what would move, and writes nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// The task statuses of the vault: the four every vault has and the ones
     /// the Tasks plugin's settings add, with their symbol and type.
@@ -774,6 +803,13 @@ enum Command {
         /// `.daftar.toml` does the same.
         #[arg(long)]
         okf: bool,
+        /// Warns of a note whose current state (its properties, its
+        /// introduction and its `**Where it stands (…):**` paragraph) names
+        /// an older version than the one in this JSON file,
+        /// `{"daftar-cli": "0.42.0"}` (old-version). A dated history may
+        /// name old ones.
+        #[arg(long, value_name = "FILE")]
+        versions: Option<PathBuf>,
         /// A section of the vault's `.daftar.toml` to add to its `[check]`,
         /// as `audit`. The file's options are read first and the flags add
         /// to them.
@@ -1453,6 +1489,19 @@ fn run(cli: Cli) -> Result<(), String> {
             let sorted = Sections::sort_headings(&text, at, line)?;
             VaultEdits::apply(&path, &root, |_| Ok(sorted)).map_err(|e| e.to_string())?;
         }
+        Command::ArchiveHistory { note, before, keep, heading, to, dry_run } => {
+            let cut = match keep {
+                Some(count) => daftar_core::HistoryCut::Keep(count),
+                None => daftar_core::HistoryCut::Before(day_argument(before.as_deref())?),
+            };
+            let options = history::Options { heading: &heading, cut, to: to.as_deref(), dry_run };
+            let outcome = history::archive(&root, &Vault::index(&root, None), &note, &options)?;
+            for line in outcome.lines {
+                out!("{line}");
+            }
+            let verb = if dry_run { "would move" } else { "moved" };
+            err!("daftar-cli: {verb} {} entries ({} words) to {}", outcome.entries, outcome.words, outcome.to);
+        }
         Command::Backlinks { note } => {
             let index = Vault::index(&root, None);
             let path = note_path(&index, &note)?;
@@ -1824,6 +1873,7 @@ fn run(cli: Cli) -> Result<(), String> {
             orphans,
             orphan_skip,
             okf,
+            versions,
             profile,
             watch,
         } => {
@@ -1865,6 +1915,8 @@ fn run(cli: Cli) -> Result<(), String> {
                 }),
                 orphans,
                 okf,
+                note_words: vault.note_words,
+                versions: versions.as_deref().map(versions::Versions::read).transpose()?,
                 skip: vault.skip,
             };
             if watch {
@@ -2244,6 +2296,7 @@ fn writes(command: &Command) -> bool {
         | Command::Tasks { action: Some(work::Action::Id { .. } | work::Action::Block { .. }), .. } => true,
         Command::Tasks { action: Some(work::Action::Archive { dry_run, .. }), .. } => !dry_run,
         Command::Mv { dry_run, .. }
+        | Command::ArchiveHistory { dry_run, .. }
         | Command::RenameTag { dry_run, .. }
         | Command::Replace { dry_run, .. }
         | Command::SortTasks { dry_run, .. }
@@ -2533,7 +2586,7 @@ mod tests {
             files
         };
         let before = files();
-        let writing: [&[&str]; 28] = [
+        let writing: [&[&str]; 29] = [
             &["append", "Note", "a line"],
             &["new", "Fresh", "text"],
             &["mv", "Note", "Moved"],
@@ -2554,6 +2607,7 @@ mod tests {
             &["review", "--write"],
             &["sort-headings", "Tasks", "Tasks"],
             &["sort-tasks", "Tasks"],
+            &["archive-history", "Note", "--keep", "1"],
             &["capture", "a thought"],
             &["daily"],
             &["daily", "--day", "2026-10-05"],

@@ -63,6 +63,8 @@ pub struct VaultOptions {
     pub orphan_skip: Vec<String>,
     /// The Open Knowledge Format's warnings on concepts (`okf-…`).
     pub okf: bool,
+    /// The most words a note may have (`note-long`); no limit when not set.
+    pub note_words: Option<i64>,
     /// The warnings turned off for some notes: `[check.skip]`.
     pub skip: Skip,
 }
@@ -127,6 +129,9 @@ impl VaultOptions {
             }
             if let Some(days) = file.int(&format!("{section}.quiet_days")) {
                 options.quiet_days = Some(days);
+            }
+            if let Some(words) = file.int(&format!("{section}.note_words")) {
+                options.note_words = Some(words);
             }
             let table = format!("{section}.skip.");
             for (key, value) in file.keys() {
@@ -199,6 +204,11 @@ pub struct Options {
     /// a stale concept, a time that is none, a status that is none of the
     /// three, an event with no actor, a link to a concept that was replaced.
     pub okf: bool,
+    /// Warns of a note with more words than this (`docs/specs/long-notes.md`).
+    pub note_words: Option<i64>,
+    /// Warns of a current state that names an older version than these
+    /// (`docs/specs/old-versions.md`).
+    pub versions: Option<crate::versions::Versions>,
     /// The warnings dropped in some notes (`[check.skip]`), and not mended.
     pub skip: Skip,
 }
@@ -248,13 +258,13 @@ const CALLOUTS: [&str; 29] = [
 const PICTURES: [&str; 12] = ["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "avif", "heic", "tif", "tiff", "ico"];
 
 static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\s*)(`{3,})(.*)$").unwrap());
-static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`\n]*`").unwrap());
+pub(crate) static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`\n]*`").unwrap());
 static WIKILINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[\[([^\]]+)\]\]$").unwrap());
 static CALLOUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*>\s*\[!([^\]]*)\]").unwrap());
 static STRAY_CARET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*>\s*\[![^\]]*\][+-]?\s+>").unwrap());
 static GLUED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*>\s*\S").unwrap());
-static FRAGMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(!?)\[[^\]\n]*\]\(<?#([^)>\s]*)>?\)").unwrap());
-static BLOCK_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)\^([A-Za-z0-9-]+)\s*$").unwrap());
+pub(crate) static FRAGMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(!?)\[[^\]\n]*\]\(<?#([^)>\s]*)>?\)").unwrap());
+pub(crate) static BLOCK_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)\^([A-Za-z0-9-]+)\s*$").unwrap());
 static TASK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:>\s*)*[-*+] \[.\]").unwrap());
 static TASK_DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(📅|⏳|🛫|✅|❌|➕)\x{FE0F}?[ \t]*(\S*)").unwrap());
 static TYPO: LazyLock<Regex> =
@@ -265,7 +275,7 @@ static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"https?://[^\s<>"'`|
 /// The lines with fenced code blanked, by CommonMark's rule for closing a
 /// fence (a run as long and no info string), and each block with the line
 /// it opens on.
-fn split_code(text: &str) -> (Vec<String>, Vec<(usize, Vec<String>)>) {
+pub(crate) fn split_code(text: &str) -> (Vec<String>, Vec<(usize, Vec<String>)>) {
     let (mut out, mut blocks, mut body) = (Vec::new(), Vec::new(), Vec::new());
     let mut open: Option<(usize, usize)> = None;
     for (number, line) in text.lines().enumerate().map(|(i, l)| (i + 1, l)) {
@@ -713,6 +723,14 @@ pub fn run_on(index: &VaultIndex, root: &Path, hidden: impl Fn(&str) -> bool, op
                 found.insert(((*path).clone(), line, false, rule, what));
             }
         }
+        if let Some(words) = options.note_words.and_then(|most| too_long(&source, most)) {
+            found.insert(((*path).clone(), 1, false, "note-long", words));
+        }
+        if let Some(versions) = &options.versions {
+            for (line, what) in versions.problems(path, &source) {
+                found.insert(((*path).clone(), line, false, "old-version", what));
+            }
+        }
         for link in &note.parsed.links {
             // `[[#Heading]]` is a heading of this note.
             if (link.target.is_empty() && link.anchor.as_deref().is_none_or(str::is_empty)) || link.target.contains("://") {
@@ -1059,6 +1077,19 @@ pub fn run_on(index: &VaultIndex, root: &Path, hidden: impl Fn(&str) -> bool, op
     Outcome { fixed, errors, warnings, notes }
 }
 
+/// What a note with [text] of more than [most] words says; nothing for the
+/// archive of a history (`archived_from`), which is long on purpose. The
+/// front matter is not counted.
+fn too_long(text: &str, most: i64) -> Option<String> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let front = daftar_core::FrontMatter::parse(&lines);
+    let words: usize = lines[front.line_count..].iter().map(|line| line.split_whitespace().count()).sum();
+    let long = i64::try_from(words).unwrap_or(i64::MAX) > most && front.values("archived_from").is_empty();
+    long.then(|| {
+        format!("{words} words, more than the {most} of note_words: move old history out (daftar-cli archive-history), or split the note")
+    })
+}
+
 /// Whether `check --fix` mends a finding: an ambiguous link, and with
 /// `--urls --archive` a dead address that has a copy.
 fn fixable(kind: &str, detail: &str) -> bool {
@@ -1197,6 +1228,29 @@ mod tests {
     }
 
     #[test]
+    fn a_long_note_and_an_old_version_are_found_only_when_asked() {
+        let long = format!("---\ntags: [a, b]\n---\nship 1.0 {}\n", "word ".repeat(9));
+        let archive = format!("---\narchived_from: \"[[Long]]\"\n---\n{}\n", "word ".repeat(50));
+        let dir = vault(&[("Long.md", &long), ("Short.md", "One.\n"), ("Long History.md", &archive)]);
+        assert!(findings(dir.path(), &options()).is_empty());
+        let file = dir.path().join("versions.json");
+        fs::write(&file, r#"{"ship": "1.2"}"#).unwrap();
+        let with = Options { note_words: Some(10), versions: Some(crate::versions::Versions::read(&file).unwrap()), ..options() };
+        assert_eq!(
+            findings(dir.path(), &with),
+            [
+                "Long.md:1\twarning\tnote-long\t11 words, more than the 10 of note_words: move old history out (daftar-cli archive-history), or split the note",
+                "Long.md:4\twarning\told-version\tnames ship 1.0 as current, but 1.2 is out: write the state again",
+            ]
+        );
+        assert!(findings(dir.path(), &Options { note_words: Some(11), ..options() }).is_empty());
+        // The vault sets the limit, and a profile another.
+        fs::write(dir.path().join(".daftar.toml"), "[check]\nnote_words = 5000\n\n[audit]\nnote_words = 3000\n").unwrap();
+        assert_eq!(VaultOptions::read(dir.path(), None).unwrap().note_words, Some(5000));
+        assert_eq!(VaultOptions::read(dir.path(), Some("audit")).unwrap().note_words, Some(3000));
+    }
+
+    #[test]
     fn the_audit_warns_of_stale_and_superseded() {
         let dir = vault(&[
             ("Stale.md", "---\ntype: Metric\nstale_after: 2020-01-01\n---\n# Stale\n"),
@@ -1266,6 +1320,8 @@ mod tests {
             memory: None,
             orphans: None,
             okf: false,
+            note_words: None,
+            versions: None,
             skip: Skip::default(),
         }
     }
