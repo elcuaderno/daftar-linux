@@ -39,54 +39,28 @@ jobs:
         working-directory: web
 
   cli:
-    # The command line runs wherever the vault is, not only on Linux: the
-    # core needs no GTK, and SQLite is built into it.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
-          - { os: macos-latest, target: aarch64-apple-darwin }
-          - { os: macos-latest, target: x86_64-apple-darwin, cross: true }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup update stable --no-self-update && rustup default stable && rustup target add ${{ matrix.target }}
-      # A release is built from the source alone, with no object that an
-      # earlier run on main left in the cache.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning]
-        if: github.ref_type != 'tag'
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: cli-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
-      - name: Test
-        if: ${{ !matrix.cross }}
-        run: cargo test --locked -p daftar-core -p daftar-cli --target ${{ matrix.target }}
-      - run: cargo build --locked --release -p daftar-cli --target ${{ matrix.target }}
-      - name: Package
-        shell: bash
-        run: |
-          name="daftar-cli-$(cat VERSION)-${{ matrix.target }}"
-          mkdir "$name"
-          cp README.md LICENSE "$name/"
-          if [ "${{ runner.os }}" = Windows ]; then
-            cp "target/${{ matrix.target }}/release/daftar-cli.exe" "$name/"
-            7z a "$name.zip" "$name" >/dev/null
-          else
-            cp "target/${{ matrix.target }}/release/daftar-cli" "$name/"
-            tar -czf "$name.tar.gz" "$name"
-          fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: daftar-cli-${{ matrix.target }}
-          path: daftar-cli-*.*
-          if-no-files-found: error
+    uses: ./.github/workflows/cli.yaml
+    with:
+      artifact: daftar-cli
+      targets: |
+        [
+          { "os": "ubuntu-latest", "target": "x86_64-unknown-linux-gnu" },
+          { "os": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu" },
+          { "os": "windows-latest", "target": "x86_64-pc-windows-msvc" }
+        ]
+
+  # Apart from `cli`, and not needed by `release`: GitHub cancels a job that
+  # found no macOS runner in about 25 minutes, and with it went the whole of
+  # 0.41.0, the AUR and the image too. `macos` adds these to the release.
+  cli-macos:
+    uses: ./.github/workflows/cli.yaml
+    with:
+      artifact: macos-cli
+      targets: |
+        [
+          { "os": "macos-latest", "target": "aarch64-apple-darwin" },
+          { "os": "macos-latest", "target": "x86_64-apple-darwin", "cross": true }
+        ]
 
   app:
     # The release's GTK app. The build runs the code of every crate and npm
@@ -139,7 +113,7 @@ jobs:
       # GitHub fails a call now and then for some minutes: the Mac's 0.9.0
       # upload stopped half way and left an empty draft. Each call is tried
       # again, and the release stays a draft until every file is there and
-      # checked, so the AUR and the tap never read a release with a file missing.
+      # checked, so the AUR never reads a release with a file missing.
       - name: Publish
         shell: bash
         env:
@@ -168,13 +142,62 @@ jobs:
           done
           retry gh release edit "$tag" --draft=false --latest
 
+  macos:
+    # The macOS archives, on the release when their runners were there. When
+    # they were not, the release is out without them, and "Re-run failed jobs"
+    # builds them, adds them here and moves the formula.
+    needs: [release, cli-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: macos-cli-*
+          merge-multiple: true
+      # The release's checksums and these, once each when the job runs again.
+      - name: Add the checksums
+        run: |
+          gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS --output released
+          { grep -v -- '-apple-darwin\.tar\.gz$' released; sha256sum daftar-cli-*-apple-darwin.tar.gz; } > SHA256SUMS
+          rm released
+          sha256sum --check --ignore-missing SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            daftar-cli-*.tar.gz
+            SHA256SUMS
+      # The archives first, so SHA256SUMS never names a file that is not there.
+      - name: Upload
+        run: |
+          for files in 'daftar-cli-*.tar.gz' SHA256SUMS; do
+            for wait in 10 20 40 80 0; do
+              # shellcheck disable=SC2086 # the pattern is to be expanded
+              gh release upload "$GITHUB_REF_NAME" $files --clobber && break
+              [ "$wait" -ne 0 ] || exit 1
+              echo "::warning::the upload failed; trying again in ${wait}s"
+              sleep "$wait"
+            done
+          done
+          # What is on the release is what was built.
+          for file in daftar-cli-*.tar.gz SHA256SUMS; do
+            want=$(sha256sum "$file" | cut -d' ' -f1)
+            test "$(gh release view "$GITHUB_REF_NAME" --json assets -q ".assets[] | select(.name == \"$file\") | .digest")" = "sha256:$want"
+          done
+
   brew:
     # The release moves the daftar-cli formula in elcuaderno/homebrew-tap
     # itself, so Homebrew has it in minutes; the tap's daily bump, which does
     # the same, is the fallback. TAP_DEPLOY_KEY is a deploy key with write
     # access on the tap: a push with it starts the tap's CI, which a push with
-    # the workflow's own token would not.
-    needs: release
+    # the workflow's own token would not. The formula names the macOS archives
+    # too, so it waits for them.
+    needs: macos
     runs-on: ubuntu-latest
     steps:
       - name: Move the formula

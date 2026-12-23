@@ -1,0 +1,66 @@
+# daftar-cli for a list of targets, tested, built and packed. `ci.yaml` calls it
+# once for Linux and Windows and once for macOS, whose runners are sometimes
+# not to be had for an hour.
+name: cli
+
+on:
+  workflow_call:
+    inputs:
+      targets:
+        description: "The matrix's `include` as JSON: `os`, `target`, and `cross` where the runner cannot run what it builds."
+        required: true
+        type: string
+      artifact:
+        description: What the uploaded artifacts' names start with, before `-<target>`.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    # The command line runs wherever the vault is, not only on Linux: the
+    # core needs no GTK, and SQLite is built into it.
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.targets) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add ${{ matrix.target }}
+      # A release is built from the source alone, with no object that an
+      # earlier run on main left in the cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning]
+        if: github.ref_type != 'tag'
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cli-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+      - name: Test
+        if: ${{ !matrix.cross }}
+        run: cargo test --locked -p daftar-core -p daftar-cli --target ${{ matrix.target }}
+      - run: cargo build --locked --release -p daftar-cli --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          name="daftar-cli-$(cat VERSION)-${{ matrix.target }}"
+          mkdir "$name"
+          cp README.md LICENSE "$name/"
+          if [ "${{ runner.os }}" = Windows ]; then
+            cp "target/${{ matrix.target }}/release/daftar-cli.exe" "$name/"
+            7z a "$name.zip" "$name" >/dev/null
+          else
+            cp "target/${{ matrix.target }}/release/daftar-cli" "$name/"
+            tar -czf "$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact }}-${{ matrix.target }}
+          path: daftar-cli-*.*
+          if-no-files-found: error
