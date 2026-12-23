@@ -2,7 +2,7 @@
 //! notes with areas and about 7,000 tasks (`docs/specs/look.md`: a page
 //! changes in one frame's work, then fills): how long each takes to draw on
 //! the main thread, and how many widgets it makes before the first frame.
-//! Needs a display: `xvfb-run -a cargo test -p daftar -- --ignored budgets`.
+//! Needs a display: `just test-display budgets`.
 
 use std::fmt::Write as _;
 use std::rc::Rc;
