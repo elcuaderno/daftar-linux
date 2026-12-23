@@ -1528,7 +1528,10 @@ is blocked
             "{}",
             page(context, &reader, LOCKS)
         );
-        assert_eq!(page(context, &reader, "document.querySelector('#note .task-waiting')?.textContent.trim() ?? ''"), "👤 Waiting for Sara");
+        assert_eq!(
+            page(context, &reader, "document.querySelector('#note .task-waiting')?.textContent.trim() ?? ''"),
+            "👤 Waiting for Sara"
+        );
         assert!(reader.follows_every_change(), "a note with a dependency follows every note");
         // The note's own lock, then the query row's.
         page(context, &reader, "document.querySelectorAll('#note .task-blocked')[0].click(); ''");
