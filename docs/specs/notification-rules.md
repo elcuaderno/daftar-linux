@@ -43,6 +43,7 @@ At `at` on day `D`, when the note has no heading for `D`, the app sends the aler
 
 - **Title**: `title`, else the note's name.
 - **Body**: `message`, else `No heading for today yet: 25 Nov 2026 · Wednesday`.
+- **Marks**: a banner draws plain text alone, so the `title` and the `message` a person wrote show with no Markdown marks. Bold, italic (`*` or `_`), strikethrough, highlight and code show their words, and a link shows its label. A sign that is no mark stays (`5 * 3`, `*.log`, `#kit`). The note's name, the day's heading and a meeting's title are shown as they are; a task's text loses its marks in every alert.
 - **Identifier**: `rule.<id>`, so a day's alert replaces the day before's.
 - **A click** opens the note.
 
@@ -65,3 +66,4 @@ A rule is checked on every day. It rings at most once a day. An alert already sh
 4. `todaysHeadingIsFound`: on 2026-11-25, `## 24 Nov 2026 · Tuesday\n` lacks it; `### 25 Nov 2026 · Wednesday\n` has it; `## 25 Nov 2026 · Wednesday (fasting)\n` has it; `25 Nov 2026 · Wednesday\n` (a paragraph) lacks it; the heading inside a fenced code block lacks it; an empty note lacks it.
 5. `theAlertSaysWhatIsMissing`: with no `message`, the body is `No heading for today yet: 25 Nov 2026 · Wednesday` and the title `Diary`; with a message and a title, those.
 6. `aVaultMaySetARule`: a `.daftar.toml` with the rule of test 1 gives the rule, and `daftar-cli config` (Linux) names its keys as from the vault.
+7. `anAlertShowsNoMarks`: with `title = "**Food** diary"` and `` message = "Log ==it== in [[Diet/Diary|the diary]], *now*: ~~lunch~~ `dinner`" ``, the title is `Food diary` and the body is `Log it in the diary, now: lunch dinner`; `5 * 3 * 2, #kit, -3 °C and *.log` stays as it is.
