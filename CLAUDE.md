@@ -8,6 +8,8 @@ Guidance for Claude Code in this repository.
 
 The repository is **public**; the vault it reads is private. Every test fixture is synthetic.
 
+**The GTK app is paused since 2026-12-23**: nobody has a Linux desktop to try it on. Until that changes, `crates/daftar` gets no new page, look or feature, only security fixes, dependency updates and what keeps it building and its tests passing. `daftar-core`, `daftar-cli`, the MCP server and `docs/specs/` go on as before. A rule built in the other apps meanwhile still goes into its spec first, and the spec's table says "not Linux yet", so the app can catch up from the specs. A release tag still publishes the app beside `daftar-cli`.
+
 ## Commands: always `just`
 
 ```bash
