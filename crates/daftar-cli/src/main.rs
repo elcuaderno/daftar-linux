@@ -959,6 +959,14 @@ enum Command {
         /// Leaves the tools that write out.
         #[arg(long)]
         read_only: bool,
+        /// Serves only the part of the vault that `[agents.profiles.<NAME>]`
+        /// of its `.daftar.toml` gives: `include`, a list of folders and
+        /// notes, less `exclude`, and the reading tools alone with
+        /// `read_only = true`. A profile that is not there or is malformed
+        /// stops the server. It limits this server, not an agent that can
+        /// read the vault's folder some other way.
+        #[arg(long, value_name = "NAME")]
+        profile: Option<String>,
         #[command(flatten)]
         http: McpHttp,
     },
@@ -2002,8 +2010,10 @@ fn run(cli: Cli) -> Result<(), String> {
             let events = ics::events(&hidden.tasks(&index), &search, Day::today(), days);
             ics::put(&ics::calendar(&events, chrono::Utc::now()), output.as_deref())?;
         }
-        Command::Mcp { read_only, http: McpHttp { http: None, .. } } => mcp::run(root, cli.hidden, read_only)?,
-        Command::Mcp { read_only, http: McpHttp { http: Some(address), token_env, no_token, pull_every } } => {
+        Command::Mcp { read_only, profile, http: McpHttp { http: None, .. } } => {
+            mcp::run(mcp::Server::open(root, cli.hidden, read_only, profile.as_deref())?)?;
+        }
+        Command::Mcp { read_only, profile, http: McpHttp { http: Some(address), token_env, no_token, pull_every } } => {
             let token = std::env::var(&token_env).ok().filter(|token| !token.trim().is_empty());
             if token.as_deref().is_some_and(|token| !mcp::http::can_be_sent(token)) {
                 return Err(format!("no agent can send the token in ${token_env}: use letters, digits and signs of ASCII alone"));
@@ -2018,7 +2028,8 @@ fn run(cli: Cli) -> Result<(), String> {
                 return Err(format!("--pull-every: {} is no git repository", root.display()));
             }
             let pull_every = pull_every.map(std::time::Duration::from_secs);
-            mcp::run_http(root, cli.hidden, read_only, mcp::http::Options { address, token, pull_every })?;
+            let server = mcp::Server::open(root, cli.hidden, read_only, profile.as_deref())?;
+            mcp::run_http(server, mcp::http::Options { address, token, pull_every })?;
         }
         Command::Okf { action: OkfAction::Export { output, include, exclude, log_days, dry_run } } => {
             let mut scope = okf::Scope::read(&root);

@@ -273,7 +273,29 @@ impl VaultEdits {
     /// The file [path] names in the vault at [root], its links followed as
     /// far as the file or folder that is there; `None` when that leads out
     /// of the vault. A file not made yet is under the folder it would be in.
+    ///
+    /// In a vault with an agent's scope on it (`AgentScope`), `None` too for
+    /// a path out of the scope, by its words or by where its links lead: the
+    /// one place every write of a vault file asks.
     pub fn within(root: &Path, path: &str) -> Option<PathBuf> {
+        let confines = crate::Confines::of(root);
+        if !confines.hold(path) {
+            return None;
+        }
+        let resolved = Self::in_vault(root, path)?;
+        if confines.any() {
+            let root = root.canonicalize().ok()?;
+            let parts: Vec<&str> = resolved.strip_prefix(root).ok()?.iter().map(|part| part.to_str()).collect::<Option<_>>()?;
+            if !confines.hold(&parts.join("/")) {
+                return None;
+            }
+        }
+        Some(resolved)
+    }
+
+    /// [within] with no agent's scope asked: whether a path is in the vault
+    /// at all, for the settings that name one.
+    pub(crate) fn in_vault(root: &Path, path: &str) -> Option<PathBuf> {
         let root = root.canonicalize().ok()?;
         let mut there = root.join(path);
         let mut rest = Vec::new();

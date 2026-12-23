@@ -20,6 +20,7 @@ Replace `<your-token>` with a long random value, such as the output of `openssl 
 | `--no-token` | Serves an address that is not loopback with no token, for a server behind something else that checks who asks. Refused when the variable holds a token. |
 | `--pull-every <seconds>` | Pulls the vault with `Git::pull` (a read-only clone: `--ff-only`) at once and then every this many seconds; a failure goes to stderr and the next pull is tried. Refused in a folder that is no git repository. |
 | `--read-only` | As on stdin: the writing tools are left out. |
+| `--profile <name>` | As on stdin: only the part of the vault that the profile gives ([a part of the vault for an agent](agent-scope.md)). Each `/mcp` request and each pull reads the profile again, which can only narrow it. |
 
 - **An address that is not loopback needs a token.** With none, and no `--no-token`, the command refuses to start and says which variable to set. A loopback address may serve without one.
 - The token is never printed or logged.

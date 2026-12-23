@@ -53,9 +53,10 @@ impl Listener {
     /// Answers requests until the socket fails.
     pub(super) fn serve(self, server: Server, options: &Options) -> Result<(), String> {
         let root = server.root.clone();
+        let part = server.profile.as_ref().map_or_else(String::new, |profile| format!(" (profile {})", profile.name()));
         let reading = if server.read_only { " (read-only)" } else { "" };
         let at = self.address().map_or_else(|| options.address.to_string(), |address| address.to_string());
-        err!("daftar-cli: serving {}{reading} on http://{at}/mcp", root.display());
+        err!("daftar-cli: serving {}{part}{reading} on http://{at}/mcp", root.display());
         let server = Arc::new(Mutex::new(server));
         if let Some(every) = options.pull_every {
             let server = Arc::clone(&server);
@@ -93,6 +94,9 @@ fn pull(root: &Path, server: &Mutex<Server>, every: Duration) {
             err!("daftar-cli: the pull failed: {}", failure.to_string().trim());
         }
         let mut server = lock(server);
+        if !server.follow_profile() {
+            err!("daftar-cli: after the pull, {}", super::profile::GONE);
+        }
         if server.reopen() {
             let now = if server.closed {
                 AGENTS_REFUSED
@@ -287,6 +291,29 @@ mod tests {
         assert_eq!(post(r#"{"jsonrpc":"2.0","id":9,"result":{}}"#).0, 202);
         assert_eq!(post("[]").0, 400);
         assert_eq!(post("not json").0, 400);
+    }
+
+    #[test]
+    fn a_profile_holds_over_http() {
+        let root = crate::mcp::tests::vault();
+        let settings = |include: &str| {
+            fs::write(root.path().join(".daftar.toml"), format!("[agents.profiles.garden]\ninclude = [{include}]\n")).unwrap();
+        };
+        settings("\"Garden\"");
+        let server = Server::open(root.path().to_path_buf(), false, false, Some("garden")).unwrap();
+        let listener = Listener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = listener.address().unwrap();
+        let options = Options { address, token: None, pull_every: None };
+        thread::spawn(move || listener.serve(server, &options));
+        let read = |note: &str| {
+            let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "read_note", "arguments": { "note": note } } });
+            ask(address, "POST", "/mcp", &[JSON], &call.to_string()).1
+        };
+        assert!(read("Plants").contains("Needs sun"));
+        assert!(read("Seeds").contains("no note Seeds"));
+        settings("\"Garden\", \"Seeds.md\"");
+        assert!(read("Plants").contains("Needs sun"));
+        assert!(read("Seeds").contains("no note Seeds"));
     }
 
     #[test]

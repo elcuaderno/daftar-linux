@@ -6,6 +6,7 @@
 //! and on Android (`daftar-android`). The three apps share no code; when a rule
 //! changes in one, change it in the others.
 
+pub mod agent_scope;
 pub mod areas;
 pub mod base_expression;
 pub mod bases;
@@ -108,6 +109,7 @@ pub mod work_items;
 pub mod yaml;
 pub mod yaml_format;
 
+pub use agent_scope::{AgentScope, Confines};
 pub use areas::{Area, AreaProblem, Areas, JobNotes, Scope};
 pub use base_expression::{BaseExpr, BaseParseError, BaseParser, BaseSpan, BaseValue};
 pub use bases::{Base, BaseCell, BaseEngine, BaseFilter, BaseGroup, BaseImage, BaseLayout, BaseRow, BaseTable, BaseView, CellPart, Stat};

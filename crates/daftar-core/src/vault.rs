@@ -10,6 +10,7 @@ use rayon::prelude::*;
 use regex::Regex;
 use walkdir::WalkDir;
 
+use crate::agent_scope::Confines;
 use crate::link_resolver::LinkResolver;
 use crate::note_parser::{NoteParser, ParsedNote};
 use crate::search::SearchIndex;
@@ -310,17 +311,28 @@ impl Vault {
         !path.split('/').any(|part| part.starts_with('.') || SKIPPED.contains(&part))
     }
 
-    /// Every file under [root] that counts, by vault path.
+    /// Every file under [root] that counts, by vault path; in a vault with
+    /// an agent's scope on it, only the files in the scope.
     pub fn scan(root: &Path) -> BTreeSet<String> {
-        walk(root).filter(|entry| entry.file_type().is_file()).filter_map(|entry| relative(root, entry.path())).collect()
+        let confines = Confines::of(root);
+        walk(root)
+            .filter(|entry| entry.file_type().is_file())
+            .filter_map(|entry| relative(root, entry.path()))
+            .filter(|path| confines.hold(path))
+            .collect()
     }
 
     /// Reads and parses each note in [paths], several at a time.
     pub fn read_all(paths: &[String], root: &Path) -> Vec<NoteEntry> {
-        paths.par_iter().filter_map(|path| Self::read(path, root)).collect()
+        let confines = Confines::of(root);
+        paths.par_iter().filter(|path| confines.hold(path)).filter_map(|path| Self::read_file(path, root)).collect()
     }
 
     pub fn read(path: &str, root: &Path) -> Option<NoteEntry> {
+        if Confines::of(root).hold(path) { Self::read_file(path, root) } else { None }
+    }
+
+    fn read_file(path: &str, root: &Path) -> Option<NoteEntry> {
         let file = root.join(path);
         let bytes = fs::read(&file).ok()?;
         let text = String::from_utf8_lossy(&bytes);
@@ -373,9 +385,11 @@ impl Vault {
                 search.remove(gone);
             }
         };
+        let confines = Confines::of(root);
         for path in changed.iter().filter(|p| Self::counts(p)) {
-            // A link is no file of the index, as `scan` follows none.
-            let metadata = fs::metadata(root.join(path)).ok().filter(|_| !is_linked(root, path));
+            // A link is no file of the index, as `scan` follows none, nor is
+            // what an agent's scope leaves out.
+            let metadata = fs::metadata(root.join(path)).ok().filter(|_| confines.show_folder(path) && !is_linked(root, path));
             let base = format!("{}/", path.trim_end_matches('/'));
             match metadata {
                 Some(m) if m.is_dir() => {
@@ -393,13 +407,13 @@ impl Vault {
                         index.files.insert(added);
                     }
                 }
-                Some(_) => {
+                Some(_) if confines.hold(path) => {
                     index.files.insert(path.clone());
                     if Self::is_note(path) {
                         reread.push(path.clone());
                     }
                 }
-                None => {
+                _ => {
                     folders = true;
                     let gone: Vec<String> = index.files.iter().filter(|p| *p == path || p.starts_with(&base)).cloned().collect();
                     for gone in gone {
@@ -433,10 +447,11 @@ impl Vault {
                 parts.pop();
             }
         }
+        let confines = Confines::of(root);
         walk(root)
             .filter(|entry| entry.file_type().is_dir())
             .filter_map(|entry| relative(root, entry.path()))
-            .filter(|path| !full.contains(path))
+            .filter(|path| !full.contains(path) && confines.hold(path))
             .collect()
     }
 

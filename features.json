@@ -113,6 +113,9 @@
     },
     "nesting-limits": {
       "title": "Nesting limits: what a note may nest"
+    },
+    "agent-scope": {
+      "title": "A part of the vault for an agent: `daftar-cli mcp --profile`"
     }
   },
   "features": {
@@ -374,6 +377,9 @@
         "evidence": [
           "crates/daftar-core/src/base_expression.rs#DEEPEST"
         ]
+      },
+      "agent-scope": {
+        "state": "not planned"
       }
     },
     "cli": {
@@ -595,6 +601,13 @@
         ],
         "evidence": [
           "crates/daftar-core/src/base_expression.rs#DEEPEST"
+        ]
+      },
+      "agent-scope": {
+        "state": "unreleased",
+        "evidence": [
+          "crates/daftar-core/src/agent_scope.rs",
+          "crates/daftar-cli/src/mcp/profile.rs#SERVED"
         ]
       }
     }

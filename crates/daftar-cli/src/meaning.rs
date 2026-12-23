@@ -115,6 +115,11 @@ impl Kept {
         Self::with(model, semantic::index_file(root))
     }
 
+    /// [new] for a server with an agent's [profile].
+    pub fn of_profile(root: &Path, profile: &str) -> Kept {
+        Self::with(model, semantic::profile_index_file(root, profile))
+    }
+
     pub fn with(load: Load, file: PathBuf) -> Kept {
         Kept { loaded: None, load, file }
     }

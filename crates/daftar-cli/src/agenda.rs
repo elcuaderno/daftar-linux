@@ -15,6 +15,7 @@ use std::path::Path;
 use chrono::{DateTime, Duration, NaiveDateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 
+use daftar_core::VaultEdits;
 use daftar_core::day_plan::{self, BudgetRow};
 use daftar_core::{
     Application, Areas, CalendarWeek, Day, DueTasks, JobKeys, JobNotes, JobSearch, Meeting, Scope, Timeline, TimelineEntry, VaultTask,
@@ -299,7 +300,7 @@ pub fn meetings(root: &Path, day: Day) -> Vec<Meeting> {
     paths.dedup();
     paths
         .iter()
-        .filter_map(|path| fs::read_to_string(root.join(path)).ok().map(|text| CalendarWeek::parse(&text, path)))
+        .filter_map(|path| VaultEdits::text_within(root, path).map(|text| CalendarWeek::parse(&text, path)))
         .flatten()
         .filter(|d| d.day == day || d.day == before)
         .flat_map(|d| d.meetings)

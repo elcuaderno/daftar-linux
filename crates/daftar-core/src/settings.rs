@@ -698,7 +698,7 @@ pub(crate) fn in_vault(path: &str, root: Option<&Path>) -> bool {
     if path.starts_with(['/', '~', '\\']) || path.contains(':') || path.split(['/', '\\']).any(|part| part == "..") {
         return false;
     }
-    root.is_none_or(|root| VaultEdits::within(root, path).is_some())
+    root.is_none_or(|root| VaultEdits::in_vault(root, path).is_some())
 }
 
 /// `in_vault` for a note's path, which may leave `.md` out: the file read

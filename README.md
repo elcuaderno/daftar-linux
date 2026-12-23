@@ -169,6 +169,7 @@ daftar-cli jobs --upcoming 7      # the job search: applications by stage, then 
 daftar-cli review --write         # the week before today as a note in Reviews/: done, cancelled, overdue, ahead, meetings, notes
 daftar-cli mcp                    # the vault as an MCP server, for Claude Code and other agents
 daftar-cli mcp --http 0.0.0.0:8080  # the same over HTTP, for agents on other computers
+daftar-cli mcp --profile work     # only the part of the vault that a profile in .daftar.toml gives
 daftar-cli lsp                    # the vault as a language server, for Neovim and Helix: lint, links, rename, outline
 ```
 
@@ -216,6 +217,17 @@ Replace `<your-token>` with a long random value, such as the output of `openssl 
 The image runs as uid 10001, not as root. To pull, it must write the clone and read its key: give both to 10001 (`chown -R 10001:10001 reports`), or run the container as their owner with `--user "$(id -u):$(id -g)"`; section 4 of the spec has the details, and the flags that take away the rest (`--read-only`, `--cap-drop=ALL`).
 
 For Docker's MCP gateway it is a remote server with `transport_type: http`, `url: http://<host>:8080/mcp` and the header `Authorization: Bearer $TOKEN`. See [the spec](docs/specs/mcp-http.md).
+
+`mcp --profile <name>` serves only a part of the vault, on stdin or over HTTP. The profile is a table of the vault's `.daftar.toml`:
+
+```toml
+[agents.profiles.work]
+include = ["Companies/Acme", "Tasks/Acme.md"]
+exclude = ["Companies/Acme/Contracts"]
+read_only = true
+```
+
+For the tools nothing else is in the vault: no search hit, backlink, tag count, task, commit subject or error tells of the other notes, and no write reaches them. `include` is needed, `exclude` wins over it, and a profile that is missing or written wrong stops the server. `move_note` and `doctor` are not served, and `commit` commits the profile's own files with no pull and no push. While the server runs, a change of the profile can only make it narrower. It limits this server, not an agent that can also read files or run commands on the computer. See [the spec](docs/specs/agent-scope.md).
 
 `drill` quizzes you from notes of questions, with spaced repetition, and never writes a note. A card is a heading whose section has text of its own: its answer is that section, with the parts under it (headings named Example, Problem, The Problem, Test Cases, Solution, Two Solutions, Answer, Code and the like) but not the headings under it that are cards themselves, nor Related notes, Sources or References; a heading with only questions under it (`## Part 1: Indexes`) is their context, and a folder note is the folder's index, not a card. The context is the note's title and the headings above. With no note or folder named it drills `Learning/Interview-Preparation`. In a terminal it shows the context and the question, Enter shows the answer, and 1 to 4 rate it (Again, Hard, Good, Easy); a card rated Again comes back at the end of the session, and `q` stops. Ratings are scheduled by SM-2 and saved at once in `$XDG_STATE_HOME/daftar/drill-<hash>.json`, per vault, beside the app's reading places; a card is known by its note and its heading path (`Go.md#Part 1#Q1. …`), so an edited answer keeps its history and a renamed heading starts again. Each session takes the cards due, the longest overdue first, and at most `--new` (10) never seen; `--limit` caps it. With `--list`, or when stdin or stdout is not a terminal, it prints the cards due instead, `path:line`, the day due (or `new`) and the heading. The MCP server's `drill_due`, `drill_card` and `drill_rate` let an agent quiz you in a chat, and the TUI's `D` drills over the note.
 
