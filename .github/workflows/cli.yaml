@@ -27,6 +27,10 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(inputs.targets) }}
+    # A Linux binary asks for the glibc of the runner that links it, or newer,
+    # so the caller names an older Ubuntu and never ubuntu-latest: 0.42.0, built
+    # on 26.04, starts on nothing older. The image is in the cache's key, as
+    # SQLite's objects are built against that glibc too.
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,7 +45,7 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: cli-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          key: cli-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
       - name: Test
         if: ${{ !matrix.cross }}
         run: cargo test --locked -p daftar-core -p daftar-cli --target ${{ matrix.target }}

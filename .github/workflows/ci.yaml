@@ -67,7 +67,7 @@ jobs:
       artifact: daftar-cli
       targets: |
         [
-          { "os": "ubuntu-latest", "target": "x86_64-unknown-linux-gnu" },
+          { "os": "ubuntu-24.04", "target": "x86_64-unknown-linux-gnu" },
           { "os": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu" },
           { "os": "windows-latest", "target": "x86_64-pc-windows-msvc" }
         ]
@@ -271,7 +271,7 @@ jobs:
     # ghcr.io/elcuaderno/daftar-cli, for a server that serves a vault to
     # agents over HTTP (`daftar-cli mcp --http`, docs/specs/mcp-http.md).
     # It is built from the source in a Rust image, not from the release's
-    # binary, whose glibc is the runner's and newer than Debian's.
+    # binary, whose glibc is the runner's.
     needs: release
     runs-on: ubuntu-latest
     permissions:
