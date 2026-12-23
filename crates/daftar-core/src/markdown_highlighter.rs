@@ -79,7 +79,7 @@ static RULE: LazyLock<Regex> = LazyLock::new(|| make(r"^ {0,3}([-*_])(?:[ \t]*\1
 static QUOTE: LazyLock<Regex> = LazyLock::new(|| make(r"^(?:[ \t]*>)+[ \t]?"));
 static CALLOUT: LazyLock<Regex> = LazyLock::new(|| make(r"^(\[![\w-]+\][+-]?)"));
 // The Mac's `\G`: these are matched on the line from where the quote ends.
-static TASK: LazyLock<Regex> = LazyLock::new(|| make(r"^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)(\[([^\]])\])"));
+static TASK: LazyLock<Regex> = LazyLock::new(|| make(r"^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)(\[([^\]])\])(?=\s|$)"));
 static LIST: LazyLock<Regex> = LazyLock::new(|| make(r"^([ \t]*(?:[-*+]|\d+[.)]))[ \t]+"));
 static TASK_METADATA: LazyLock<Regex> =
     LazyLock::new(|| make(r"(?:✅|➕|⏳|❌|📅|🔁|⛔|🛫|🆔|🔺|⏫|🔼|🔽|⏬)(?:[ \t]*[0-9A-Za-z/,:.-]+(?:[ \t]+[a-z]+)*)?"));
@@ -537,6 +537,13 @@ mod tests {
         assert_eq!(get(&found, Kind::TaskOpen), Some(vec!["[ ]"]));
         assert_eq!(get(&found, Kind::Metadata), Some(vec!["✅ 2026-10-05", "⏳ 2026-10-06"]));
         assert_eq!(get(&found, Kind::ListMarker), Some(vec!["- ", "    - "]));
+    }
+
+    #[test]
+    fn a_link_of_one_letter_is_not_a_box() {
+        let found = kinds("- [x](https://example.com)\n- [ ]");
+        assert_eq!(get(&found, Kind::TaskDone), None);
+        assert_eq!(get(&found, Kind::TaskOpen), Some(vec!["[ ]"]));
     }
 
     #[test]

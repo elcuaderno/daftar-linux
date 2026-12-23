@@ -666,6 +666,14 @@ pub fn index_file(root: &Path) -> PathBuf {
     cache_dir().join("semantic").join(format!("{}.sqlite", hash(&root.to_string_lossy())))
 }
 
+/// The index file of the vault at [root] for an agent's [profile]
+/// (`docs/specs/agent-scope.md`), which holds its part of the notes alone:
+/// in the vault's own file, an update would drop every other note.
+pub fn profile_index_file(root: &Path, profile: &str) -> PathBuf {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    cache_dir().join("semantic").join(format!("{}.sqlite", hash(&format!("{}\n{profile}", root.to_string_lossy()))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

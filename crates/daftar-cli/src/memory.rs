@@ -50,14 +50,14 @@ impl Rules {
     }
 }
 
-static STATUS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\*\*Where it stands \((\d{4}-\d{2}-\d{2})\):?\*\*").unwrap());
-static ENTRY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\*\*(\d{4}-\d{2}-\d{2})\b").unwrap());
+pub(crate) static STATUS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\*\*Where it stands \((\d{4}-\d{2}-\d{2})\):?\*\*").unwrap());
+pub(crate) static ENTRY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\*\*(\d{4}-\d{2}-\d{2})\b").unwrap());
 static RELATIVE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(today|tomorrow|yesterday|tonight|this (?:week|morning|afternoon|evening)|next week|last week)\b").unwrap()
 });
 /// What a relative word inside is someone else's: code and quotations.
-static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"`[^`]*`|"[^"]*"|“[^”]*”"#).unwrap());
-static DAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{4}-\d{2}-\d{2})\b").unwrap());
+pub(crate) static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"`[^`]*`|"[^"]*"|“[^”]*”"#).unwrap());
+pub(crate) static DAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{4}-\d{2}-\d{2})\b").unwrap());
 static MEETING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(call|interview|round|screen|meeting|demo)\b").unwrap());
 static SETTLED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(held|cancell?ed|outcome)\b").unwrap());
 

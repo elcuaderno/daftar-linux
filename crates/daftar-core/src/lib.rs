@@ -6,6 +6,7 @@
 //! and on Android (`daftar-android`). The three apps share no code; when a rule
 //! changes in one, change it in the others.
 
+pub mod agent_scope;
 pub mod areas;
 pub mod base_expression;
 pub mod bases;
@@ -32,6 +33,7 @@ pub mod fuzzy;
 pub mod git;
 pub mod git_trust;
 pub mod heading_look;
+pub mod history_archive;
 pub mod home;
 pub mod html_markdown;
 pub mod icalendar;
@@ -108,6 +110,7 @@ pub mod work_items;
 pub mod yaml;
 pub mod yaml_format;
 
+pub use agent_scope::{AgentScope, Confines};
 pub use areas::{Area, AreaProblem, Areas, JobNotes, Scope};
 pub use base_expression::{BaseExpr, BaseParseError, BaseParser, BaseSpan, BaseValue};
 pub use bases::{Base, BaseCell, BaseEngine, BaseFilter, BaseGroup, BaseImage, BaseLayout, BaseRow, BaseTable, BaseView, CellPart, Stat};
@@ -132,6 +135,7 @@ pub use folder_rules::{Direction, FolderRules};
 pub use fuzzy::{Fuzzy, Match};
 pub use git::{Conflicted, Diagnosis, Git, GitFailure, GitStatus, Resolution, Revision, Side, Stopped, SyncFailure, Synced};
 pub use heading_look::{HeadingLook, NoteFaces};
+pub use history_archive::{HistoryArchive, HistoryCut, HistoryEntry, HistoryPlan};
 pub use home::{Beautitab, Quote};
 pub use html_markdown::HtmlMarkdown;
 pub use icalendar::{ICalendar, IcsEvent, IcsTime};

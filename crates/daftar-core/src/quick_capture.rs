@@ -90,6 +90,10 @@ impl QuickCapture {
         if path.starts_with('/') || path.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
             return Err(format!("{path} is not a note in the vault."));
         }
+        // The note is one the settings name, so an agent is not told which.
+        if !crate::Confines::of(root).hold(&path) {
+            return Err("that note is not open to this agent".into());
+        }
         // "inbox" is Inbox.md, as the quick switcher finds it. A folder that
         // ignores case (macOS, Windows) opens inbox.md too, so the name is
         // taken from the vault, never from whether the file opens.

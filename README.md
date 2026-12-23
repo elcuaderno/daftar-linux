@@ -138,6 +138,7 @@ daftar-cli okf check ~/bundle     # whether a folder is a conformant OKF 0.3 bun
 daftar-cli events --year 2027     # the holidays and feasts of calendar.place, with their notes
 daftar-cli sort-tasks Inbox       # done and cancelled tasks first in each section
 daftar-cli sort-headings Inbox Plan  # the headings right under “Plan” by name, each with its section
+daftar-cli archive-history Ship --before 2026-12-01 --dry-run  # the old entries of its dated “History” that would move to “Ship History”
 daftar-cli daily                  # today's periodic note, made from its template when missing
 daftar-cli rename-tag project work --dry-run   # the notes #project (and #project/…) is in
 daftar-cli replace 'Ana' 'Sara' --whole-word --dry-run  # each match's line, before → after
@@ -162,6 +163,7 @@ daftar-cli check --no-h1 Learning # missing embeds, dangling links and headings,
 daftar-cli check --urls           # the same, and every web address asked whether it is still there
 daftar-cli check --figures        # the same, and the text of every SVG a note shows laid out: overlaps, off the canvas, out of its box
 daftar-cli check --memory --event-property job_next --prep-note 'Interview Preparation'  # and what makes a note stale as memory
+daftar-cli check --versions versions.json  # and a current state that names an older version than {"daftar-cli": "0.42.0"}
 daftar-cli check --json --profile audit Tasks/Inbox.md  # one note's findings as JSON lines; lint --json and fmt --check --json too
 daftar-cli fmt --stdin --path Tasks/Inbox.md < Inbox.md  # one note formatted on stdout, nothing written
 daftar-cli export "Queue Design" -o queue.pdf  # a note as an A4 PDF, with export.logo and its folder's logo
@@ -169,6 +171,7 @@ daftar-cli jobs --upcoming 7      # the job search: applications by stage, then 
 daftar-cli review --write         # the week before today as a note in Reviews/: done, cancelled, overdue, ahead, meetings, notes
 daftar-cli mcp                    # the vault as an MCP server, for Claude Code and other agents
 daftar-cli mcp --http 0.0.0.0:8080  # the same over HTTP, for agents on other computers
+daftar-cli mcp --profile work     # only the part of the vault that a profile in .daftar.toml gives
 daftar-cli lsp                    # the vault as a language server, for Neovim and Helix: lint, links, rename, outline
 ```
 
@@ -194,6 +197,10 @@ The command line and the TUI leave out the files the app hides: the vault's excl
 
 `check --memory` warns of what makes a note stale when an agent reads it as memory (the `org-notes` shape: the state now on top, a dated history below): a `**Where it stands (YYYY-MM-DD):**` paragraph older than the note's newest `**YYYY-MM-DD` history entry, "today" or "next week" outside quotes and code in such a note, an `--event-property` (a booked event's date, as `job_next`) that has passed, a dated call in a `--prep-note` whose section has no `> [!done]` callout, and with `--active job_stage=applied --quiet-days 30` a note still going with nothing in it dated in that many days.
 
+`archive-history` keeps a note short whose dated history has grown: the entries of its `History` section (paragraphs that start with a bold date, `**2026-11-20** — …`, with all under them) that are older than `--before`, or all but the newest `--keep`, move to `<note> History.md` beside it, each byte for byte, and the section links to it. A later run adds to the same archive in the order of the days. Links to a block that moved follow it, and when a link would break, the command writes nothing and lists the places ([docs/specs/long-notes.md](docs/specs/long-notes.md)). `note_words = 5000` under `[check]` in the vault's `.daftar.toml` makes `check` warn of the notes with more words than that (`note-long`); there is no limit unless it is set.
+
+`check --versions <file>` warns of a note whose current state (its properties, its introduction and its `**Where it stands (…):**` paragraph) names an older version than the one in a JSON file you make, `{"daftar-cli": "0.42.0"}` (`old-version`). The audit asks no server for them, and dated entries may name old versions ([docs/specs/old-versions.md](docs/specs/old-versions.md)).
+
 `export` makes a PDF of a note, with [Typst](https://typst.app) inside the binary and its fonts built in (Vazirmatn, which has Persian), so nothing needs installing and the same note makes the same file anywhere. The first page's head has the logo `export.logo` names (or `--logo`), the title, the folder and the day the note last changed, and the logo of the nearest folder above the note that holds a `logo.svg` or `logo.png` (`--no-folder-logo` leaves it out); each page has `export.footer`, the day of the export and the page count at its foot, and the PDF's date is that day (`$SOURCE_DATE_EPOCH` sets it). Paragraphs are justified, as TeX sets them. `--section <heading>` (again for more) exports only those sections of the note. It draws the note as the reader does, in its Daylight colors: pictures, callouts, tables, highlighted code, footnotes and tasks in their boxes, math set from its TeX (by MiTeX), Mermaid diagrams drawn, a Persian paragraph right to left, a wiki link as its text. Highlights keep their color (`==🔴 text==`) and may hold code. Math or a diagram it cannot read stays its text as code. The app's Export as PDF runs it. The rules are in [docs/specs/export.md](docs/specs/export.md).
 
 `review` writes up the seven days before a day (`--day`, today at first; on a Saturday, Saturday to Friday): the tasks done and cancelled that week by their ✅ and ❌ days, with the reasons, each under its note and its heading; the overdue tasks, the ones due or scheduled in the week ahead and the ones in progress; the meetings of the week notes in `Calendar/` behind and ahead, by calendar, with the ones that happen once ahead; the notes git saw added and changed, by folder; and the tasks `check` warns of. It prints Markdown, or with `--write` makes `Reviews/<from> to <to>.md` (`--folder`), formatted as `fmt` does, and never over a note. Its items are plain bullets, so a review never shows in a tasks query. Meeting times are in the local time zone (`TZ`). A scheduled CI job can write it each week and commit it.
@@ -216,6 +223,17 @@ Replace `<your-token>` with a long random value, such as the output of `openssl 
 The image runs as uid 10001, not as root. To pull, it must write the clone and read its key: give both to 10001 (`chown -R 10001:10001 reports`), or run the container as their owner with `--user "$(id -u):$(id -g)"`; section 4 of the spec has the details, and the flags that take away the rest (`--read-only`, `--cap-drop=ALL`).
 
 For Docker's MCP gateway it is a remote server with `transport_type: http`, `url: http://<host>:8080/mcp` and the header `Authorization: Bearer $TOKEN`. See [the spec](docs/specs/mcp-http.md).
+
+`mcp --profile <name>` serves only a part of the vault, on stdin or over HTTP. The profile is a table of the vault's `.daftar.toml`:
+
+```toml
+[agents.profiles.work]
+include = ["Companies/Acme", "Tasks/Acme.md"]
+exclude = ["Companies/Acme/Contracts"]
+read_only = true
+```
+
+For the tools nothing else is in the vault: no search hit, backlink, tag count, task, commit subject or error tells of the other notes, and no write reaches them. `include` is needed, `exclude` wins over it, and a profile that is missing or written wrong stops the server. `move_note` and `doctor` are not served, and `commit` commits the profile's own files with no pull and no push. While the server runs, a change of the profile can only make it narrower. It limits this server, not an agent that can also read files or run commands on the computer. See [the spec](docs/specs/agent-scope.md).
 
 `drill` quizzes you from notes of questions, with spaced repetition, and never writes a note. A card is a heading whose section has text of its own: its answer is that section, with the parts under it (headings named Example, Problem, The Problem, Test Cases, Solution, Two Solutions, Answer, Code and the like) but not the headings under it that are cards themselves, nor Related notes, Sources or References; a heading with only questions under it (`## Part 1: Indexes`) is their context, and a folder note is the folder's index, not a card. The context is the note's title and the headings above. With no note or folder named it drills `Learning/Interview-Preparation`. In a terminal it shows the context and the question, Enter shows the answer, and 1 to 4 rate it (Again, Hard, Good, Easy); a card rated Again comes back at the end of the session, and `q` stops. Ratings are scheduled by SM-2 and saved at once in `$XDG_STATE_HOME/daftar/drill-<hash>.json`, per vault, beside the app's reading places; a card is known by its note and its heading path (`Go.md#Part 1#Q1. …`), so an edited answer keeps its history and a renamed heading starts again. Each session takes the cards due, the longest overdue first, and at most `--new` (10) never seen; `--limit` caps it. With `--list`, or when stdin or stdout is not a terminal, it prints the cards due instead, `path:line`, the day due (or `new`) and the heading. The MCP server's `drill_due`, `drill_card` and `drill_rate` let an agent quiz you in a chat, and the TUI's `D` drills over the note.
 

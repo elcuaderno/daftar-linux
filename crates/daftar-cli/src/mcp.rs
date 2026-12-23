@@ -16,13 +16,15 @@ use daftar_core::properties::{PropertyEdit, PropertySheet, PropertyValue};
 use daftar_core::{Card, Drill, DrillState, DueTasks, JobKeys, JobSearch, RandomNote, Rating};
 
 use daftar_core::{
-    Bookmarks, Clock, ConfigFile, Day, ExcludedFiles, ParsedTask, QuickCapture, SearchIndex, Sections, TaskAt, TaskLine, TaskStatuses,
-    TaskType, TasksQuery, Vault, VaultEdits, VaultIndex, VaultMoves, VaultTask,
+    Bookmarks, Clock, ConfigFile, Confines, Day, ExcludedFiles, ParsedTask, QuickCapture, SearchIndex, Sections, TaskAt, TaskLine,
+    TaskStatuses, TaskType, TasksQuery, Vault, VaultEdits, VaultIndex, VaultMoves, VaultTask,
 };
 
 use crate::{check, vault_commands, work};
+use profile::Profile;
 
 pub mod http;
+mod profile;
 
 /// The protocol version answered when the client asks for none we know.
 const PROTOCOL: &str = "2025-11-25";
@@ -47,7 +49,7 @@ commits the files named with a message, then pulls with a rebase and pushes, as 
 /// What the server keeps between calls: the full-text index, which takes a
 /// second to build on a large vault, and the notes it was built from; and
 /// the model and vectors of search by meaning, once a call asks for them.
-struct Server {
+pub struct Server {
     root: PathBuf,
     show_hidden: bool,
     read_only: bool,
@@ -57,6 +59,8 @@ struct Server {
     /// The vault is not open to agents here: every request is refused, no
     /// tool is listed and no note is read.
     closed: bool,
+    /// The part of the vault served, with `--profile` (`profile.rs`).
+    profile: Option<Profile>,
     /// The client's name and version, from `initialize`: the actor of its
     /// writes to a concept (`generated.by`).
     client: Option<(String, String)>,
@@ -72,8 +76,7 @@ struct Server {
 }
 
 /// Serves until stdin ends.
-pub fn run(root: PathBuf, show_hidden: bool, read_only: bool) -> Result<(), String> {
-    let mut server = Server::open(root, show_hidden, read_only);
+pub fn run(mut server: Server) -> Result<(), String> {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -93,8 +96,7 @@ pub fn run(root: PathBuf, show_hidden: bool, read_only: bool) -> Result<(), Stri
 
 /// Serves over HTTP (`http.rs`) until the process is stopped. A vault
 /// closed to agents is not served at all: the server does not start.
-pub fn run_http(root: PathBuf, show_hidden: bool, read_only: bool, options: http::Options) -> Result<(), String> {
-    let server = Server::open(root, show_hidden, read_only);
+pub fn run_http(server: Server, options: http::Options) -> Result<(), String> {
     if server.closed {
         return Err(AGENTS_REFUSED.into());
     }
@@ -129,15 +131,23 @@ impl Door {
 }
 
 impl Server {
-    fn open(root: PathBuf, show_hidden: bool, read_only: bool) -> Server {
+    /// The server of the vault at [root], held to its [profile] when one is
+    /// named: a profile that cannot be read is no server, never the whole vault.
+    pub fn open(root: PathBuf, show_hidden: bool, read_only: bool, profile: Option<&str>) -> Result<Server, String> {
+        let profile = profile.map(|name| Profile::open(&root, name)).transpose()?;
         TaskStatuses::set_current(TaskStatuses::load(&root));
-        let meaning = crate::meaning::Kept::new(&root);
+        let meaning = match &profile {
+            Some(profile) => crate::meaning::Kept::of_profile(&root, profile.name()),
+            None => crate::meaning::Kept::new(&root),
+        };
+        let read_only = read_only || profile.as_ref().is_some_and(Profile::read_only);
         let mut server = Server {
             root,
             show_hidden,
             read_only: true,
             asked_read_only: read_only,
             closed: true,
+            profile,
             client: None,
             index: None,
             search: None,
@@ -145,7 +155,25 @@ impl Server {
             meaning,
         };
         server.reopen();
-        server
+        Ok(server)
+    }
+
+    /// The profile as `.daftar.toml` has it now, which only narrows what is
+    /// served; whether there is still a profile to serve by.
+    fn follow_profile(&mut self) -> bool {
+        let Some(profile) = &mut self.profile else { return true };
+        if profile.follow(&self.root) == profile::Change::Narrowed {
+            self.asked_read_only |= profile.read_only();
+            (self.index, self.search) = (None, None);
+            self.reopen();
+        }
+        self.profile.as_ref().is_some_and(|profile| !profile.gone)
+    }
+
+    /// The tools this server lists.
+    fn tools(&self) -> Vec<Value> {
+        let all = tools(self.read_only);
+        if self.profile.is_some() { Profile::narrowed(all) } else { all }
     }
 
     /// Opens the door as the clone and `.daftar.toml` say now, which a pull
@@ -182,6 +210,9 @@ impl Server {
         if self.closed {
             return Some(failure(&id, -32000, AGENTS_REFUSED));
         }
+        if !self.follow_profile() {
+            return Some(failure(&id, -32000, profile::GONE));
+        }
         let method = message.get("method").and_then(Value::as_str).unwrap_or_default();
         let params = message.get("params").cloned().unwrap_or(Value::Null);
         let result = match method {
@@ -194,11 +225,11 @@ impl Server {
                     "protocolVersion": version,
                     "capabilities": { "tools": {} },
                     "serverInfo": { "name": "daftar", "version": env!("CARGO_PKG_VERSION") },
-                    "instructions": INSTRUCTIONS,
+                    "instructions": self.profile.as_ref().map_or_else(|| INSTRUCTIONS.to_string(), Profile::instructions),
                 })
             }
             "ping" => json!({}),
-            "tools/list" => json!({ "tools": tools(self.read_only) }),
+            "tools/list" => json!({ "tools": self.tools() }),
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
                 let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
@@ -216,6 +247,9 @@ impl Server {
     fn call(&mut self, name: &str, args: &Arguments) -> Result<String, String> {
         let root = self.root.clone();
         let root = root.as_path();
+        if self.profile.is_some() && !Profile::serves(name) {
+            return Err(format!("no tool {name}"));
+        }
         if self.read_only && (WRITES.contains(&name) || (name == "plan_day" && args.flag("write"))) {
             return Err(format!("{name} writes, and this server is read-only"));
         }
@@ -318,6 +352,11 @@ impl Server {
             "note_history" => {
                 let path = crate::note_path(index, args.text("note")?)?;
                 let git = crate::repository(root)?;
+                if Confines::of(root).any() {
+                    let commits = profile::history(&git, root, &path, args.count("limit", 30))?;
+                    let line = |c: &profile::Commit| format!("{}\t{}\t{}\t{}", &c.hash[..12], c.when, c.author, c.subject());
+                    return Ok(commits.iter().map(line).collect::<Vec<_>>().join("\n"));
+                }
                 git.history(&path, args.count("limit", 30))
                     .map_err(|e| e.to_string())?
                     .into_iter()
@@ -329,6 +368,10 @@ impl Server {
             "daily_note" => {
                 let day = args.day("day")?;
                 let path = vault_commands::daily(root, &index.files, day, false, Clock::now())?;
+                // The settings name it, so an agent held to a part is not told where it is.
+                if !Confines::of(root).hold(&path) {
+                    return Err("the daily note is not open to this agent".into());
+                }
                 let text = VaultEdits::text_within(root, &path).unwrap_or_default();
                 return Ok(if text.is_empty() { format!("{path}\n\n(not written yet)") } else { format!("{path}\n\n{text}") });
             }
@@ -338,6 +381,10 @@ impl Server {
                 found.iter().map(|d| format!("{}\t{}\t{}", d.level, d.code, d.message)).collect()
             }
             "check_vault" => {
+                // Another name would tell which sections `.daftar.toml` has.
+                if self.profile.is_some() && args.optional("profile").is_some_and(|name| name != "audit") {
+                    return Err("the profile is audit, or none".into());
+                }
                 let vault = check::VaultOptions::read(root, args.optional("profile"))?;
                 let memory = args.flag("memory") || vault.memory;
                 let options = check::Options {
@@ -366,6 +413,8 @@ impl Server {
                     }),
                     orphans: vault.orphans.then(|| vault.orphan_skip.clone()),
                     okf: vault.okf,
+                    note_words: vault.note_words,
+                    versions: None,
                     skip: vault.skip,
                 };
                 let mut found = Vec::new();
@@ -400,6 +449,9 @@ impl Server {
             "replace_section" => {
                 let text = args.0.get("text").and_then(Value::as_str).ok_or("text is needed (empty to clear the section)")?;
                 vec![replace_section(root, index, args.text("note")?, args.text("heading")?, text, &self.producer())?]
+            }
+            "commit" if self.profile.is_some() => {
+                profile::commit(&crate::repository(root)?, root, args.text("message")?, &args.list("paths"))?
             }
             "commit" => {
                 commit(root, args.text("message")?, &args.list("paths"), args.0.get("push").and_then(Value::as_bool).is_none_or(|p| p))?
@@ -621,6 +673,8 @@ pub(crate) fn vault_brief(
         }),
         orphans: vault.orphans.then(|| vault.orphan_skip.clone()),
         okf: vault.okf,
+        note_words: vault.note_words,
+        versions: None,
         skip: vault.skip,
     };
     let mut found = Vec::new();
@@ -634,6 +688,10 @@ pub(crate) fn vault_brief(
 
     lines.push("\n## Commits since yesterday".to_string());
     match crate::repository(root).and_then(|git| {
+        if Confines::of(root).any() {
+            let commits = profile::commits(&git, root, &["--since=1.day"])?;
+            return Ok(commits.iter().map(|c| format!("{}\t{}\t{}\n", &c.hash[..8], c.when, c.subject())).collect());
+        }
         git.run(&["log", "--since=1.day", "--format=%h\t%ad\t%s", "--date=format:%Y-%m-%d %H:%M"]).map_err(|e| e.to_string())
     }) {
         Ok(log) if log.trim().is_empty() => lines.push("none".to_string()),
@@ -854,6 +912,14 @@ fn query_tasks(root: &Path, index: &VaultIndex, hidden: &ExcludedFiles, source: 
 fn recent_changes(root: &Path, days: usize) -> Result<Vec<String>, String> {
     let git = crate::repository(root)?;
     let since = format!("--since={days}.days");
+    if Confines::of(root).any() {
+        let commits = profile::commits(&git, root, &[&since])?;
+        let lines = |c: profile::Commit| {
+            let head = format!("{}\t{}\t{}", &c.hash[..8], c.when, c.subject());
+            std::iter::once(head).chain(c.files.into_iter().map(|file| format!("  {file}")))
+        };
+        return Ok(commits.into_iter().flat_map(lines).collect());
+    }
     let log = git
         .run(&["log", &since, "--name-status", "--format=%x00%h\t%ad\t%s", "--date=format:%Y-%m-%d %H:%M"])
         .map_err(|e| e.to_string())?;
@@ -885,12 +951,18 @@ fn note_context(root: &Path, index: &VaultIndex, hidden: &ExcludedFiles, note: &
     out.push("--- other lines that link to it".to_string());
     out.extend(if lines.is_empty() { vec!["(none)".to_string()] } else { lines });
     out.push("--- its last commits".to_string());
-    match crate::repository(root).and_then(|git| git.history(&path, 5).map_err(|e| e.to_string())) {
-        Ok(revisions) if !revisions.is_empty() => out.extend(
-            revisions
-                .into_iter()
-                .map(|r| format!("{}\t{}\t{}", &r.hash[..12.min(r.hash.len())], r.date.format("%Y-%m-%d %H:%M"), r.subject)),
-        ),
+    let commits = crate::repository(root).and_then(|git| {
+        if Confines::of(root).any() {
+            let commits = profile::history(&git, root, &path, 5)?;
+            return Ok(commits.iter().map(|c| format!("{}\t{}\t{}", &c.hash[..12], c.when, c.subject())).collect());
+        }
+        let revisions = git.history(&path, 5).map_err(|e| e.to_string())?;
+        let line =
+            |r: &daftar_core::Revision| format!("{}\t{}\t{}", &r.hash[..12.min(r.hash.len())], r.date.format("%Y-%m-%d %H:%M"), r.subject);
+        Ok(revisions.iter().map(line).collect::<Vec<_>>())
+    });
+    match commits {
+        Ok(lines) if !lines.is_empty() => out.extend(lines),
         Ok(_) => out.push("(not committed yet)".to_string()),
         Err(error) => out.push(format!("(no history: {error})")),
     }
@@ -1770,6 +1842,7 @@ mod tests {
             read_only,
             asked_read_only: read_only,
             closed: false,
+            profile: None,
             client: None,
             index: None,
             search: None,
@@ -2006,6 +2079,7 @@ mod tests {
             read_only: true,
             asked_read_only: true,
             closed: false,
+            profile: None,
             client: None,
             index: None,
             search: None,

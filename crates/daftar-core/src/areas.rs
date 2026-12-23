@@ -284,8 +284,19 @@ impl Areas {
     }
 
     /// The areas of the vault at [root], read from its `.daftar.toml`; none when it has none.
+    /// In a vault with an agent's scope on it, an area names only the notes
+    /// and folders the scope shows, and one with none of them is left out.
     pub fn in_vault(root: &std::path::Path) -> Areas {
-        std::fs::read_to_string(root.join(".daftar.toml")).map_or_else(|_| Areas::default(), |text| Areas::of(&text))
+        let mut areas = std::fs::read_to_string(root.join(".daftar.toml")).map_or_else(|_| Areas::default(), |text| Areas::of(&text));
+        let confines = crate::Confines::of(root);
+        if confines.any() {
+            for area in &mut areas.list {
+                area.tasks.retain(|path| confines.hold(path));
+                area.folders.retain(|path| confines.show_folder(path));
+            }
+            areas.list.retain(|area| !area.tasks.is_empty() || !area.folders.is_empty());
+        }
+        areas
     }
 
     pub fn list(&self) -> &[Area] {

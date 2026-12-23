@@ -200,8 +200,59 @@ impl VaultMoves {
             .filter_map(|source| {
                 let text = read(source)?;
                 let target = moves.get(source).unwrap_or(source);
-                let new = relink(&text, source, target, index, moves, &resolver, &unique);
+                let new = relink(&text, source, target, index, moves, &resolver, &unique, None);
                 (new != text).then(|| (target.clone(), new))
+            })
+            .collect()
+    }
+
+    /// The resolver of the vault with one more file, [path], in it.
+    pub fn resolver_with(index: &VaultIndex, path: &str) -> LinkResolver {
+        let mut files = index.files.clone();
+        files.insert(path.to_string());
+        let aliases: HashMap<String, Vec<String>> =
+            index.notes.values().filter(|n| !n.parsed.aliases.is_empty()).map(|n| (n.path.clone(), n.parsed.aliases.clone())).collect();
+        let mut resolver = LinkResolver::new(files.iter(), &aliases);
+        resolver.set_roots(index.resolver().roots().clone());
+        resolver
+    }
+
+    /// How a link in [source] names the note [path], which may be new: its
+    /// name alone while no other file has it, else its path. [resolver] is
+    /// `resolver_with` it.
+    pub fn link_name(index: &VaultIndex, path: &str, source: &str, resolver: &LinkResolver) -> String {
+        spelling(&short_name(path), path, source, resolver, &|name| Self::is_unique(index, name, path))
+    }
+
+    /// Whether no file but [path] has the name [name].
+    fn is_unique(index: &VaultIndex, name: &str, path: &str) -> bool {
+        let folded = slugs::fold(name);
+        !index.files.iter().any(|f| f != path && slugs::fold(&short_name(f)) == folded)
+    }
+
+    /// The notes with a link to a part of [from] that is in the note [to]
+    /// now (its anchor, without the `#`, is one [moved] knows), each with
+    /// its new text. The file does not move, so its other links stay. A
+    /// note is what [read] gives, so [from] and [to] may be texts not
+    /// written yet.
+    pub fn reanchored(
+        index: &VaultIndex,
+        from: &str,
+        to: &str,
+        moved: impl Fn(&str) -> bool,
+        read: impl Fn(&str) -> Option<String>,
+    ) -> BTreeMap<String, String> {
+        let resolver = Self::resolver_with(index, to);
+        let unique = |name: &str| Self::is_unique(index, name, to);
+        let moves = BTreeMap::from([(from.to_string(), to.to_string())]);
+        let mut sources: BTreeSet<&str> = index.backlinks(from).iter().map(|b| b.source.as_str()).collect();
+        sources.extend([from, to]);
+        sources
+            .into_iter()
+            .filter_map(|source| {
+                let text = read(source)?;
+                let new = relink(&text, source, source, index, &moves, &resolver, &unique, Some(&moved));
+                (new != text).then(|| (source.to_string(), new))
             })
             .collect()
     }
@@ -366,6 +417,10 @@ fn move_item(from: &Path, to: &Path) -> Result<(), MoveFailure> {
     Ok(())
 }
 
+/// [text] with its links to the files in [moves] written for where they
+/// are now. With [part], only the links to a part of one whose anchor it
+/// takes, those of the note to itself and those by an alias too.
+#[expect(clippy::too_many_arguments, reason = "one pass over a note's links, with all that names a file")]
 fn relink(
     text: &str,
     source: &str,
@@ -374,6 +429,7 @@ fn relink(
     moves: &BTreeMap<String, String>,
     resolver: &LinkResolver,
     unique: &dyn Fn(&str) -> bool,
+    part: Option<&dyn Fn(&str) -> bool>,
 ) -> String {
     let mut open: Option<String> = None;
     // A note in another folder now: its relative links are written again.
@@ -406,8 +462,11 @@ fn relink(
                     return all.as_str().to_string();
                 }
                 let link = Wikilink::new(&caps[2]);
-                let Some(old) = (!link.target.is_empty()).then(|| index.resolver().resolve_with(&link.target, source, false)).flatten()
-                else {
+                let followed = match part {
+                    Some(part) => link.anchor.as_deref().is_some_and(part),
+                    None => !link.target.is_empty(),
+                };
+                let Some(old) = followed.then(|| index.resolver().resolve_with(&link.target, source, part.is_some())).flatten() else {
                     return all.as_str().to_string();
                 };
                 let Some(new) = moves.get(&old).cloned().or_else(|| (is_relative(&link.target) && rebased).then(|| old.clone())) else {
@@ -443,7 +502,7 @@ fn relink(
                         return keep;
                     }
                     let url = &caps[3];
-                    if url.contains("://") || url.starts_with("mailto:") || url.starts_with('#') {
+                    if url.contains("://") || url.starts_with("mailto:") || (url.starts_with('#') && part.is_none()) {
                         return keep;
                     }
                     let decoded = percent_decode_str(url).decode_utf8().map_or_else(|_| url.to_string(), std::borrow::Cow::into_owned);
@@ -451,7 +510,10 @@ fn relink(
                         Some(hash) => (&decoded[..hash], &decoded[hash..]),
                         None => (decoded.as_str(), ""),
                     };
-                    let Some(old) = index.resolver().resolve_with(target, source, false) else { return keep };
+                    if part.is_some_and(|part| !anchor.strip_prefix('#').is_some_and(part)) {
+                        return keep;
+                    }
+                    let Some(old) = index.resolver().resolve_with(target, source, part.is_some()) else { return keep };
                     let Some(moved) = moves.get(&old).cloned().or_else(|| (is_relative(target) && rebased).then(|| old.clone())) else {
                         return keep;
                     };
