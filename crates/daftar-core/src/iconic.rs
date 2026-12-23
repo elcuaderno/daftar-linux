@@ -282,4 +282,12 @@ mod tests {
         assert_eq!(OrderedJson::parse(&moved).unwrap().get("folderIcons").unwrap().keys(), ["Thoughts"]);
         assert_eq!(Iconic::moving(&BTreeMap::new(), Some(("Other", "Else")), data).unwrap(), None);
     }
+
+    #[test]
+    fn json_past_the_limit_is_refused() {
+        let nested = |levels: usize| format!("{}{}", "[".repeat(levels), "]".repeat(levels));
+        assert!(OrderedJson::parse(&nested(64)).is_ok());
+        assert!(OrderedJson::parse(&nested(65)).is_err());
+        assert!(OrderedJson::parse(&"{\"a\":".repeat(100_000)).is_err());
+    }
 }

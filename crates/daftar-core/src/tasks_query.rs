@@ -14,7 +14,7 @@ use chrono::Datelike;
 use regex::Regex;
 
 use crate::day::Day;
-use crate::task_expression::{TaskExpression, Value};
+use crate::task_expression::{DEEPEST, LONGEST, TaskExpression, Value};
 use crate::task_status::{TaskCategory, TaskStatuses, TaskType};
 use crate::vault::VaultTask;
 
@@ -350,7 +350,7 @@ fn expression(line: &str) -> Option<Filter> {
     if !text.starts_with('(') && !NEGATION.is_match(text) {
         return filter(text);
     }
-    Combination { text: text.chars().collect(), at: 0 }.parse()
+    Combination { text: text.chars().collect(), at: 0, depth: 0, steps: 0 }.parse()
 }
 
 fn filter(line: &str) -> Option<Filter> {
@@ -545,10 +545,14 @@ fn default_order(a: &QueryTask, b: &QueryTask) -> Ordering {
         .then_with(|| dates(a.due.as_ref().or(a.scheduled.as_ref()), b.due.as_ref().or(b.scheduled.as_ref())))
 }
 
-/// `(a) AND (b)`, `(a) OR NOT (b)`, nested to any depth, left to right.
+/// `(a) AND (b)`, `(a) OR NOT (b)`, nested, left to right. Brackets and `NOT`
+/// one in another, and the operators of a line, have the limits a function
+/// line has.
 struct Combination {
     text: Vec<char>,
     at: usize,
+    depth: usize,
+    steps: usize,
 }
 
 impl Combination {
@@ -566,6 +570,10 @@ impl Combination {
                 return Some(left);
             };
             self.at += op.len();
+            self.steps += 1;
+            if self.steps > LONGEST {
+                return None;
+            }
             let right = self.operand()?;
             let l = left;
             left = match op.trim() {
@@ -588,7 +596,12 @@ impl Combination {
         if let Some(found) = NEGATION.find(&rest) {
             // Up to the bracket, which the operand then reads.
             self.at += found.as_str().chars().count() - 1;
+            if self.depth == DEEPEST {
+                return None;
+            }
+            self.depth += 1;
             let inner = self.operand()?;
+            self.depth -= 1;
             return Some(Box::new(move |t, d| !inner(t, d)));
         }
         if self.text.get(self.at) != Some(&'(') {
@@ -599,7 +612,13 @@ impl Combination {
         let inside = inside.trim();
         self.at = close + 1;
         if inside.starts_with('(') || NEGATION.is_match(inside) {
-            return Combination { text: inside.chars().collect(), at: 0 }.parse();
+            if self.depth == DEEPEST {
+                return None;
+            }
+            let mut nested = Combination { text: inside.chars().collect(), at: 0, depth: self.depth + 1, steps: self.steps };
+            let filter = nested.parse()?;
+            self.steps = nested.steps;
+            return Some(filter);
         }
         filter(inside)
     }
@@ -803,5 +822,22 @@ mod tests {
         assert!(parse("!task.isDone && task.file.folder === 'Tasks/'").test(task));
         assert!(TaskExpression::parse("task.urgency").is_none());
         assert!(TaskExpression::parse("1 + 2").is_none());
+    }
+
+    #[test]
+    fn a_filter_past_the_limits_is_not_understood() {
+        let many = 20_000;
+        for line in [
+            format!("{}done{}", "(".repeat(many), ")".repeat(many)),
+            format!("{}(done)", "NOT ".repeat(many)),
+            format!("{}done{}", "NOT (".repeat(many), ")".repeat(many)),
+            format!("(done){}", " OR (done)".repeat(many)),
+            format!("filter by function {}true{}", "(".repeat(many), ")".repeat(many)),
+        ] {
+            assert_eq!(TasksQuery::parse(&line, None).not_understood.len(), 1, "{}", &line[..20]);
+        }
+        for line in [format!("{}done{}", "(".repeat(60), ")".repeat(60)), format!("(done){}", " OR (done)".repeat(200))] {
+            assert_eq!(run(&line), ["Old one", "Dropped"]);
+        }
     }
 }

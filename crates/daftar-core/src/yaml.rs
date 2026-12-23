@@ -42,6 +42,12 @@ impl YamlNode {
     }
 }
 
+/// The most lists and maps one in another that are read, block or flow; a
+/// value deeper than that is null. The reader and the drop of what it read go
+/// down by recursion, and a stack that overflows ends the app
+/// (docs/specs/nesting-limits.md).
+const DEEPEST: usize = 64;
+
 struct Line {
     indent: usize,
     text: String,
@@ -65,7 +71,7 @@ impl Yaml {
         let Some(first) = lines.first() else { return YamlNode::Null };
         let indent = first.indent;
         let mut at = 0;
-        block(&mut lines, &mut at, indent)
+        block(&mut lines, &mut at, indent, 0)
     }
 
     /// `key: value`, where the key is plain or quoted; an expression with a
@@ -98,6 +104,10 @@ impl Yaml {
 
     /// One value on one line: quoted, a flow list, or plain.
     pub fn inline(value: &str) -> YamlNode {
+        Yaml::nested_inline(value, 0)
+    }
+
+    fn nested_inline(value: &str, depth: usize) -> YamlNode {
         let text = strip_comment(value);
         if text == "~" || text == "null" || text.is_empty() {
             return YamlNode::Null;
@@ -106,8 +116,12 @@ impl Yaml {
             return YamlNode::Map(vec![]);
         }
         if text.starts_with('[') && text.ends_with(']') && text.len() >= 2 {
+            if depth == DEEPEST {
+                return YamlNode::Null;
+            }
             let inner = trim(&text[1..text.len() - 1]);
-            return YamlNode::List(if inner.is_empty() { vec![] } else { split_flow(inner).iter().map(|i| Yaml::inline(i)).collect() });
+            let items = if inner.is_empty() { vec![] } else { split_flow(inner) };
+            return YamlNode::List(items.iter().map(|item| Yaml::nested_inline(item, depth + 1)).collect());
         }
         let quoted = |q: char| text.chars().count() >= 2 && text.starts_with(q) && text.ends_with(q);
         if quoted('\'') {
@@ -144,14 +158,21 @@ fn is_item(text: &str) -> bool {
     text == "-" || text.starts_with("- ")
 }
 
-fn block(lines: &mut [Line], at: &mut usize, indent: usize) -> YamlNode {
+fn block(lines: &mut [Line], at: &mut usize, indent: usize, depth: usize) -> YamlNode {
     if *at >= lines.len() {
         return YamlNode::Null;
     }
-    if is_item(&lines[*at].text) { list(lines, at, indent) } else { map(lines, at, indent) }
+    if depth == DEEPEST {
+        // Its lines are passed over, so what follows it is still read.
+        while *at < lines.len() && lines[*at].indent >= indent {
+            *at += 1;
+        }
+        return YamlNode::Null;
+    }
+    if is_item(&lines[*at].text) { list(lines, at, indent, depth) } else { map(lines, at, indent, depth) }
 }
 
-fn list(lines: &mut [Line], at: &mut usize, indent: usize) -> YamlNode {
+fn list(lines: &mut [Line], at: &mut usize, indent: usize, depth: usize) -> YamlNode {
     let mut items = Vec::new();
     while *at < lines.len() && lines[*at].indent == indent && is_item(&lines[*at].text) {
         let text = lines[*at].text.clone();
@@ -160,7 +181,7 @@ fn list(lines: &mut [Line], at: &mut usize, indent: usize) -> YamlNode {
             *at += 1;
             if *at < lines.len() && lines[*at].indent > indent {
                 let inner = lines[*at].indent;
-                items.push(block(lines, at, inner));
+                items.push(block(lines, at, inner, depth + 1));
             } else {
                 items.push(YamlNode::Null);
             }
@@ -168,7 +189,7 @@ fn list(lines: &mut [Line], at: &mut usize, indent: usize) -> YamlNode {
             // `- key: value` starts a map whose keys line up after the dash.
             let inner = indent + text.chars().count() - rest.chars().count();
             lines[*at] = Line { indent: inner, text: rest };
-            items.push(block(lines, at, inner));
+            items.push(block(lines, at, inner, depth + 1));
         } else {
             items.push(scalar(&rest, lines, at, indent));
         }
@@ -176,7 +197,7 @@ fn list(lines: &mut [Line], at: &mut usize, indent: usize) -> YamlNode {
     YamlNode::List(items)
 }
 
-fn map(lines: &mut [Line], at: &mut usize, indent: usize) -> YamlNode {
+fn map(lines: &mut [Line], at: &mut usize, indent: usize, depth: usize) -> YamlNode {
     let mut entries = Vec::new();
     while *at < lines.len() && lines[*at].indent == indent && !is_item(&lines[*at].text) {
         let Some((key, value)) = Yaml::split_key(&lines[*at].text) else {
@@ -188,7 +209,7 @@ fn map(lines: &mut [Line], at: &mut usize, indent: usize) -> YamlNode {
             // A list under a key may sit at the key's own indent.
             if *at < lines.len() && (lines[*at].indent > indent || (lines[*at].indent == indent && is_item(&lines[*at].text))) {
                 let inner = lines[*at].indent;
-                entries.push((key, block(lines, at, inner)));
+                entries.push((key, block(lines, at, inner, depth + 1)));
             } else {
                 entries.push((key, YamlNode::Null));
             }
@@ -296,5 +317,30 @@ mod tests {
         let node = Yaml::parse("order:\n- a\n- b\nnext: 1\n");
         assert_eq!(strings(node.get("order")), ["a", "b"]);
         assert_eq!(node.get("next").and_then(YamlNode::string), Some("1"));
+    }
+
+    fn depth(node: &YamlNode) -> usize {
+        match node {
+            YamlNode::List(items) => 1 + items.iter().map(depth).max().unwrap_or(0),
+            YamlNode::Map(entries) => 1 + entries.iter().map(|(_, value)| depth(value)).max().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn a_value_nested_past_any_use_is_null() {
+        let many = 100_000;
+        let staircase: String = (0..2000).map(|i| format!("{}a:\n", " ".repeat(i))).collect();
+        for source in [
+            format!("a: {}{}", "[".repeat(many), "]".repeat(many)),
+            format!("{}a", "- ".repeat(many)),
+            format!("{}b: 1", "- a: ".repeat(many)),
+            staircase.clone(),
+        ] {
+            assert!(depth(&Yaml::parse(&source)) <= DEEPEST + 1, "{}", &source[..20]);
+        }
+        assert_eq!(depth(&Yaml::parse(&format!("{}1{}", "[".repeat(60), "]".repeat(60)).replacen('[', "a: [", 1))), 61);
+        // What follows a value too deep is still read.
+        assert_eq!(Yaml::parse(&format!("{staircase}next: 1\n")).get("next").and_then(YamlNode::string), Some("1"));
     }
 }
