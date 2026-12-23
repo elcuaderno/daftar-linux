@@ -377,7 +377,7 @@
         "parts": [
           {
             "what": "the limits for filter lines, YAML and JSON",
-            "version": null
+            "version": "0.43.0"
           }
         ],
         "evidence": [
@@ -608,7 +608,7 @@
         "parts": [
           {
             "what": "the limits for filter lines, YAML and JSON",
-            "version": null
+            "version": "0.43.0"
           }
         ],
         "evidence": [
@@ -616,14 +616,16 @@
         ]
       },
       "agent-scope": {
-        "state": "unreleased",
+        "state": "released",
+        "version": "0.43.0",
         "evidence": [
           "crates/daftar-core/src/agent_scope.rs",
           "crates/daftar-cli/src/mcp/profile.rs#SERVED"
         ]
       },
       "long-notes": {
-        "state": "unreleased",
+        "state": "released",
+        "version": "0.43.0",
         "note": "`archive-history`, and `note_words` in `[check]`",
         "evidence": [
           "crates/daftar-core/src/history_archive.rs",
@@ -631,7 +633,8 @@
         ]
       },
       "old-versions": {
-        "state": "unreleased",
+        "state": "released",
+        "version": "0.43.0",
         "note": "`check --versions`",
         "evidence": [
           "crates/daftar-cli/src/versions.rs"

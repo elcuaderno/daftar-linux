@@ -46,10 +46,10 @@ A version is the first release that has the spec. "In part" is a release that ha
 | [The redesign, waves 1 and 2: places, areas and the focus, a shorter Today, one command table](redesign.md) | 0.33.1 | 0.37.0 | 0.71.0 | 0.37.0 | Linux: `commands.json` version 2 first, version 3 with day planning, in each app. `daftar-cli`: section 16: `areas`, `--area`, `tasks --upcoming`. |
 | [The look of a note: reader, editor and cursors](look.md) | 0.27.0 | 0.30.0 | 0.67.0, in part | – | macOS: part 2 since 0.28.0; the calm look since 0.39.0. Linux: part 2 since 0.31.0; the calm look since 0.42.0. Android: not yet: what the spec's last table lists; part 2 since 0.68.0; the calm look since 0.80.0. |
 | [Planning the day across calendars: meetings by area, hours per area, a day plan, time blocked in the calendars](day-planning.md) | 0.38.1 | 0.39.0 | 0.74.0 | 0.39.0 | Android: with the blocked time of section 4. `daftar-cli`: `plan`, and the MCP `plan_day`. |
-| [Nesting limits: what a note may nest](nesting-limits.md) | 0.39.0 | 0.41.0 | 0.79.0 | 0.41.0 | macOS: an expression of a base; the limits for filter lines, YAML and JSON since 0.40.0. Linux: an expression of a base; the limits for filter lines, YAML and JSON in the next release. Android: an expression of a base; the limits for filter lines and YAML since 0.81.0. `daftar-cli`: an expression of a base; the limits for filter lines, YAML and JSON in the next release. |
-| [A part of the vault for an agent: `daftar-cli mcp --profile`](agent-scope.md) | – | – | – | next release | |
-| [Long notes: the archive of a note's history, and a limit on its words](long-notes.md) | – | – | – | next release | `daftar-cli`: `archive-history`, and `note_words` in `[check]`. |
-| [Old versions: a current state that names a version before the last](old-versions.md) | – | – | – | next release | `daftar-cli`: `check --versions`. |
+| [Nesting limits: what a note may nest](nesting-limits.md) | 0.39.0 | 0.41.0 | 0.79.0 | 0.41.0 | macOS: an expression of a base; the limits for filter lines, YAML and JSON since 0.40.0. Linux: an expression of a base; the limits for filter lines, YAML and JSON since 0.43.0. Android: an expression of a base; the limits for filter lines and YAML since 0.81.0. `daftar-cli`: an expression of a base; the limits for filter lines, YAML and JSON since 0.43.0. |
+| [A part of the vault for an agent: `daftar-cli mcp --profile`](agent-scope.md) | – | – | – | 0.43.0 | |
+| [Long notes: the archive of a note's history, and a limit on its words](long-notes.md) | – | – | – | 0.43.0 | `daftar-cli`: `archive-history`, and `note_words` in `[check]`. |
+| [Old versions: a current state that names a version before the last](old-versions.md) | – | – | – | 0.43.0 | `daftar-cli`: `check --versions`. |
 
 <!-- /features -->
 
