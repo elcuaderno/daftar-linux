@@ -51,7 +51,7 @@ const HIDDEN: [&str; 5] = ["cssclasses", "cssclass", "icon", "iconColor", "posit
 
 static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$").unwrap());
 static LIST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([ \t]*)([-*+]|\d+[.)])[ \t]+(.*)$").unwrap());
-static CHECKBOX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[([^\]\n])\][ \t]*(.*)$").unwrap());
+static CHECKBOX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[([^\]\n])\](?:[ \t]+|$)(.*)$").unwrap());
 static CALLOUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[!([A-Za-z0-9_-]+)\][+-]?[ \t]*(.*)$").unwrap());
 static RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:-[ \t]*){3,}$|^(?:\*[ \t]*){3,}$|^(?:_[ \t]*){3,}$").unwrap());
 static TABLE_SEPARATOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^:?-+:?$").unwrap());
@@ -662,6 +662,11 @@ mod tests {
     fn headings_lists_and_tasks() {
         let rows = render("# Title\n\n- one [[Home|home]]\n  - two\n- [ ] Ship it 📅 2026-10-20\n- [x] Done ✅ 2026-10-01\n", 60);
         assert_eq!(rows, ["█ Title", "", "• one home", "  ◦ two", "☐ Ship it 📅 2026-10-20", "☑ Done ✅ 2026-10-01"]);
+    }
+
+    #[test]
+    fn a_link_of_one_letter_is_not_a_box() {
+        assert_eq!(render("- [x](https://example.com)\n", 60), ["• x"]);
     }
 
     #[test]

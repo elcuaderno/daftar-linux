@@ -102,8 +102,8 @@ static SYMBOLS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(||
     ])
 });
 static VALUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9A-Za-z_/,:. -]{0,32}$").unwrap());
-/// A `⛔` list may name many tasks.
-static BLOCKED_VALUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9A-Za-z_/,:. -]{0,512}$").unwrap());
+/// The longest `⛔` list: it may name many tasks.
+const LONGEST_LIST: usize = 512;
 static DATE_VALUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}$").unwrap());
 static TRAILING_TAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.*?)((?:\s*#[\p{L}\p{N}_/-]+)+)$").unwrap());
 const DATED: [&str; 6] = ["done", "created", "scheduled", "cancelled", "due", "start"];
@@ -127,7 +127,8 @@ impl TaskMetadata {
         if DATED.contains(&kind) {
             DATE_VALUE.is_match(value)
         } else if kind == "blocked" {
-            BLOCKED_VALUE.is_match(value)
+            // Only IDs with commas between them (work-items.md, 3.3): a sentence after a `⛔` is the task's text.
+            value.len() <= LONGEST_LIST && value.split(',').map(trim).all(|id| id.is_empty() || TaskIds::is_id(id))
         } else {
             VALUE.is_match(value)
         }
@@ -137,8 +138,15 @@ impl TaskMetadata {
     /// the metadata is always a suffix, and an emoji with prose after it is
     /// part of the sentence, as is a second field of a kind already found.
     pub fn split(line: &str) -> (String, Vec<Meta>) {
+        let (text, found) = Self::fields(line);
+        (text, found.into_iter().map(|(meta, _)| meta).collect())
+    }
+
+    /// `split`, and where each field starts in [line], in bytes: for an edit
+    /// that takes one field out and leaves the rest as it is written.
+    fn fields(line: &str) -> (String, Vec<(Meta, usize)>) {
         let mut remaining = line.to_string();
-        let mut found: Vec<Meta> = Vec::new();
+        let mut found: Vec<(Meta, usize)> = Vec::new();
         // Tags after the signifiers (`📅 2026-10-20 ⏫ #kit`) stay part of
         // the text, as the Tasks plugin keeps them.
         let mut tags: Vec<String> = Vec::new();
@@ -152,7 +160,7 @@ impl TaskMetadata {
             if kinds.contains(kind) {
                 break;
             }
-            let mut value = trim(&remaining[at + symbol.len()..]).to_string();
+            let mut value = trim(Self::past_selector(&remaining[at + symbol.len()..])).to_string();
             if !Self::takes(symbol, &value) {
                 let Some(caps) = TRAILING_TAGS.captures(&value) else { break };
                 if !Self::takes(symbol, &caps[1]) {
@@ -161,26 +169,54 @@ impl TaskMetadata {
                 tags.insert(0, trim(&caps[2]).to_string());
                 value = caps[1].to_string();
             }
-            found.push(Meta { emoji: symbol.to_string(), value });
+            found.push((Meta { emoji: symbol.to_string(), value }, at));
             kinds.insert(kind);
             remaining.truncate(at);
             remaining.truncate(trim_end(&remaining).len());
         }
         if !tags.is_empty() {
-            remaining.push(' ');
+            // No space before the tags of a task that is only its tags: its text reads back the same.
+            if !remaining.is_empty() {
+                remaining.push(' ');
+            }
             remaining.push_str(&tags.join(" "));
         }
         found.reverse();
         (remaining, found)
     }
+
+    /// What follows a signifier, past the variation selector some keyboards
+    /// write after an emoji: it asks for the coloured form and says nothing,
+    /// as the Tasks plugin reads it.
+    fn past_selector(after: &str) -> &str {
+        after.strip_prefix('\u{FE0F}').unwrap_or(after)
+    }
+
+    /// [line] without the fields of [emoji] that hold a value, and without
+    /// the spaces before each: only the fields, the trailing ones `split`
+    /// reads. The same emoji and date in the sentence is the sentence's.
+    fn removing(emoji: &[&str], line: &str) -> String {
+        let mut out = line.to_string();
+        for (meta, start) in Self::fields(line).1.into_iter().rev() {
+            if meta.value.is_empty() || !emoji.contains(&meta.emoji.as_str()) {
+                continue;
+            }
+            let after = Self::past_selector(&line[start + meta.emoji.len()..]).trim_start_matches(is_blank);
+            let Some(rest) = after.strip_prefix(meta.value.as_str()) else { continue };
+            out.replace_range(line[..start].trim_end_matches(is_blank).len()..line.len() - rest.len(), "");
+        }
+        out
+    }
 }
 
-/// `- [ ] `, `* [x] `, `1. [/] `, and the same inside a quote or callout.
-static PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\s*(?:>\s?)*\s*(?:[-*+]|\d+[.)])\s+)\[([^\]\n])\]\s*(.*)$").unwrap());
+/// `- [ ] `, `* [x] `, `1. [/] `, and the same inside a quote or callout. A
+/// space or the line's end follows the box, as in Obsidian:
+/// `- [x](https://example.com)` is a link in a list, not a task.
+static PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\s*(?:>\s?)*\s*(?:[-*+]|\d+[.)])\s+)\[([^\]\n])\](?:\s+|$)(.*)$").unwrap());
 static FIELDS_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\s*(?:>\s?)*\s*(?:[-*+]|\d+[.)])\s+)\[([^\]\n])\]\s*(.*?)(\s+\^[A-Za-z0-9-]+)?\s*$").unwrap());
+    LazyLock::new(|| Regex::new(r"^(\s*(?:>\s?)*\s*(?:[-*+]|\d+[.)])\s+)\[([^\]\n])\](?:\s+|$)(.*?)(\s+\^[A-Za-z0-9-]+)?\s*$").unwrap());
 static BLOCK_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+(\^[A-Za-z0-9-]+)\s*$").unwrap());
-static CLOSED_DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]*(?:✅|❌)[ \t]*\d{4}-\d{2}-\d{2}").unwrap());
 
 const DONE: &str = "✅";
 const CANCELLED: &str = "❌";
@@ -296,7 +332,8 @@ impl TaskLine {
         // The reason and who it waits for were the old status's: they go with it.
         let body = InlineFields::without(&body, &["reason", "waiting"]);
         if Self::is_closed(status) {
-            let text = CLOSED_DATE.replace_all(&body, "");
+            // Only the done and cancelled fields go: "✅ 2026-01-01" in the sentence is the sentence's.
+            let text = TaskMetadata::removing(&[DONE, CANCELLED], &body);
             return Some(vec![format!("{prefix}[ ] {text}{id}")]);
         }
         if let Some(mut lines) = Self::complete_recurring(prefix, &body, today) {
@@ -1045,6 +1082,67 @@ mod tests {
     fn reopen_takes_the_date_off() {
         assert_eq!(toggled("- [x] Ship it ⏳ 2026-10-04 ✅ 2026-10-05", "2026-10-06"), ["- [ ] Ship it ⏳ 2026-10-04"]);
         assert_eq!(toggled("- [-] Dropped ❌ 2026-10-05", "2026-10-06"), ["- [ ] Dropped"]);
+    }
+
+    #[test]
+    fn reopening_takes_only_the_date_field_off() {
+        // The done date is a field at the end; the same words in the sentence stay.
+        assert_eq!(toggled("- [x] Bought ✅ 2026-01-01 stickers ✅ 2026-11-01", "2026-11-10"), ["- [ ] Bought ✅ 2026-01-01 stickers"]);
+        assert_eq!(
+            toggled("- [-] Note the ❌ 2026-01-01 rule ⏳ 2026-11-02 ❌ 2026-11-03 #kit ^b1", "2026-11-10"),
+            ["- [ ] Note the ❌ 2026-01-01 rule ⏳ 2026-11-02 #kit ^b1"]
+        );
+        assert_eq!(toggled("- [x] Both ✅\u{FE0F} 2026-11-01 📅 2026-11-02", "2026-11-10"), ["- [ ] Both 📅 2026-11-02"]);
+        assert_eq!(toggled("- [x] No date ✅", "2026-11-10"), ["- [ ] No date ✅"]);
+    }
+
+    #[test]
+    fn a_signifier_with_a_variation_selector_is_read() {
+        // Some keyboards write U+FE0F after an emoji; the Tasks plugin reads the date all the same.
+        let raw = "- [ ] Water the plants ⏫\u{FE0F} 🔁\u{FE0F} every week ⏳\u{FE0F} 2026-11-10 📅\u{FE0F}2026-11-12";
+        let task = TaskLine::parse(raw, 0, "").unwrap();
+        assert_eq!((task.text.as_str(), task.priority.as_deref()), ("Water the plants", Some("⏫")));
+        assert_eq!(task.recurring.as_deref(), Some("every week"));
+        assert_eq!((task.scheduled.as_deref(), task.due.as_deref()), (Some("2026-11-10"), Some("2026-11-12")));
+        // Ticked, it repeats; written back, it is the plain form.
+        assert_eq!(
+            toggled("- [ ] Water 🔁\u{FE0F} every week ⏳\u{FE0F} 2026-11-10", "2026-11-10")[0],
+            "- [ ] Water 🔁 every week ⏳ 2026-11-17"
+        );
+        // An emoji in the sentence keeps its selector.
+        assert_eq!(TaskLine::parse("- [ ] Buy ✅\u{FE0F} stickers 📅 2026-11-10", 0, "").unwrap().text, "Buy ✅\u{FE0F} stickers");
+    }
+
+    #[test]
+    fn a_box_with_no_space_after_it_is_not_a_task() {
+        // A one-letter link in a list, `- [x](…)`, is not a done task named "(…)".
+        for line in ["- [x](https://example.com) a link", "- [A](Notes/A.md)", "- [ ]glued"] {
+            assert!(!TaskLine::is_task(line), "{line}");
+            assert_eq!(TaskLine::fields(line), None, "{line}");
+            assert_eq!(TaskLine::toggled(line, "2026-11-10"), None, "{line}");
+        }
+        for line in ["- [ ]", "- [ ] ", "- [ ]\ta tab", "> 1. [/] numbered, in a quote"] {
+            assert!(TaskLine::is_task(line) && TaskLine::fields(line).is_some(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_task_of_only_its_tags_reads_back_the_same() {
+        let line = "- [x] ⏳ 2026-02-30#2026word";
+        let fields = TaskLine::fields(line).unwrap();
+        assert_eq!(fields.text, "#2026word");
+        let edited = TaskLine::edited(line, &fields).unwrap();
+        assert_eq!(edited, "- [x] #2026word ⏳ 2026-02-30");
+        assert_eq!(TaskLine::fields(&edited), Some(fields));
+    }
+
+    #[test]
+    fn a_blocked_list_takes_only_ids() {
+        let prose = "Talk to legal ⛔ the contract is stuck, ask again next week";
+        let task = TaskLine::parse(&format!("- [ ] {prose}"), 0, "").unwrap();
+        assert_eq!((task.text.as_str(), task.depends_on.len()), (prose, 0));
+        let list = TaskLine::parse("- [ ] T ⛔ a1 , ,b_2, 📅 2026-12-05", 0, "").unwrap();
+        assert_eq!((list.text.as_str(), list.depends_on), ("T", vec!["a1".to_string(), "b_2".to_string()]));
     }
 
     #[test]

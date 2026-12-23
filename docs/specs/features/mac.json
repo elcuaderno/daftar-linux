@@ -271,6 +271,15 @@
         "evidence": [
           "Sources/DaftarCore/BaseExpression.swift#deepest"
         ]
+      },
+      "agent-scope": {
+        "state": "not planned"
+      },
+      "long-notes": {
+        "state": "not planned"
+      },
+      "old-versions": {
+        "state": "not planned"
       }
     }
   }

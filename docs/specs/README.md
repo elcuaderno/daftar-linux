@@ -47,11 +47,13 @@ A version is the first release that has the spec. "In part" is a release that ha
 | [The look of a note: reader, editor and cursors](look.md) | 0.27.0 | 0.30.0 | 0.67.0, in part | – | macOS: part 2 since 0.28.0; the calm look since 0.39.0. Linux: part 2 since 0.31.0; the calm look since 0.42.0. Android: not yet: what the spec's last table lists; part 2 since 0.68.0; the calm look since 0.80.0. |
 | [Planning the day across calendars: meetings by area, hours per area, a day plan, time blocked in the calendars](day-planning.md) | 0.38.1 | 0.39.0 | 0.74.0 | 0.39.0 | Android: with the blocked time of section 4. `daftar-cli`: `plan`, and the MCP `plan_day`. |
 | [Nesting limits: what a note may nest](nesting-limits.md) | 0.39.0 | 0.41.0 | 0.79.0 | 0.41.0 | macOS: an expression of a base; the limits for filter lines, YAML and JSON in the next release. Linux: an expression of a base; the limits for filter lines, YAML and JSON in the next release. Android: an expression of a base; the limits for filter lines and YAML in the next release. `daftar-cli`: an expression of a base; the limits for filter lines, YAML and JSON in the next release. |
-| [A part of the vault for an agent: `daftar-cli mcp --profile`](agent-scope.md) | not declared | – | not declared | next release | |
-| [Long notes: the archive of a note's history, and a limit on its words](long-notes.md) | not declared | – | not declared | next release | `daftar-cli`: `archive-history`, and `note_words` in `[check]`. |
-| [Old versions: a current state that names a version before the last](old-versions.md) | not declared | – | not declared | next release | `daftar-cli`: `check --versions`. |
+| [A part of the vault for an agent: `daftar-cli mcp --profile`](agent-scope.md) | – | – | – | next release | |
+| [Long notes: the archive of a note's history, and a limit on its words](long-notes.md) | – | – | – | next release | `daftar-cli`: `archive-history`, and `note_words` in `[check]`. |
+| [Old versions: a current state that names a version before the last](old-versions.md) | – | – | – | next release | `daftar-cli`: `check --versions`. |
 
 <!-- /features -->
+
+A rule of a task line or of a repeat also has its cases in [`cases/`](cases/README.md), as data that the three apps run.
 
 ### Where the table comes from
 

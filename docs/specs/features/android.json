@@ -256,6 +256,15 @@
         "evidence": [
           "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/BaseExpression.kt#MAX_NESTING"
         ]
+      },
+      "agent-scope": {
+        "state": "not planned"
+      },
+      "long-notes": {
+        "state": "not planned"
+      },
+      "old-versions": {
+        "state": "not planned"
       }
     }
   }
