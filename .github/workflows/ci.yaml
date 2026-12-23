@@ -21,7 +21,7 @@ jobs:
     # brings it to today's packages in any case.
     container: archlinux:latest # zizmor: ignore[unpinned-images]
     steps:
-      - run: pacman -Syu --noconfirm --needed base-devel rust gtk4 libadwaita webkitgtk-6.0 gtksourceview5 vte4 neovim sqlite nodejs npm just git
+      - run: pacman -Syu --noconfirm --needed base-devel rust gtk4 libadwaita webkitgtk-6.0 gtksourceview5 vte4 neovim sqlite nodejs npm just git xorg-server-xvfb ttf-dejavu
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -34,6 +34,13 @@ jobs:
           key: cargo-${{ hashFiles('Cargo.lock') }}
       - run: just lint
       - run: just test
+      # WebKit starts its web process in a sandbox of bubblewrap, which needs
+      # namespaces a container does not give. The pages are the tests' own.
+      - run: just test-display
+        env:
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: 1
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: 1
       # A high advisory against a library of the reader page fails the job.
       - run: npm audit --audit-level=high
         working-directory: web

@@ -951,9 +951,12 @@ mod tests {
                 (summary, controls)
             };
             let (summary, controls) = place(1200);
-            assert!(controls.x() > 600.0, "at the right: {controls:?}");
+            // By its end: where it starts goes by how wide the font is.
+            assert!(controls.x() > 100.0 && controls.x() + controls.width() > 1150.0, "at the right: {controls:?}");
             assert!(controls.y() < summary.y() + summary.height(), "beside the title: {controls:?} {summary:?}");
-            let (summary, controls) = place(560);
+            // As narrow as a phone's page, or as the controls' font lets it be.
+            let (narrowest, ..) = board.widget.measure(gtk::Orientation::Horizontal, -1);
+            let (summary, controls) = place(narrowest.max(560));
             assert!(controls.y() >= summary.y() + summary.height(), "under the summary: {controls:?} {summary:?}");
             assert!(controls.x() < 100.0, "at the start: {controls:?}");
             window.close();

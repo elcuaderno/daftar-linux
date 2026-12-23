@@ -12,6 +12,27 @@ test: web
     cargo test --workspace {{ if os() == "macos" { "--exclude daftar" } else { "" } }}
     cd web && node --test test/*.test.mjs
 
+# The app's tests that need a display, each in a process, a display and a session bus of its own, since GTK keeps to the thread it started on. Only on Linux, with xvfb-run and dbus-run-session; `just test-display panda` runs those whose name has "panda".
+test-display filter="": web
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # What a build prints goes to stderr, so the list is the tests alone.
+    mapfile -t tests < <(cargo test -q -p daftar -- --ignored --list '{{filter}}' | sed -n 's/: test$//p')
+    test ${#tests[@]} -gt 0 || { echo "no test needs a display"; exit 1; }
+    out=$(mktemp)
+    failed=()
+    for name in "${tests[@]}"; do
+      if timeout 120 xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- cargo test -q -p daftar -- --ignored --exact "$name" > "$out" 2>&1; then
+        echo "ok      $name"
+      else
+        echo "FAILED  $name"
+        cat "$out"
+        failed+=("$name")
+      fi
+    done
+    echo "$((${#tests[@]} - ${#failed[@]})) of ${#tests[@]} passed"
+    test ${#failed[@]} -eq 0
+
 # Formatting and clippy, as CI runs them. WebKitGTK 6 is only for Linux, so a Mac leaves out the app crate.
 lint: web
     cargo fmt --check
