@@ -636,7 +636,7 @@ The table says what is built. What is built is not all proven: until each of the
 | New default size and measure | done | done | not done: the phone has its own text scale and line width |
 | Editor: sizes, weights, italic, line height | done | done | done in the phone's editor (0.68.0) |
 | Editor: highlight, callout, quote, list markers and current line in the new look | done | done (a quote and a callout are a tint behind each line, since the view draws no panel) | done in the phone's editor (0.68.0); a callout's panel hugs its lines |
-| Editor: a code block in the reader's colours | done | not done: one colour for the block | not done: one colour for the block |
+| Editor: a code block in the reader's colours | done | not done: one colour for the block | done, with no panel: on paper the colours are Daylight's; a language the reader has no grammar for gets the reader's plain one (strings, numbers, comments) |
 | Marks of one element at a time | done | done | done in the phone's editor (0.68.0); an element must close on its own line |
 | Format bar | done (not in Neovim mode) | done (not in Neovim mode) | done, over the keyboard (0.68.0); a link is `[[selection]]` with no note picker |
 | Caret in the accent, with a glide | done (Neovim mode's cursor slides already) | done (drawn by the editor over the text; GTK's own caret is clear) | the accent colour; no glide |
