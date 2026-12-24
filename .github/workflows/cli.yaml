@@ -50,6 +50,16 @@ jobs:
         if: ${{ !matrix.cross }}
         run: cargo test --locked -p daftar-core -p daftar-cli --target ${{ matrix.target }}
       - run: cargo build --locked --release -p daftar-cli --target ${{ matrix.target }}
+      # An ARM Mac starts nothing without a signature; the linker gives one,
+      # also when it runs on Intel.
+      - name: The macOS binary is for its target, and signed
+        if: runner.os == 'macOS'
+        run: |
+          test "$(lipo -archs "target/$TARGET/release/daftar-cli")" = "$ARCH"
+          [ "$ARCH" = x86_64 ] || codesign --verify "target/$TARGET/release/daftar-cli"
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ startsWith(matrix.target, 'aarch64') && 'arm64' || 'x86_64' }}
       - name: Package
         shell: bash
         run: |
