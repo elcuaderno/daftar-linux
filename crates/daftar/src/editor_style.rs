@@ -122,6 +122,8 @@ struct Look {
     pixels: Option<i32>,
     /// In small letters, as a code block's language is drawn.
     lower: bool,
+    /// Its colour gives way to that of any style in it, as bold's or a link's.
+    under: bool,
     /// Never struck through: a date chip and a reason on a done task.
     unstruck: bool,
     /// Starts at the left whatever its letters: code.
@@ -753,6 +755,9 @@ impl Styler {
         // Under every other tag, whichever was made first.
         if look.heading {
             tag.set_priority(0);
+        } else if look.under {
+            // Over the headings only.
+            tag.set_priority(self.tags.borrow().values().filter(|(_, look)| look.heading).count() as i32);
         }
         self.tags.borrow_mut().insert(name.to_string(), (tag.clone(), look));
         // Marks always win: they are the top tags, and a hidden mark over
@@ -1417,7 +1422,11 @@ impl Styler {
                 }
             }
             HighlightKind::Bold => one("bold", Look { semibold: true, ..fg("strong") }),
-            HighlightKind::Italic => one("italic", Look { italic: true, ..Look::default() }),
+            // Persian has no slanted letters: there the colour is all that shows it. On a highlight it is in the text's.
+            HighlightKind::Italic if highlights.iter().any(|h| h.start <= span.range.start && span.range.end <= h.end) => {
+                one("italic-mark", Look { italic: true, ..Look::default() })
+            }
+            HighlightKind::Italic => one("italic", Look { italic: true, under: true, ..fg("italic") }),
             HighlightKind::Strike => one("strike", Look { strike: true, ..Look::default() }),
             HighlightKind::Highlight => {
                 let color = highlight_color(piece().chars().nth(2));
