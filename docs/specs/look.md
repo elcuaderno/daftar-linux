@@ -4,15 +4,15 @@ How a note is drawn when it is read and when it is edited, in the three apps. Th
 
 ## What the look keeps and what it drops
 
-A colour says what a thing is: a note's title and its first heading, bold text, code, a link, a callout's kind, a highlight's colour, a task's status, a date that is late. Nothing else is coloured, and nothing is a gradient.
+A colour says what a thing is: a note's title and its first heading, bold and italic text, code, a link, a callout's kind, a highlight's colour, a task's status, a date that is late. Nothing else is coloured, and nothing is a gradient.
 
 | Part | Rule |
 | --- | --- |
 | Title | Literata, the heading 1 colour, weight 750, 1.9 em. No gradient. |
 | Headings | One weight (650; 600 for levels 5 and 6). The level is the size: 1.6, 1.35, 1.12, 1, 1 and 0.875 em. Level 1 has the heading 1 colour, levels 2 to 5 the text colour, and level 6 the muted colour, in the reader and the editor and in the three palettes. In Literata ([Typeface](#typeface)). No rule under a heading and no bar beside it. |
 | Bold | The strong colour, weight 650. |
-| Italic | Slanted, in the text's colour. |
-| Highlight | A tint under the text (the highlight colour at 24%, 20% in a callout), and the text keeps its own colours. The six colours of `==🔴…==` tint the same way. At 32% Daylight's tints were muddy and naz's light words lost their contrast on the bright ones. In the reader, bold words and links on a tint take the text colour, a link with its underline and a tag with an outline in its own colour, since none of their colours reads on every tint. The colour is a meaning, so a screen reader hears its name ("red highlight"), which is not drawn, copied or found; and when the system asks for more contrast, each colour has a line of its own kind under the words too: red wavy, orange dashed, green plain, blue dotted, purple double, yellow under and over. |
+| Italic | Slanted, in the italic colour, a green. The Persian face has no slanted letters, so there the colour is all that shows it. In bold and in a link it takes their colour, and in a callout 15% of the text's. |
+| Highlight | A tint under the text (the highlight colour at 24%, 20% in a callout), and the text keeps its own colours. The six colours of `==🔴…==` tint the same way. At 32% Daylight's tints were muddy and naz's light words lost their contrast on the bright ones. In the reader, bold and italic words and links on a tint take the text colour, a link with its underline and a tag with an outline in its own colour, since none of their colours reads on every tint. The colour is a meaning, so a screen reader hears its name ("red highlight"), which is not drawn, copied or found; and when the system asks for more contrast, each colour has a line of its own kind under the words too: red wavy, orange dashed, green plain, blue dotted, purple double, yellow under and over. |
 | Link | The link colour with a thin underline of the same colour. |
 | Tag | A pill with a 6 px corner, the tag's colour at 11%, no border. Its words are the tag's colour taken 30% toward the text colour, 55% in a callout, where the tag's tint lies over the callout's. A task's date chips and priority mark do the same. |
 | Inline code | The code colour taken 15% toward the text colour, on the code background, 5 px corner, no border. In a callout, on the background colour instead, since Daylight's code background is the tint's own colour. |
@@ -279,7 +279,8 @@ A code block is from its opening fence (three or more backticks or `~`) to its c
 | Room | 1.1 em at the start side of the text, 0.6 em at the end side. |
 | Opening fence | The fence characters are drawn at no width. The language word is drawn at the line's start in the language colour: the code font, 0.72 em, weight 600, in small letters. With no language the line is empty. No pill, no bar. |
 | Closing fence | Drawn at no width, and its line is 0.4 em high. |
-| Body | The code font at 0.85 em, the code text colour, highlighted as today. It reads left to right always. |
+| Body | The code font at 0.85 em, the code text colour. It reads left to right always. |
+| Colours of the code | Those of the reader: the same languages, the same words and the same colours (`web/src/code.js` and the `--code-…` colours of `reader.css`), so a block looks the same being written and being read. The block is coloured whole, not a line at a time: a quote that opens on one line colours the lines under it. A block of more than 8,000 letters, or in a language the reader does not know, is coloured a line at a time, by a list of common words. A key in a block of 8,000 letters takes under 100 ms. |
 | Raw | The caret on a fence line shows that line as written (` ```rust `) at the full height. The body never changes with the caret. |
 | What it is not | No copy button. A `mermaid`, `tasks` or `math` block is drawn as a code block: nothing is rendered in the editor. |
 
@@ -538,7 +539,7 @@ The phone has no editor of a note's text today: it writes only its named edits (
 | --- | --- |
 | Sizes | Headings at 1.6, 1.35, 1.12, 1, 1 and 0.875 times the text size, in their level's colour. |
 | Weights | Headings 650 (600 for levels 5 and 6), bold 650 in the strong colour. |
-| Italic | Slanted, in the text's colour. |
+| Italic | Slanted, in the italic colour; in bold, in the strong colour. |
 | Line height | 1.65, and 2 for a right-to-left line. |
 | Highlight | The highlight colour at 32% under the text; the six colours of `==🔴…==` the same way. |
 | Callout | The kind's colour at 10% behind the callout's lines with the 26% hairline and 12 dp corner, the icon and the title as in the callout section above. When the text field cannot draw one panel, a tint behind each line, as Linux did in part 1. |
@@ -635,6 +636,7 @@ The table says what is built. What is built is not all proven: until each of the
 | New default size and measure | done | done | not done: the phone has its own text scale and line width |
 | Editor: sizes, weights, italic, line height | done | done | done in the phone's editor (0.68.0) |
 | Editor: highlight, callout, quote, list markers and current line in the new look | done | done (a quote and a callout are a tint behind each line, since the view draws no panel) | done in the phone's editor (0.68.0); a callout's panel hugs its lines |
+| Editor: a code block in the reader's colours | done | not done: one colour for the block | not done: one colour for the block |
 | Marks of one element at a time | done | done | done in the phone's editor (0.68.0); an element must close on its own line |
 | Format bar | done (not in Neovim mode) | done (not in Neovim mode) | done, over the keyboard (0.68.0); a link is `[[selection]]` with no note picker |
 | Caret in the accent, with a glide | done (Neovim mode's cursor slides already) | done (drawn by the editor over the text; GTK's own caret is clear) | the accent colour; no glide |
