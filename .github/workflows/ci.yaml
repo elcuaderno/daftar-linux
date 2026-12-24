@@ -6,6 +6,12 @@ on:
     tags: ["v*"]
   pull_request:
 
+# A new push to a pull request stops the run of the one before it: macOS
+# runners are few. A push to main or a tag has a group of its own.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 # A job that needs more says so itself.
 permissions:
   contents: read
@@ -72,17 +78,49 @@ jobs:
           { "os": "windows-latest", "target": "x86_64-pc-windows-msvc" }
         ]
 
+  changes:
+    # Whether macOS has something to build: runners for it are few, and most
+    # changes are not in the command line. A tag always has.
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.macos.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: macos
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          build=true
+          if [ "$GITHUB_REF_TYPE" != tag ] && git cat-file -e "$BEFORE^{commit}"; then
+            # What daftar-cli and its tests are made of. A pull request is
+            # held against where it left main.
+            [ "$GITHUB_EVENT_NAME" = pull_request ] && BEFORE=$(git merge-base "$BEFORE" HEAD)
+            git diff --quiet "$BEFORE" HEAD -- crates/daftar-core crates/daftar-cli Cargo.toml Cargo.lock \
+              docs/specs/commands.json docs/specs/cases .github/workflows/ci.yaml .github/workflows/cli.yaml && build=false
+            # A release's commit on main: its tag builds the same.
+            [ "$GITHUB_EVENT_NAME" = push ] && ! git diff --quiet "$BEFORE" HEAD -- VERSION && build=false
+          fi
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+
   # Apart from `cli`, and not needed by `release`: GitHub cancels a job that
   # found no macOS runner in about 25 minutes, and with it went the whole of
   # 0.41.0, the AUR and the image too. `macos` adds these to the release.
+  # Both are built on Intel, whose runners fewer projects wait for, and tested
+  # as x86_64; the tests on ARM are Linux's.
   cli-macos:
+    needs: changes
+    # Not 'false', so a `changes` that failed never leaves a release without them.
+    if: ${{ !cancelled() && needs.changes.outputs.macos != 'false' }}
     uses: ./.github/workflows/cli.yaml
     with:
       artifact: macos-cli
       targets: |
         [
-          { "os": "macos-latest", "target": "aarch64-apple-darwin" },
-          { "os": "macos-latest", "target": "x86_64-apple-darwin", "cross": true }
+          { "os": "macos-26-intel", "target": "x86_64-apple-darwin" },
+          { "os": "macos-26-intel", "target": "aarch64-apple-darwin", "cross": true }
         ]
 
   app:
@@ -167,8 +205,8 @@ jobs:
 
   macos:
     # The macOS archives, on the release when their runners were there. When
-    # they were not, the release is out without them, and "Re-run failed jobs"
-    # builds them, adds them here and moves the formula.
+    # they were not, the release is out without them, and "Re-run failed jobs",
+    # which `macos-retry.yaml` does each night, builds them, adds them here and moves the formula.
     needs: [release, cli-macos]
     runs-on: ubuntu-latest
     permissions:
