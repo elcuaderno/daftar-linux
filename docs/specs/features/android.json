@@ -228,6 +228,10 @@
           {
             "what": "the calm look",
             "version": "0.80.0"
+          },
+          {
+            "what": "code in the editor in the reader's colours",
+            "version": "0.83.0"
           }
         ],
         "evidence": [
