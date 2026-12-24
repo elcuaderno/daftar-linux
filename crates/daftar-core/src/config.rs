@@ -220,7 +220,9 @@ vault_settings = true
 # "system", "light" (Daftar's Daylight palette) or "dark" (naz).
 theme = "system"
 # The dark theme's colours: "naz", or "naz-soft" (naz's hues with the
-# colour strength capped, for long sessions).
+# colour strength capped, for long sessions). The other themes ("carbon",
+# "nitido-noche", and light_palette for the light ones) are drawn on macOS
+# and Android; here they are naz and Daylight.
 dark_palette = "naz"
 # The size of a note's text, in points.
 text_size = 16

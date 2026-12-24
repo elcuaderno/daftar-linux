@@ -130,6 +130,7 @@ pub enum On {
     Mac,
     Linux,
     Android,
+    MacAndAndroid,
 }
 
 impl On {
@@ -140,6 +141,7 @@ impl On {
             On::Mac => platform == Platform::Macos,
             On::Linux => platform == Platform::Linux,
             On::Android => platform == Platform::Android,
+            On::MacAndAndroid => platform != Platform::Linux,
         }
     }
 }
@@ -209,6 +211,14 @@ pub const ROWS: &[Row] = &[
     row(Page::General, "About and storage", "about", "About and storage", &[]).on(On::Android).other(),
     row(Page::Appearance, "Theme", "appearance.theme", "Theme", &["dark mode", "light", "colour", "color"]),
     row(Page::Appearance, "Theme", "appearance.dark_palette", "Soft dark palette", &["naz"]),
+    row(
+        Page::Appearance,
+        "Theme",
+        "appearance.light_palette",
+        "Light palette",
+        &["Daylight", "Albero", "Nítido", "nitido", "contrast", "sepia"],
+    )
+    .on(On::MacAndAndroid),
     row(Page::Appearance, "Text", "appearance.font", "Font", &["typeface"]),
     row(Page::Appearance, "Text", "appearance.code_font", "Code font", &["monospace"]),
     row(Page::Appearance, "Text", "appearance.text_size", "Text size", &["font size", "zoom"]),

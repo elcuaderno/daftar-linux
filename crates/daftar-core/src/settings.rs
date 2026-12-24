@@ -147,7 +147,8 @@ enum Rule {
 /// The keys a vault may set, each with what its value must be.
 const ALLOWED: &[(&str, Rule)] = &[
     ("appearance.theme", Rule::Choice(&["system", "light", "dark"])),
-    ("appearance.dark_palette", Rule::Choice(&["naz", "naz-soft"])),
+    ("appearance.dark_palette", Rule::Choice(&["naz", "naz-soft", "carbon", "nitido-noche"])),
+    ("appearance.light_palette", Rule::Choice(&["daylight", "albero", "nitido"])),
     ("appearance.text_size", Rule::Int(10, 28)),
     ("appearance.font", Rule::Name),
     ("appearance.code_font", Rule::Name),
@@ -730,6 +731,20 @@ mod tests {
         let from = |settings: &Settings, key: &str| settings.entries().into_iter().find(|e| e.key == key).unwrap().from;
         assert_eq!(from(&Settings::resolved("[appearance]\ntext_size = 16\n", COMPUTER), "appearance.text_size"), Origin::Vault);
         assert_eq!(from(&Settings::resolved("", COMPUTER), "appearance.text_size"), Origin::Computer);
+    }
+
+    #[test]
+    fn the_palettes_are_those_of_the_table() {
+        // `docs/specs/palettes.json` names the themes; the settings accept each.
+        let table: serde_json::Value = serde_json::from_str(include_str!("../../../docs/specs/palettes.json")).unwrap();
+        for (key, of) in [("appearance.dark_palette", "dark"), ("appearance.light_palette", "light")] {
+            for id in table[of].as_object().unwrap().keys() {
+                let settings = Settings::resolved(&format!("[appearance]\n{of}_palette = \"{id}\"\n"), COMPUTER);
+                assert_eq!(settings.string(key).as_deref(), Some(id.as_str()));
+            }
+        }
+        let settings = Settings::resolved("[appearance]\nlight_palette = \"carbon\"\n", COMPUTER);
+        assert_eq!(settings.string("appearance.light_palette"), None);
     }
 
     #[test]

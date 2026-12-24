@@ -25,7 +25,7 @@ A repository is text that other people and other computers can change. It must n
 
 | Keys | From the vault |
 | --- | --- |
-| `appearance.theme`, `dark_palette`, `text_size`, `font`, `code_font`, `text_width`, `reading_line`, `reading_caret`, `fold_sections`, `persian_calendar`, `link_preview`, `section_bar` | yes |
+| `appearance.theme`, `dark_palette`, `light_palette`, `text_size`, `font`, `code_font`, `text_width`, `reading_line`, `reading_caret`, `fold_sections`, `persian_calendar`, `link_preview`, `section_bar` | yes |
 | `appearance.remote_images` | only `false`: a vault can stop pictures from the web, never turn them on |
 | `calendar.place` | yes |
 | `editor.live_preview`, `editor.format_bar`, `editor.format_on_save`, `editor.slash_menu`, `editor.focus` | yes |
@@ -61,7 +61,8 @@ What a value from the vault must be, the same in every app:
 | Key | Value |
 | --- | --- |
 | `appearance.theme` | `system`, `light` or `dark` |
-| `appearance.dark_palette` | `naz` or `naz-soft` |
+| `appearance.dark_palette` | `naz`, `naz-soft`, `carbon` or `nitido-noche` |
+| `appearance.light_palette` | `daylight`, `albero` or `nitido` |
 | `appearance.text_size` | 10 to 28 |
 | `appearance.font`, `appearance.code_font` | text of one line that is not blank |
 | `appearance.text_width` | 0 to 400 |

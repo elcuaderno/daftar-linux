@@ -9,7 +9,7 @@ A colour says what a thing is: a note's title and its first heading, bold and it
 | Part | Rule |
 | --- | --- |
 | Title | Literata, the heading 1 colour, weight 750, 1.9 em. No gradient. |
-| Headings | One weight (650; 600 for levels 5 and 6). The level is the size: 1.6, 1.35, 1.12, 1, 1 and 0.875 em. Level 1 has the heading 1 colour, levels 2 to 5 the text colour, and level 6 the muted colour, in the reader and the editor and in the three palettes. In Literata ([Typeface](#typeface)). No rule under a heading and no bar beside it. |
+| Headings | One weight (650; 600 for levels 5 and 6). The level is the size: 1.6, 1.35, 1.12, 1, 1 and 0.875 em. Level 1 has the heading 1 colour, levels 2 to 5 the text colour, and level 6 the muted colour, in the reader and the editor and in every palette. In Literata ([Typeface](#typeface)). No rule under a heading and no bar beside it. |
 | Bold | The strong colour, weight 650. |
 | Italic | Slanted, in the italic colour, a green. The Persian face has no slanted letters, so there the colour is all that shows it. In bold and in a link it takes their colour, and in a callout 15% of the text's. |
 | Highlight | A tint under the text (the highlight colour at 24%, 20% in a callout), and the text keeps its own colours. The six colours of `==🔴…==` tint the same way. At 32% Daylight's tints were muddy and naz's light words lost their contrast on the bright ones. In the reader, bold and italic words and links on a tint take the text colour, a link with its underline and a tag with an outline in its own colour, since none of their colours reads on every tint. The colour is a meaning, so a screen reader hears its name ("red highlight"), which is not drawn, copied or found; and when the system asks for more contrast, each colour has a line of its own kind under the words too: red wavy, orange dashed, green plain, blue dotted, purple double, yellow under and over. |
@@ -26,7 +26,7 @@ A colour says what a thing is: a note's title and its first heading, bold and it
 
 ## Palettes
 
-There are three: Daylight (light), naz (dark) and naz, soft (dark). The values of Daylight and naz are those of `web/src/reader.css`, `Naz.kt`, `NSPalette` and `editor_style.rs`, as before.
+The base ones are three: Daylight (light), naz (dark) and naz, soft (dark). Four more are made from them ([The other themes](#the-other-themes)). The values of Daylight and naz are those of `web/src/reader.css`, `Naz.kt`, `NSPalette` and `editor_style.rs`, as before.
 
 **Until one palette file makes these four, a colour is changed in all four in the same change**, and in this spec when the spec names it; naz, soft follows by its rule in each app. The four copies are the look's main risk of drift: a colour changed in one app only shows in that app and nowhere fails. The one palette file with generators is the plan to end this (the last row of the table at the end).
 
@@ -41,9 +41,22 @@ naz, soft is naz with the colour strength capped, for long sessions. It is made 
 
 `SoftPalette.soften` in `daftar-mac/Sources/DaftarCore` is the rule in code.
 
-### The setting
+### The other themes
 
-`appearance.dark_palette` is `"naz"` (the default) or `"naz-soft"`. It is a shared setting (`vault-config.md`): a vault may set it. The reader page takes it as `palette` (`"naz"` or `"soft"`) in `daftar.show` and sets `data-palette` on the root.
+[`palettes.json`](palettes.json) holds them, and it is the only place their values are written. A theme says what each colour of naz (a dark one) or of Daylight (a light one) becomes, so an app names only the base colours and passes each through the theme. A colour of the base that the file does not name is a mistake, which a test of each app finds.
+
+| Value | Name | Ground | For |
+| --- | --- | --- | --- |
+| `albero` | Albero | sand, `#f7eedc` | a warm page, less bright than Daylight |
+| `nitido` | Nítido | white | the strongest contrast on light: every word is 7:1 or more on the page |
+| `carbon` | Carbón | black | a dark room and an OLED screen, in soft colours |
+| `nitido-noche` | Nítido noche | black | the strongest contrast on dark: every word is 7:1 or more on the page |
+
+A colour keeps its meaning in every theme: a warning is an orange and a danger a red. macOS and Android keep a copy of the file (`just palettes` in each takes it, and a test and CI compare it), and the reader page's CSS is made from it by `web/palettes.mjs`. A code block on the phone has a dark panel on every page: naz's, the theme's own in a dark theme, and Nítido noche's in Nítido. Paper is always Daylight.
+
+### The settings
+
+`appearance.dark_palette` is `"naz"` (the default), `"naz-soft"`, `"carbon"` or `"nitido-noche"`. `appearance.light_palette` is `"daylight"` (the default), `"albero"` or `"nitido"`. `appearance.theme` says which of the two is on the screen. They are shared settings (`vault-config.md`): a vault may set them. The reader page takes them as `palette` (`"naz"`, `"soft"`, `"carbon"` or `"nitido-noche"`) and `lightPalette` in `daftar.show` and sets `data-palette` and `data-light-palette` on the root.
 
 ## Text
 
@@ -633,6 +646,7 @@ The table says what is built. What is built is not all proven: until each of the
 | --- | --- | --- | --- |
 | Reader in the new look | done | done | done (its own Compose reader: headings, callouts, highlights, italic and bold) |
 | `appearance.dark_palette` | done | done | done (Settings, Reading, Soft dark colours) |
+| The other themes (`palettes.json`, `appearance.light_palette`) | done in 0.42.0 | not done: the settings are known and accepted, and the app draws naz and Daylight | done in 0.84.0 |
 | New default size and measure | done | done | not done: the phone has its own text scale and line width |
 | Editor: sizes, weights, italic, line height | done | done | done in the phone's editor (0.68.0) |
 | Editor: highlight, callout, quote, list markers and current line in the new look | done | done (a quote and a callout are a tint behind each line, since the view draws no panel) | done in the phone's editor (0.68.0); a callout's panel hugs its lines |
@@ -657,4 +671,4 @@ The table says what is built. What is built is not all proven: until each of the
 | The calm look: heading colours, reader and editor | done in 0.39.0 | done in 0.42.0: looked at on a virtual screen only; the reader is the Mac's page | done in 0.80.0 |
 | The calm look: Literata and Vazirmatn shipped | done in 0.39.0 | done in 0.42.0: looked at on a virtual screen only | done in 0.80.0 |
 | The calm look: the panda on empty pages | done in 0.39.0 | done in 0.42.0: looked at on a virtual screen only | done in 0.80.0 |
-| One palette file with generators | not started | not started | not started |
+| One palette file with generators | the four new themes only | the four new themes only (the reader page's CSS) | the four new themes only |
