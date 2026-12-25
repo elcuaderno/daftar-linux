@@ -232,10 +232,15 @@
           {
             "what": "code in the editor in the reader's colours",
             "version": "0.83.0"
+          },
+          {
+            "what": "four more themes",
+            "version": "0.84.0"
           }
         ],
         "evidence": [
-          "app/src/main/kotlin/me/parham1995/notes/ui/theme/SoftPalette.kt#SoftPalette"
+          "app/src/main/kotlin/me/parham1995/notes/ui/theme/SoftPalette.kt#SoftPalette",
+          "app/src/main/kotlin/me/parham1995/notes/ui/theme/Themes.kt#ThemeColors"
         ]
       },
       "day-planning": {
