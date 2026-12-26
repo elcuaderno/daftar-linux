@@ -228,6 +228,11 @@ const ALLOWED: &[(&str, Rule)] = &[
     ("plan.step", Rule::Ints(&[5, 10, 15, 20, 30])),
     ("calendar.block", Rule::Bool),
     ("calendar.block_title", Rule::Text),
+    // docs/specs/tonights-read.md.
+    ("tonight.folders", Rule::List),
+    ("tonight.exclude", Rule::List),
+    ("tonight.min_words", Rule::Int(0, crate::tonights_read::MOST_WORDS)),
+    ("tonight.max_words", Rule::Int(1, crate::tonights_read::MOST_WORDS)),
 ];
 
 /// What a key of a section with names in it must be: a task status
@@ -279,6 +284,7 @@ fn named_rule(key: &str) -> Option<Rule> {
         // Lists the rule judges itself: an empty `days`, or a word that is no day, makes it no rule.
         "days" | "query" => Some(Rule::List),
         "quiet_days" => Some(Rule::Int(1, 3650)),
+        "tonight" => Some(Rule::Bool),
         name if crate::notification_rules::KEYS.contains(&name) => Some(Rule::Text),
         _ => None,
     }

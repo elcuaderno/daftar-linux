@@ -404,6 +404,13 @@ enum Command {
         #[arg(long)]
         tag: Option<String>,
     },
+    /// Tonight's read: the note `[tonight]` of the settings names for this
+    /// night, and the minutes it takes. The same on every device.
+    Tonight {
+        /// Pass over this many notes for another one.
+        #[arg(short, long, default_value_t = 0)]
+        skip: usize,
+    },
     /// Commits every change, pulls with a rebase and pushes, as obsidian-git
     /// and the Mac app do. Uses your git config, credentials and SSH agent.
     /// A pull that stops on a conflict keeps its rebase open and lists the
@@ -1147,6 +1154,17 @@ enum HookAction {
 /// is not downloaded, so that a program running it can offer the download.
 const NO_MODEL: u8 = 3;
 
+/// The note to read tonight, after passing over [skip] of them; none when
+/// `[tonight]` is off or no note fits.
+fn tonights_note(root: &std::path::Path, index: &VaultIndex, settings: &ConfigFile, skip: usize) -> Option<daftar_core::TonightsNote> {
+    // Also with `files.show_hidden` or `--hidden`: every device names the same note.
+    let hidden = ExcludedFiles::load_with_names(root, &ExcludedFiles::hidden_names(settings));
+    let shown = index.notes.values().map(|note| note.path.as_str()).filter(|path| Vault::is_note(path) && !hidden.contains(path));
+    let night = daftar_core::TonightsRead::night(chrono::Local::now().naive_local());
+    let read = |path: &str| fs::read_to_string(root.join(path)).ok();
+    daftar_core::TonightsRead::of(settings).pick(shown, night, skip, read)
+}
+
 fn main() -> ExitCode {
     // A shell asking for completions (`COMPLETE=zsh daftar-cli -- …`) is answered here.
     clap_complete::CompleteEnv::with_factory(Cli::command).complete();
@@ -1564,6 +1582,15 @@ fn run(cli: Cli) -> Result<(), String> {
             let index = Vault::index(&root, None);
             let candidates = RandomNote::candidates(&index, folder.as_deref(), tag.as_deref(), |p| hidden.contains(p));
             out!("{}", RandomNote::pick(&candidates, RandomNote::number).ok_or("no note to pick")?);
+        }
+        Command::Tonight { skip } => {
+            let settings = config(&root);
+            if !daftar_core::TonightsRead::of(&settings).is_on() {
+                return Err("`folders` of [tonight] is empty: name the folders to read from in .daftar.toml".into());
+            }
+            let note = tonights_note(&root, &Vault::index(&root, None), &settings, skip);
+            let note = note.ok_or("no note of [tonight] is of a length to read")?;
+            out!("{}\t{} min", note.path, note.minutes);
         }
         Command::Sync { message: _, abort: true } => {
             let git = repository(&root)?;
@@ -2018,7 +2045,8 @@ fn run(cli: Cli) -> Result<(), String> {
             let index = Vault::index(&root, None);
             let settings = config(&root);
             let search = daftar_core::JobSearch::new(&index, &daftar_core::JobKeys::of(&settings), |path| !hidden.contains(path));
-            let rules = daftar_core::NotificationRule::all(&settings);
+            let tonight = || tonights_note(&root, &index, &settings, 0);
+            let rules = alerts::Rules { all: &daftar_core::NotificationRule::all(&settings), tonight: &tonight };
             alerts::run(&root, &search, &work::items(&root, &index, &hidden), &rules, lead, &chrono::Local, chrono::Utc::now())?;
         }
         Command::Agenda { day, json, waybar, area, .. } => {
@@ -2540,6 +2568,18 @@ mod tests {
             git.run(arguments).unwrap();
         }
         (base, git)
+    }
+
+    #[test]
+    fn tonights_note_is_never_a_hidden_one() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("Learning")).unwrap();
+        fs::write(root.path().join("Learning/CLAUDE.md"), "one two three").unwrap();
+        let settings = ConfigFile::new("[files]\nshow_hidden = true\n[tonight]\nfolders = [\"Learning\"]\nmin_words = 1\n");
+        let picked = || tonights_note(root.path(), &Vault::index(root.path(), None), &settings, 0).map(|note| note.path);
+        assert_eq!(picked(), None);
+        fs::write(root.path().join("Learning/Maps.md"), "one two three").unwrap();
+        assert_eq!(picked().as_deref(), Some("Learning/Maps.md"));
     }
 
     fn run_in(root: &std::path::Path, arguments: &[&str]) -> Result<(), String> {

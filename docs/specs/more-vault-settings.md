@@ -45,7 +45,7 @@ A rule (`notification-rules.md`) gets one more optional key, and two more kinds.
 | `query` | a list of Tasks query lines, in place of `note` and `heading`: at `at`, the rule rings when the query has one or more open tasks. The body is `N tasks: ` and the first three tasks' text, as the digest writes them; a click opens Today. |
 | `quiet_days` | 1 to 3650, with `note` and in place of `heading`: at `at`, the rule rings when the note has not changed for that many days. A change is the note's last commit in the vault's git history, else the file's modified time when the vault has no git. The body is `No change for N days`. |
 
-A rule has exactly one of `heading`, `query` and `quiet_days`; with none or more than one it is ignored. `note` is required with `heading` and `quiet_days` and is not read with `query`.
+A fourth kind, `tonight = true`, names the night's note to read ([tonights-read.md](tonights-read.md)). A rule has exactly one of `heading`, `query`, `quiet_days` and `tonight`; with none or more than one it is ignored. `note` is required with `heading` and `quiet_days` and is not read with `query`.
 
 - A query rule with no `title` is titled `Tasks`. Its body is `N tasks: ` and the first three tasks' text joined with `, `; it says `tasks` also when N is 1.
 - A quiet rule's body gives the real number of days since the change, `No change for 15 days`. When the note does not exist, the body is `No such note: <path>`.
