@@ -647,7 +647,8 @@
         ]
       },
       "tonights-read": {
-        "state": "unreleased",
+        "state": "released",
+        "version": "0.44.0",
         "note": "`tonight`, and the rule in `agenda --notify`",
         "evidence": [
           "crates/daftar-core/src/tonights_read.rs",
