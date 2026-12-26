@@ -41,6 +41,7 @@ A repository is text that other people and other computers can change. It must n
 | `calendar.working_day`, `tasks.default_scheduled`, `notifications.digest_filter`, `jobs.waiting`, `jobs.closed`, `folders."<folder>".*` | yes ([more-vault-settings.md](more-vault-settings.md)) |
 | `work.*` | yes ([work-items.md](work-items.md)) |
 | `sidebar.hidden`, `sidebar.tags_folded`, `today.layout` | yes ([redesign.md](redesign.md) §2.6, §2.7) |
+| `tonight.*` | yes ([tonights-read.md](tonights-read.md)) |
 | `plan.length`, `plan.buffer`, `plan.step`, `calendar.block`, `calendar.block_title` | yes ([day-planning.md](day-planning.md) §3.2, §4.1) |
 | `areas.<id>.*` | yes, from the shared section only: an `areas` table under `[linux]`, `[macos]` or `[android]` is ignored ([redesign.md](redesign.md) §2.1) |
 | `vault`, `vault_settings` | never |
@@ -124,6 +125,10 @@ What a value from the vault must be, the same in every app:
 | `folders."<folder>".direction` | `rtl`, `ltr` or `auto` |
 | `notifications.rules.<id>.days`, `notifications.rules.<id>.query` | a list of one-line texts |
 | `notifications.rules.<id>.quiet_days` | 1 to 3650 |
+| `notifications.rules.<id>.tonight` | `true` |
+| `tonight.folders`, `tonight.exclude` | a list of one-line texts |
+| `tonight.min_words` | 0 to 100000 |
+| `tonight.max_words` | 1 to 100000 |
 
 Whether a clone is read-only, its address and its key are never the vault's to say: they are one clone's, in its git config ([a read-only vault](read-only-vault.md)).
 

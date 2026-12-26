@@ -386,6 +386,10 @@ digest_filter = []
 # note = "Plan.md"
 # quiet_days = 14
 # at = "10:00"
+# `tonight` rings with the note to read tonight (`[tonight]` below).
+# [notifications.rules.read]
+# tonight = true
+# at = "22:30"
 
 [terminal]
 # Empty is the login shell in $SHELL.
@@ -452,6 +456,17 @@ image = ""
 length = 30
 buffer = 5
 step = 15
+
+[tonight]
+# Tonight's read, one note for each night, the same on every device: the
+# folders the notes come from (none turns it off), folders or notes left
+# out of them, and how many words a note may have. `daftar-cli tonight`
+# names it, and so do the phone's home page and a notification rule with
+# `tonight = true`.
+folders = []
+exclude = []
+min_words = 600
+max_words = 3000
 
 [scratchpad]
 # Ctrl+Alt+S: today's scratch note, `<folder>/YYYY-MM-DD.md`, made empty

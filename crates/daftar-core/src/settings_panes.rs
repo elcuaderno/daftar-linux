@@ -293,6 +293,7 @@ pub const ROWS: &[Row] = &[
     listed(Page::Home, "Home page", "home.greeting", "Greeting"),
     listed(Page::Home, "Home page", "home.clock", "Clock"),
     listed(Page::Home, "Home page", "home.show", "Parts shown"),
+    listed(Page::Home, "Home page", "tonight", "Tonight's read"),
     row(Page::Home, "Tabs", "home.new_tab", "A new tab shows Home", &[]).on(On::Mac),
     row(Page::Home, "Sidebar", "sidebar.hidden", "Shown in the sidebar", &["hide", "places"]),
     row(Page::Home, "Sidebar", "sidebar.tags_folded", "Tags start folded", &["tags"]),

@@ -50,6 +50,7 @@ A version is the first release that has the spec. "In part" is a release that ha
 | [A part of the vault for an agent: `daftar-cli mcp --profile`](agent-scope.md) | – | – | – | 0.43.0 | |
 | [Long notes: the archive of a note's history, and a limit on its words](long-notes.md) | – | – | – | 0.43.0 | `daftar-cli`: `archive-history`, and `note_words` in `[check]`. |
 | [Old versions: a current state that names a version before the last](old-versions.md) | – | – | – | 0.43.0 | `daftar-cli`: `check --versions`. |
+| [Tonight's read: one note to read each night](tonights-read.md) | next release | not yet | next release | next release | `daftar-cli`: `tonight`, and the rule in `agenda --notify`. |
 
 <!-- /features -->
 

@@ -10,13 +10,13 @@ use std::path::Path;
 
 use chrono::{Datelike, NaiveTime, Weekday};
 
-use crate::{Clock, ConfigFile, Day, MomentFormat, NoteParser, TasksQuery, VaultTask, WorkItems};
+use crate::{Clock, ConfigFile, Day, MomentFormat, NoteParser, TasksQuery, TonightsNote, VaultTask, WorkItems};
 
 /// The section every rule is under, with its id after the dot.
 pub const SECTION: &str = "notifications.rules";
 
 /// The keys of a rule, as the settings check them.
-pub const KEYS: &[&str] = &["note", "heading", "at", "title", "message", "days", "query", "quiet_days"];
+pub const KEYS: &[&str] = &["note", "heading", "at", "title", "message", "days", "query", "quiet_days", "tonight"];
 
 /// What a rule looks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,12 +27,14 @@ pub enum RuleKind {
     Query(Vec<String>),
     /// Days: the rule rings when the note has not changed for that many.
     Quiet(i64),
+    /// The rule rings with the note to read tonight.
+    Tonight,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotificationRule {
     pub id: String,
-    /// The note's path in the vault; none for a query.
+    /// The note's path in the vault; none for a query and tonight's read.
     pub note: Option<String>,
     pub kind: RuleKind,
     /// The time of the check, on the device's wall clock.
@@ -52,6 +54,8 @@ pub struct RuleLook<'a> {
     pub work: &'a dyn Fn() -> WorkItems,
     /// The day a note last changed (`last_change`); None when it is not there.
     pub changed: &'a dyn Fn(&str) -> Option<Day>,
+    /// The note to read tonight; None when there is none.
+    pub tonight: &'a dyn Fn() -> Option<TonightsNote>,
 }
 
 /// An alert a rule rings with.
@@ -82,8 +86,8 @@ impl NotificationRule {
         let path = |name: &str| format!("{SECTION}.{id}.{name}");
         let key = |name: &str| file.string(&path(name));
         let at = key("at").filter(|at| crate::settings::is_time(at)).and_then(|at| NaiveTime::parse_from_str(&at, "%H:%M").ok())?;
-        // Exactly one of `heading`, `query` and `quiet_days`.
-        let written = ["heading", "query", "quiet_days"].iter().filter(|name| file.get(&path(name)).is_some()).count();
+        // Exactly one of `heading`, `query`, `quiet_days` and `tonight`.
+        let written = ["heading", "query", "quiet_days", "tonight"].iter().filter(|name| file.get(&path(name)).is_some()).count();
         if written != 1 {
             return None;
         }
@@ -93,13 +97,15 @@ impl NotificationRule {
         } else if let Some(query) = file.get(&path("query")) {
             let crate::Value::Strings(lines) = query else { return None };
             (!lines.is_empty() && lines.iter().all(|line| one_line(line))).then_some(RuleKind::Query(lines))?
+        } else if file.get(&path("tonight")).is_some() {
+            file.bool(&path("tonight")).filter(|on| *on).map(|_| RuleKind::Tonight)?
         } else {
             let days = file.int(&path("quiet_days")).filter(|days| (1..=3650).contains(days))?;
             RuleKind::Quiet(days)
         };
-        // A query reads no note; the others need one.
+        // A query and tonight's read name no note; the others need one.
         let note = match kind {
-            RuleKind::Query(_) => None,
+            RuleKind::Query(_) | RuleKind::Tonight => None,
             _ => Some(key("note").filter(|note| is_note_path(note))?),
         };
         let days = match file.get(&path("days")) {
@@ -134,13 +140,14 @@ impl NotificationRule {
         !NoteParser::parse(text).headings.iter().any(|heading| heading.text.trim().starts_with(&expected))
     }
 
-    /// The alert's title: the rule's, else the note's name, else `Tasks`.
+    /// The alert's title: the rule's, else the note's name, else the kind's.
     pub fn title(&self) -> String {
         self.title.clone().unwrap_or_else(|| match &self.note {
             Some(note) => {
                 let name = note.rsplit('/').next().unwrap_or(note);
                 name.strip_suffix(".md").unwrap_or(name).to_string()
             }
+            None if self.kind == RuleKind::Tonight => "Tonight's read".to_string(),
             None => "Tasks".to_string(),
         })
     }
@@ -175,6 +182,11 @@ impl NotificationRule {
                 }
                 let texts: Vec<String> = found.iter().take(3).map(|task| plain(&task.task.text)).collect();
                 self.message.clone().unwrap_or_else(|| format!("{} tasks: {}", found.len(), texts.join(", ")))
+            }
+            RuleKind::Tonight => {
+                let read = (look.tonight)()?;
+                let body = self.message.clone().unwrap_or_else(|| format!("{} · {} min", crate::Vault::title(&read.path), read.minutes));
+                return Some(RuleAlert { title: self.title(), body, note: Some(read.path) });
             }
             RuleKind::Quiet(days) => {
                 let note = self.note.as_deref()?;
@@ -323,6 +335,26 @@ mod tests {
     }
 
     #[test]
+    fn a_tonight_rule() {
+        let rules = |keys: &str| {
+            let settings = crate::Settings::resolved(&format!("[notifications.rules.read]\nat = \"22:30\"\n{keys}\n"), "");
+            NotificationRule::all(settings.file())
+        };
+        let read = || Some(TonightsNote { path: "Learning/Go/Maps.md".into(), minutes: 7 });
+        let look = |tonight| RuleLook { read: &|_| String::new(), work: &|| unreachable!(), changed: &|_| None, tonight };
+        let rule = rules("tonight = true").remove(0);
+        let alert = rule.alert(day(), &look(&read)).unwrap();
+        assert_eq!((alert.title.as_str(), alert.body.as_str()), ("Tonight's read", "Maps · 7 min"));
+        assert_eq!(alert.note.as_deref(), Some("Learning/Go/Maps.md"));
+        assert_eq!(rule.alert(day(), &look(&|| None)), None);
+        let said = rules("tonight = true\nmessage = \"Read.\"").remove(0);
+        assert_eq!(said.alert(day(), &look(&read)).unwrap().body, "Read.");
+        for none in ["tonight = false", "tonight = \"yes\"", "tonight = true\nnote = \"Log.md\"\nheading = \"YYYY\""] {
+            assert!(rules(none).is_empty(), "{none}");
+        }
+    }
+
+    #[test]
     fn a_rule_that_does_not_fit_is_ignored() {
         let good = "[notifications.rules.log]\nnote = \"Log.md\"\nheading = \"YYYY-MM-DD\"\nat = \"08:30\"\n";
         for bad in [
@@ -407,7 +439,7 @@ mod tests {
         work: &'a dyn Fn() -> WorkItems,
         changed: &'a dyn Fn(&str) -> Option<Day>,
     ) -> RuleLook<'a> {
-        RuleLook { read, work, changed }
+        RuleLook { read, work, changed, tonight: &|| None }
     }
 
     #[test]
