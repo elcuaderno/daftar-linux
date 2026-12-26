@@ -276,7 +276,8 @@
         "state": "not planned"
       },
       "tonights-read": {
-        "state": "unreleased",
+        "state": "released",
+        "version": "0.86.0",
         "evidence": [
           "core/obsidian/src/main/kotlin/me/parham1995/notes/obsidian/TonightsRead.kt#TonightsRead",
           "app/src/main/kotlin/me/parham1995/notes/feature/home/HomeCards.kt#TonightCard"
