@@ -3,7 +3,7 @@
 # (`daftar-cli mcp --http`, docs/specs/mcp-http.md). Built from the
 # repository's root: `docker build -f packaging/docker/Dockerfile .`
 # Dependabot moves the digests.
-FROM rust:1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS build
+FROM rust:1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS build
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
