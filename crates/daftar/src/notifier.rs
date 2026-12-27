@@ -157,7 +157,7 @@ impl Notifier {
         let all = || work.clone();
         let changed = |note: &str| daftar_core::notification_rules::last_change(&store.root, note);
         // Tonight's read is not in this app yet (docs/specs/tonights-read.md): its rule does not ring.
-        let look = RuleLook { read: &read, work: &all, changed: &changed, tonight: &|| None };
+        let look = RuleLook { read: &read, work: &all, changed: &changed, tonight: &|| None, tracker: &|_| None, dates: &Vec::new };
         let groups =
             |day| TaskGroups::new(&wanted.digest_filter.keep(tasks.clone(), &work, day), day, 0, &daftar_core::TaskStatuses::current());
         let alerts = plan(&meetings, prep, groups, &look, Local::now(), wanted);
@@ -279,7 +279,8 @@ mod tests {
     }
 
     /// A vault where no rule finds anything to ring for but a missing heading.
-    const NOTHING: RuleLook<'static> = RuleLook { read: &empty, work: &no_work, changed: &never, tonight: &|| None };
+    const NOTHING: RuleLook<'static> =
+        RuleLook { read: &empty, work: &no_work, changed: &never, tonight: &|| None, tracker: &|_| None, dates: &Vec::new };
 
     #[test]
     fn meetings_ahead_ring_before_they_start() {
@@ -379,7 +380,7 @@ mod tests {
         assert_eq!(alerts[0].note.as_deref(), Some("Diet/Diary.md"));
         // Written before its time: nothing rings.
         let today = |_: &str| "## 2026-11-25\n".to_string();
-        let written = RuleLook { read: &today, work: &no_work, changed: &never, tonight: &|| None };
+        let written = RuleLook { read: &today, work: &no_work, changed: &never, tonight: &|| None, tracker: &|_| None, dates: &Vec::new };
         assert!(plan(&[], |_| None, |_| TaskGroups::default(), &written, at(25, 20), &wanted).is_empty());
         // After its time, it is tomorrow's, for tomorrow's heading.
         let alerts = plan(&[], |_| None, |_| TaskGroups::default(), &written, at(25, 22), &wanted);

@@ -233,12 +233,15 @@ const ALLOWED: &[(&str, Rule)] = &[
     ("tonight.exclude", Rule::List),
     ("tonight.min_words", Rule::Int(0, crate::tonights_read::MOST_WORDS)),
     ("tonight.max_words", Rule::Int(1, crate::tonights_read::MOST_WORDS)),
+    // docs/specs/dates-ahead.md and docs/specs/shopping-list.md.
+    ("ahead.months", Rule::Int(1, 120)),
+    ("shopping.note", Rule::Note),
 ];
 
 /// What a key of a section with names in it must be: a task status
 /// (`tasks.statuses.<id>.<key>`), a property's type
 /// (`properties.types.<name>`), a folder's rules
-/// (`folders."<folder>".<key>`) and a notification rule
+/// (`folders."<folder>".<key>`), a tracker (`trackers.<id>.<key>`) and a notification rule
 /// (`notifications.rules.<id>.<key>`).
 fn named_rule(key: &str) -> Option<Rule> {
     if let Some((_, name)) = crate::task_status::status_key(key) {
@@ -258,6 +261,18 @@ fn named_rule(key: &str) -> Option<Rule> {
             "direction" => Some(Rule::Choice(&["rtl", "ltr", "auto"])),
             "folded" => Some(Rule::Bool),
             "template" => Some(Rule::Note),
+            _ => None,
+        };
+    }
+    // docs/specs/trackers.md, 1: `Tracker::all` judges each whole.
+    if let Some((_, name)) = crate::trackers::tracker_key(key) {
+        return match name {
+            "note" => Some(Rule::Note),
+            "line" | "name" => Some(Rule::Name),
+            "heading" | "unit" => Some(Rule::Text),
+            "kind" => Some(Rule::Choice(&["check", "number", "text"])),
+            "options" | "days" => Some(Rule::List),
+            "order" => Some(Rule::Int(-1000, 1000)),
             _ => None,
         };
     }
@@ -282,7 +297,7 @@ fn named_rule(key: &str) -> Option<Rule> {
         "at" => Some(Rule::Time),
         "heading" => Some(Rule::Name),
         // Lists the rule judges itself: an empty `days`, or a word that is no day, makes it no rule.
-        "days" | "query" => Some(Rule::List),
+        "days" | "query" | "ahead" => Some(Rule::List),
         "quiet_days" => Some(Rule::Int(1, 3650)),
         "tonight" => Some(Rule::Bool),
         name if crate::notification_rules::KEYS.contains(&name) => Some(Rule::Text),

@@ -390,6 +390,14 @@ digest_filter = []
 # [notifications.rules.read]
 # tonight = true
 # at = "22:30"
+# `tracker` rings when nothing is logged for a tracker asked for today.
+# [notifications.rules.weigh]
+# tracker = "weight"
+# at = "09:00"
+# `ahead` rings when a day marked in a note is so many days away.
+# [notifications.rules.documents]
+# ahead = ["180", "60", "14", "1"]
+# at = "10:00"
 
 [terminal]
 # Empty is the login shell in $SHELL.
@@ -467,6 +475,27 @@ folders = []
 exclude = []
 min_words = 600
 max_words = 3000
+
+# A tracker: a log kept in a note, one line for a day. `kind` is check,
+# number or text; `{date:…}` is the day in a moment.js format and
+# `{value}` what is logged. `daftar-cli track weight 80.2` writes it.
+# [trackers.weight]
+# name = "Weight"
+# note = "Health/Weight.md"
+# heading = "Log"
+# kind = "number"
+# unit = "kg"
+# line = "- {date:YYYY-MM-DD}: {value} kg"
+# days = ["wed"]
+
+[ahead]
+# How many months of the days marked `[expires:: 2030-02-10 Passport]` and
+# `[yearly:: 1990-05-04 Sara's birthday]` in the notes are listed.
+months = 12
+
+[shopping]
+# The note kept as a shopping list, as "Tasks/Shopping.md"; none at first.
+note = ""
 
 [scratchpad]
 # Ctrl+Alt+S: today's scratch note, `<folder>/YYYY-MM-DD.md`, made empty

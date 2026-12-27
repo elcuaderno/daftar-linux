@@ -49,7 +49,7 @@ static MARKDOWN_LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(!?)\[[^\]
 // A URL with a scheme (`https:`, `mailto:`, `data:`, `live:`) leaves the vault.
 static SCHEME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9+.-]*:").unwrap());
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)#([\p{L}\p{N}_/-]+)").unwrap());
-static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`\n]*`").unwrap());
+pub(crate) static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`\n]*`").unwrap());
 static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:>\s*)*(```+|~~~+)").unwrap());
 
 pub struct NoteParser;
@@ -95,12 +95,7 @@ impl NoteParser {
             if (raw.contains("```") || raw.contains("~~~"))
                 && let Some(caps) = FENCE.captures(raw)
             {
-                let marker = &caps[1];
-                match &fence_marker {
-                    None => fence_marker = Some(marker.to_string()),
-                    Some(open) if marker.chars().next() == open.chars().next() && marker.len() >= open.len() => fence_marker = None,
-                    Some(_) => {}
-                }
+                turn_fence(&caps[1], &mut fence_marker);
                 continue;
             }
             if fence_marker.is_some() {
@@ -211,7 +206,22 @@ fn may_hold_tag(line: &str) -> bool {
 }
 
 /// [line] without its `%% comments %%`, which may run over several lines.
-fn strip_comments(line: &str, open: &mut bool) -> String {
+/// Opens or closes the fence [open] holds, when [line] is a fence's.
+pub(crate) fn fenced(line: &str, open: &mut Option<String>) {
+    if let Some(caps) = FENCE.captures(line) {
+        turn_fence(&caps[1], open);
+    }
+}
+
+fn turn_fence(marker: &str, fence: &mut Option<String>) {
+    match fence {
+        None => *fence = Some(marker.to_string()),
+        Some(open) if marker.chars().next() == open.chars().next() && marker.len() >= open.len() => *fence = None,
+        Some(_) => {}
+    }
+}
+
+pub(crate) fn strip_comments(line: &str, open: &mut bool) -> String {
     if !*open && !line.contains("%%") {
         return line.to_string();
     }

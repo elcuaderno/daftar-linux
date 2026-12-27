@@ -620,7 +620,7 @@ impl InlineFields {
     }
 
     /// `find`, with every field of each of [keys] when [all] is set.
-    fn find_in<'k>(text: &str, keys: &[&'k str], all: bool) -> Vec<(&'k str, std::ops::Range<usize>, String)> {
+    pub(crate) fn find_in<'k>(text: &str, keys: &[&'k str], all: bool) -> Vec<(&'k str, std::ops::Range<usize>, String)> {
         let mut found: Vec<(&str, std::ops::Range<usize>, String)> = Vec::new();
         let mut from = 0;
         while let Some(at) = text[from..].find('[').map(|i| from + i) {
