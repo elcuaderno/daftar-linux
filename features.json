@@ -684,7 +684,8 @@
         ]
       },
       "guided-review": {
-        "state": "unreleased",
+        "state": "released",
+        "version": "0.45.0",
         "note": "`late`, and the MCP `late_tasks`.",
         "evidence": [
           "crates/daftar-core/src/guided_review.rs",
@@ -692,7 +693,8 @@
         ]
       },
       "trackers": {
-        "state": "unreleased",
+        "state": "released",
+        "version": "0.45.0",
         "note": "`track`, the MCP `trackers` and `log_tracker`, and the rule in `agenda --notify`.",
         "evidence": [
           "crates/daftar-core/src/trackers.rs",
@@ -700,7 +702,8 @@
         ]
       },
       "dates-ahead": {
-        "state": "unreleased",
+        "state": "released",
+        "version": "0.45.0",
         "note": "`ahead`, the MCP `dates_ahead`, and the rule in `agenda --notify`.",
         "evidence": [
           "crates/daftar-core/src/dates_ahead.rs",
@@ -708,7 +711,8 @@
         ]
       },
       "shopping-list": {
-        "state": "unreleased",
+        "state": "released",
+        "version": "0.45.0",
         "note": "`shopping`.",
         "evidence": [
           "crates/daftar-core/src/shopping_list.rs",
