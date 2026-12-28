@@ -282,6 +282,44 @@
           "core/obsidian/src/main/kotlin/me/parham1995/notes/obsidian/TonightsRead.kt#TonightsRead",
           "app/src/main/kotlin/me/parham1995/notes/feature/home/HomeCards.kt#TonightCard"
         ]
+      },
+      "guided-review": {
+        "state": "released",
+        "version": "0.87.0",
+        "note": "From Today's Slipped head and the drawer; the phone has no Review place. Finish's words are a toast.",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/GuidedReview.kt#GuidedReview",
+          "app/src/main/kotlin/me/parham1995/notes/feature/review/GuidedReviewScreen.kt#GuidedReviewScreen"
+        ]
+      },
+      "trackers": {
+        "state": "released",
+        "version": "0.87.0",
+        "note": "The card on Home and Today, the page, the widget and the `tracker` rule.",
+        "evidence": [
+          "core/obsidian/src/main/kotlin/me/parham1995/notes/obsidian/Trackers.kt#Tracker",
+          "app/src/main/kotlin/me/parham1995/notes/feature/trackers/TrackersScreen.kt#TrackersScreen",
+          "app/src/main/kotlin/me/parham1995/notes/widget/TrackersWidget.kt#TrackersAppWidget"
+        ]
+      },
+      "dates-ahead": {
+        "state": "released",
+        "version": "0.87.0",
+        "note": "The page, Today's line, the reading view's mark and the `ahead` rule. A note opens at the field's heading, not at its line.",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/DatesAhead.kt#DatesAhead",
+          "app/src/main/kotlin/me/parham1995/notes/feature/dates/DatesAheadScreen.kt#DatesAheadScreen",
+          "app/src/main/kotlin/me/parham1995/notes/ui/render/DateMark.kt#DateMark"
+        ]
+      },
+      "shopping-list": {
+        "state": "released",
+        "version": "0.87.0",
+        "note": "The drawer's row and the launcher shortcut are there only when the vault sets `shopping.note`.",
+        "evidence": [
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/ShoppingList.kt#ShoppingList",
+          "app/src/main/kotlin/me/parham1995/notes/feature/shopping/ShoppingScreen.kt#ShoppingScreen"
+        ]
       }
     }
   }
