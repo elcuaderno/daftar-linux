@@ -22,6 +22,7 @@ static TABLE: LazyLock<CommandTable> = LazyLock::new(|| CommandTable::parse(SHIP
 /// The words a title may start with, outside the Format group, which names a
 /// style (`Bold`, `Heading 2`) as Format menus do.
 const VERBS: &[&str] = &[
+    "Review",
     "Go",
     "Clear",
     "Show",

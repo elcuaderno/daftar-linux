@@ -42,6 +42,9 @@ A repository is text that other people and other computers can change. It must n
 | `work.*` | yes ([work-items.md](work-items.md)) |
 | `sidebar.hidden`, `sidebar.tags_folded`, `today.layout` | yes ([redesign.md](redesign.md) §2.6, §2.7) |
 | `tonight.*` | yes ([tonights-read.md](tonights-read.md)) |
+| `trackers.<id>.*` | yes ([trackers.md](trackers.md)) |
+| `ahead.months` | yes ([dates-ahead.md](dates-ahead.md)) |
+| `shopping.note` | yes ([shopping-list.md](shopping-list.md)) |
 | `plan.length`, `plan.buffer`, `plan.step`, `calendar.block`, `calendar.block_title` | yes ([day-planning.md](day-planning.md) §3.2, §4.1) |
 | `areas.<id>.*` | yes, from the shared section only: an `areas` table under `[linux]`, `[macos]` or `[android]` is ignored ([redesign.md](redesign.md) §2.1) |
 | `vault`, `vault_settings` | never |
@@ -126,6 +129,12 @@ What a value from the vault must be, the same in every app:
 | `notifications.rules.<id>.days`, `notifications.rules.<id>.query` | a list of one-line texts |
 | `notifications.rules.<id>.quiet_days` | 1 to 3650 |
 | `notifications.rules.<id>.tonight` | `true` |
+| `notifications.rules.<id>.tracker` | a tracker's id |
+| `notifications.rules.<id>.ahead` | a list of texts, each a whole number from 0 to 3650 |
+| `trackers.<id>.note` | a path in the vault |
+| `trackers.<id>.order` | a whole number |
+| `ahead.months` | 1 to 120 |
+| `shopping.note` | a path in the vault |
 | `tonight.folders`, `tonight.exclude` | a list of one-line texts |
 | `tonight.min_words` | 0 to 100000 |
 | `tonight.max_words` | 1 to 100000 |

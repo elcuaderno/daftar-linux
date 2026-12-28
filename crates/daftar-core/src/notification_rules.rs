@@ -10,13 +10,15 @@ use std::path::Path;
 
 use chrono::{Datelike, NaiveTime, Weekday};
 
-use crate::{Clock, ConfigFile, Day, MomentFormat, NoteParser, TasksQuery, TonightsNote, VaultTask, WorkItems};
+use crate::{
+    Clock, ConfigFile, DateField, DatesAhead, Day, MomentFormat, NoteParser, TasksQuery, TonightsNote, Tracker, VaultTask, WorkItems,
+};
 
 /// The section every rule is under, with its id after the dot.
 pub const SECTION: &str = "notifications.rules";
 
 /// The keys of a rule, as the settings check them.
-pub const KEYS: &[&str] = &["note", "heading", "at", "title", "message", "days", "query", "quiet_days", "tonight"];
+pub const KEYS: &[&str] = &["note", "heading", "at", "title", "message", "days", "query", "quiet_days", "tonight", "tracker", "ahead"];
 
 /// What a rule looks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +31,12 @@ pub enum RuleKind {
     Quiet(i64),
     /// The rule rings with the note to read tonight.
     Tonight,
+    /// A tracker's id: the rule rings when nothing is logged on a day it
+    /// is asked for (`docs/specs/trackers.md`, section 4).
+    Tracker(String),
+    /// Numbers of days: the rule rings when a marked day is exactly one of
+    /// them away (`docs/specs/dates-ahead.md`, section 4).
+    Ahead(Vec<i64>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +64,10 @@ pub struct RuleLook<'a> {
     pub changed: &'a dyn Fn(&str) -> Option<Day>,
     /// The note to read tonight; None when there is none.
     pub tonight: &'a dyn Fn() -> Option<TonightsNote>,
+    /// The tracker with an id; None when the settings have none.
+    pub tracker: &'a dyn Fn(&str) -> Option<Tracker>,
+    /// The days marked in the vault's notes.
+    pub dates: &'a dyn Fn() -> Vec<DateField>,
 }
 
 /// An alert a rule rings with.
@@ -86,8 +98,9 @@ impl NotificationRule {
         let path = |name: &str| format!("{SECTION}.{id}.{name}");
         let key = |name: &str| file.string(&path(name));
         let at = key("at").filter(|at| crate::settings::is_time(at)).and_then(|at| NaiveTime::parse_from_str(&at, "%H:%M").ok())?;
-        // Exactly one of `heading`, `query`, `quiet_days` and `tonight`.
-        let written = ["heading", "query", "quiet_days", "tonight"].iter().filter(|name| file.get(&path(name)).is_some()).count();
+        // Exactly one of the kinds.
+        let written =
+            ["heading", "query", "quiet_days", "tonight", "tracker", "ahead"].iter().filter(|name| file.get(&path(name)).is_some()).count();
         if written != 1 {
             return None;
         }
@@ -99,14 +112,18 @@ impl NotificationRule {
             (!lines.is_empty() && lines.iter().all(|line| one_line(line))).then_some(RuleKind::Query(lines))?
         } else if file.get(&path("tonight")).is_some() {
             file.bool(&path("tonight")).filter(|on| *on).map(|_| RuleKind::Tonight)?
+        } else if file.get(&path("tracker")).is_some() {
+            RuleKind::Tracker(key("tracker").filter(|id| is_id(id))?)
+        } else if let Some(ahead) = file.get(&path("ahead")) {
+            RuleKind::Ahead(days_ahead(&ahead)?)
         } else {
             let days = file.int(&path("quiet_days")).filter(|days| (1..=3650).contains(days))?;
             RuleKind::Quiet(days)
         };
-        // A query and tonight's read name no note; the others need one.
+        // Only a heading and a quiet note name the note they look at.
         let note = match kind {
-            RuleKind::Query(_) | RuleKind::Tonight => None,
-            _ => Some(key("note").filter(|note| is_note_path(note))?),
+            RuleKind::Query(_) | RuleKind::Tonight | RuleKind::Tracker(_) | RuleKind::Ahead(_) => None,
+            RuleKind::Heading(_) | RuleKind::Quiet(_) => Some(key("note").filter(|note| is_note_path(note))?),
         };
         let days = match file.get(&path("days")) {
             None => None,
@@ -147,8 +164,12 @@ impl NotificationRule {
                 let name = note.rsplit('/').next().unwrap_or(note);
                 name.strip_suffix(".md").unwrap_or(name).to_string()
             }
-            None if self.kind == RuleKind::Tonight => "Tonight's read".to_string(),
-            None => "Tasks".to_string(),
+            None => match &self.kind {
+                RuleKind::Tonight => "Tonight's read".to_string(),
+                RuleKind::Tracker(id) => id.clone(),
+                RuleKind::Ahead(_) => "Dates ahead".to_string(),
+                _ => "Tasks".to_string(),
+            },
         })
     }
 
@@ -187,6 +208,32 @@ impl NotificationRule {
                 let read = (look.tonight)()?;
                 let body = self.message.clone().unwrap_or_else(|| format!("{} · {} min", crate::Vault::title(&read.path), read.minutes));
                 return Some(RuleAlert { title: self.title(), body, note: Some(read.path) });
+            }
+            RuleKind::Tracker(id) => {
+                let tracker = (look.tracker)(id).filter(|tracker| tracker.asks_on(day))?;
+                if tracker.value(&(look.read)(&tracker.note), day).is_some() {
+                    return None;
+                }
+                let title = self.title.clone().unwrap_or(tracker.name);
+                let body = self.message.clone().unwrap_or_else(|| "Nothing logged today.".to_string());
+                return Some(RuleAlert { title, body, note: None });
+            }
+            RuleKind::Ahead(away) => {
+                let last = day.adding_days(away.iter().copied().max().unwrap_or(0));
+                let mut dates = DatesAhead::new((look.dates)(), day, last).ahead;
+                dates.retain(|date| away.contains(&date.days));
+                if dates.is_empty() {
+                    return None;
+                }
+                self.message.clone().unwrap_or_else(|| {
+                    let said = |days: i64| match days {
+                        0 => "today".to_string(),
+                        1 => "tomorrow".to_string(),
+                        _ => format!("in {days} days"),
+                    };
+                    let first: Vec<String> = dates.iter().take(3).map(|date| format!("{} {}", date.field.label, said(date.days))).collect();
+                    first.join(", ")
+                })
             }
             RuleKind::Quiet(days) => {
                 let note = self.note.as_deref()?;
@@ -258,7 +305,7 @@ impl DigestFilter {
 }
 
 /// A day of the week, `mon` to `sun`, in any case.
-fn weekday(word: &str) -> Option<Weekday> {
+pub(crate) fn weekday(word: &str) -> Option<Weekday> {
     Some(match word.trim().to_lowercase().as_str() {
         "mon" => Weekday::Mon,
         "tue" => Weekday::Tue,
@@ -290,16 +337,30 @@ fn plain(text: &str) -> String {
 /// digits, `_` and `-`.
 pub fn id_of(key: &str) -> Option<&str> {
     let (id, _) = key.strip_prefix(SECTION)?.strip_prefix('.')?.rsplit_once('.')?;
-    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')).then_some(id)
+    is_id(id).then_some(id)
 }
 
-fn one_line(text: &str) -> bool {
+/// Whether [id] can name a rule or a tracker.
+pub(crate) fn is_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// The days of an `ahead` list: at least one, each a whole number from 0
+/// to 3650 written as a text, as the settings have no list of numbers.
+fn days_ahead(value: &crate::Value) -> Option<Vec<i64>> {
+    let crate::Value::Strings(days) = value else { return None };
+    let days: Vec<i64> =
+        days.iter().map(|days| days.trim().parse().ok().filter(|days| (0..=3650).contains(days))).collect::<Option<_>>()?;
+    Some(days).filter(|days| !days.is_empty())
+}
+
+pub(crate) fn one_line(text: &str) -> bool {
     !text.chars().any(char::is_control)
 }
 
 /// A note's path as written: relative, with no `..`, and not empty. The
 /// settings also refuse a link out of the vault.
-fn is_note_path(path: &str) -> bool {
+pub(crate) fn is_note_path(path: &str) -> bool {
     let path = path.trim();
     !path.is_empty()
         && one_line(path)
@@ -341,7 +402,14 @@ mod tests {
             NotificationRule::all(settings.file())
         };
         let read = || Some(TonightsNote { path: "Learning/Go/Maps.md".into(), minutes: 7 });
-        let look = |tonight| RuleLook { read: &|_| String::new(), work: &|| unreachable!(), changed: &|_| None, tonight };
+        let look = |tonight| RuleLook {
+            read: &|_| String::new(),
+            work: &|| unreachable!(),
+            changed: &|_| None,
+            tonight,
+            tracker: &|_| None,
+            dates: &Vec::new,
+        };
         let rule = rules("tonight = true").remove(0);
         let alert = rule.alert(day(), &look(&read)).unwrap();
         assert_eq!((alert.title.as_str(), alert.body.as_str()), ("Tonight's read", "Maps · 7 min"));
@@ -439,7 +507,7 @@ mod tests {
         work: &'a dyn Fn() -> WorkItems,
         changed: &'a dyn Fn(&str) -> Option<Day>,
     ) -> RuleLook<'a> {
-        RuleLook { read, work, changed, tonight: &|| None }
+        RuleLook { read, work, changed, tonight: &|| None, tracker: &|_| None, dates: &Vec::new }
     }
 
     #[test]
@@ -554,5 +622,56 @@ mod tests {
         };
         assert_eq!(texts(&["is not blocked"]), ["Deploy", "Pay"]);
         assert_eq!(texts(&["epic includes Bayat", "is not blocking"]), ["Announce"]);
+    }
+
+    fn rule(toml: &str) -> Option<NotificationRule> {
+        NotificationRule::all(&ConfigFile::new(format!("[notifications.rules.r]\nat = \"10:00\"\n{toml}\n"))).pop()
+    }
+
+    /// `docs/specs/trackers.md`, 5.12.
+    #[test]
+    fn a_tracker_rule_rings() {
+        let settings = ConfigFile::new(
+            "[trackers.weight]\nname = \"Weight\"\nnote = \"Weight.md\"\nkind = \"number\"\nline = \"- {date:YYYY-MM-DD}: {value}\"\ndays = [\"wed\"]\n",
+        );
+        let tracker = |id: &str| Tracker::all(&settings).into_iter().find(|tracker| tracker.id == id);
+        let rung = |id: &str, day: &str, note: &str| {
+            let read = |_: &str| note.to_string();
+            let look = RuleLook {
+                read: &read,
+                work: &|| unreachable!(),
+                changed: &|_| None,
+                tonight: &|| None,
+                tracker: &tracker,
+                dates: &Vec::new,
+            };
+            rule(&format!("tracker = \"{id}\"")).unwrap().alert(Day::parse(day).unwrap(), &look).map(|alert| (alert.title, alert.body))
+        };
+        assert_eq!(rung("weight", "2026-12-30", ""), Some(("Weight".into(), "Nothing logged today.".into())));
+        assert_eq!(rung("weight", "2026-12-30", "- 2026-12-30: 80\n"), None);
+        assert_eq!(rung("weight", "2026-12-27", ""), None);
+        assert_eq!(rung("sleep", "2026-12-30", ""), None);
+    }
+
+    /// `docs/specs/dates-ahead.md`, 5.8.
+    #[test]
+    fn an_ahead_rule_rings() {
+        let dates = || DatesAhead::in_note("Papers.md", "[expires:: 2027-01-10 Residence card]");
+        let look = RuleLook {
+            read: &|_| String::new(),
+            work: &|| unreachable!(),
+            changed: &|_| None,
+            tonight: &|| None,
+            tracker: &|_| None,
+            dates: &dates,
+        };
+        let rule_of = rule("ahead = [\"14\", \"1\"]").unwrap();
+        let rung = |day: &str| rule_of.alert(Day::parse(day).unwrap(), &look).map(|alert| (alert.title, alert.body));
+        assert_eq!(rung("2026-12-27"), Some(("Dates ahead".into(), "Residence card in 14 days".into())));
+        assert_eq!(rung("2026-12-28"), None);
+        assert_eq!(rung("2027-01-09"), Some(("Dates ahead".into(), "Residence card tomorrow".into())));
+        for bad in ["ahead = []", "ahead = [\"-1\"]", "ahead = [\"soon\"]", "ahead = [\"1\"]\ntracker = \"weight\""] {
+            assert!(rule(bad).is_none(), "{bad}");
+        }
     }
 }

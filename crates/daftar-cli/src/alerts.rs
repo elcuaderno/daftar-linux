@@ -19,7 +19,7 @@ use std::process::Command;
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde_json::{Map, Value, json};
 
-use daftar_core::{Day, JobSearch, Meeting, NotificationRule, RuleLook, TonightsNote, WorkItems, reading_places};
+use daftar_core::{DateField, Day, JobSearch, Meeting, NotificationRule, RuleLook, TonightsNote, Tracker, WorkItems, reading_places};
 
 /// Minutes before a meeting, when neither `--before` nor
 /// `notifications.meeting_lead` says: the app's.
@@ -188,11 +188,13 @@ impl Sent {
     }
 }
 
-/// The vault's rules, and the note one of them may name.
+/// The vault's rules, and what the ones that look past a note ask for.
 pub struct Rules<'a> {
     pub all: &'a [NotificationRule],
     /// The note to read tonight, asked for only when its rule rings.
     pub tonight: &'a dyn Fn() -> Option<TonightsNote>,
+    pub tracker: &'a dyn Fn(&str) -> Option<Tracker>,
+    pub dates: &'a dyn Fn() -> Vec<DateField>,
 }
 
 /// Sends what is due for the vault at [root] at [now]: the meetings of the
@@ -220,7 +222,7 @@ pub fn run<Tz: TimeZone>(
     let changed = |note: &str| daftar_core::notification_rules::last_change(root, note);
     alerts.extend(rule_alerts(
         rules.all,
-        &RuleLook { read: &read, work: &all, changed: &changed, tonight: rules.tonight },
+        &RuleLook { read: &read, work: &all, changed: &changed, tonight: rules.tonight, tracker: rules.tracker, dates: rules.dates },
         &sent,
         now,
         zone,
@@ -440,7 +442,7 @@ mod tests {
             WorkItems::new(&daftar_core::VaultIndex::default(), &statuses, &daftar_core::WorkSettings::default(), |_| true)
         };
         let (empty, never) = (|_: &str| String::new(), |_: &str| None);
-        let none = RuleLook { read: &empty, work: &no_work, changed: &never, tonight: &|| None };
+        let none = RuleLook { read: &empty, work: &no_work, changed: &never, tonight: &|| None, tracker: &|_| None, dates: &Vec::new };
         let none = &none;
         let alerts = rule_alerts(&rules, none, &Sent::default(), at("2026-11-25T21:00:30"), &Utc);
         assert_eq!(alerts.len(), 1);
@@ -452,7 +454,7 @@ mod tests {
         let sent = Sent { keys: [(alerts[0].key.clone(), alerts[0].start)].into() };
         assert!(rule_alerts(&rules, none, &sent, at("2026-11-25T21:01:00"), &Utc).is_empty());
         let today = |_: &str| "### 25 Nov 2026 · Wednesday\n".to_string();
-        let written = RuleLook { read: &today, work: &no_work, changed: &never, tonight: &|| None };
+        let written = RuleLook { read: &today, work: &no_work, changed: &never, tonight: &|| None, tracker: &|_| None, dates: &Vec::new };
         assert!(rule_alerts(&rules, &written, &Sent::default(), at("2026-11-25T21:00:30"), &Utc).is_empty());
     }
 

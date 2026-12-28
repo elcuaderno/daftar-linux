@@ -72,9 +72,13 @@ const SERVED: [&str; 43] = [
 
 /// The tools a profile never serves, and why.
 #[cfg(test)]
-pub(super) const LEFT_OUT: [(&str, &str); 2] = [
+pub(super) const LEFT_OUT: [(&str, &str); 6] = [
     ("move_note", "it rewrites the links in notes outside the scope, or would leave them broken with no word of it"),
     ("doctor", "it names the files of the whole repository"),
+    ("late_tasks", "it is for the person's own review of every late task"),
+    ("trackers", "the settings name the logs, which may be outside the scope"),
+    ("log_tracker", "it writes a log of the person's own life"),
+    ("dates_ahead", "it is for the person's documents and birthdays"),
 ];
 
 /// What a request gets while `.daftar.toml` no longer has the profile.

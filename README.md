@@ -122,6 +122,12 @@ daftar-cli areas                  # the vault's [areas] by their order, then No 
 daftar-cli tasks --area hatchup   # one area's tasks (its id or name, `none` for no area), with every other filter; also on search, epics and agenda
 daftar-cli plan                   # today's plan: each task with no time placed in the free time of its area's hours; --day, --area, --length, --json
 daftar-cli plan --write           # writes it, `- [ ] 14:00-14:30 Write the review`; --clear Inbox.md:12 takes a time away
+daftar-cli late                   # the late tasks to decide, the oldest first, as the guided review asks; --area, --json
+daftar-cli track                  # the trackers asked for today and what is logged; --json with the entries of --days
+daftar-cli track weight 80.2      # logs it in the tracker's note, for today or --day yesterday
+daftar-cli ahead                  # the days marked `[expires:: …]` and `[yearly:: …]`: the expired, then the next; --days, --json
+daftar-cli shopping               # what is to buy, from the note `shopping.note` names; --json
+daftar-cli shopping add olive oil # adds an item, with no day
 daftar-cli toggle Inbox 12        # ticks the task on line 12 of Inbox, as a click does
 daftar-cli toggle Inbox 12 --expect 'Water plants'  # only while line 12 is still that task
 daftar-cli repeat 'every jalali month' --from 2026-12-31  # the next days a 🔁 rule gives
@@ -234,7 +240,7 @@ exclude = ["Companies/Acme/Contracts"]
 read_only = true
 ```
 
-For the tools nothing else is in the vault: no search hit, backlink, tag count, task, commit subject or error tells of the other notes, and no write reaches them. `include` is needed, `exclude` wins over it, and a profile that is missing or written wrong stops the server. `move_note` and `doctor` are not served, and `commit` commits the profile's own files with no pull and no push. While the server runs, a change of the profile can only make it narrower. It limits this server, not an agent that can also read files or run commands on the computer. See [the spec](docs/specs/agent-scope.md).
+For the tools nothing else is in the vault: no search hit, backlink, tag count, task, commit subject or error tells of the other notes, and no write reaches them. `include` is needed, `exclude` wins over it, and a profile that is missing or written wrong stops the server. `move_note`, `doctor`, `late_tasks`, `trackers`, `log_tracker` and `dates_ahead` are not served, and `commit` commits the profile's own files with no pull and no push. While the server runs, a change of the profile can only make it narrower. It limits this server, not an agent that can also read files or run commands on the computer. See [the spec](docs/specs/agent-scope.md).
 
 `drill` quizzes you from notes of questions, with spaced repetition, and never writes a note. A card is a heading whose section has text of its own: its answer is that section, with the parts under it (headings named Example, Problem, The Problem, Test Cases, Solution, Two Solutions, Answer, Code and the like) but not the headings under it that are cards themselves, nor Related notes, Sources or References; a heading with only questions under it (`## Part 1: Indexes`) is their context, and a folder note is the folder's index, not a card. The context is the note's title and the headings above. With no note or folder named it drills `Learning/Interview-Preparation`. In a terminal it shows the context and the question, Enter shows the answer, and 1 to 4 rate it (Again, Hard, Good, Easy); a card rated Again comes back at the end of the session, and `q` stops. Ratings are scheduled by SM-2 and saved at once in `$XDG_STATE_HOME/daftar/drill-<hash>.json`, per vault, beside the app's reading places; a card is known by its note and its heading path (`Go.md#Part 1#Q1. …`), so an edited answer keeps its history and a renamed heading starts again. Each session takes the cards due, the longest overdue first, and at most `--new` (10) never seen; `--limit` caps it. With `--list`, or when stdin or stdout is not a terminal, it prints the cards due instead, `path:line`, the day due (or `new`) and the heading. The MCP server's `drill_due`, `drill_card` and `drill_rate` let an agent quiz you in a chat, and the TUI's `D` drills over the note.
 
@@ -243,6 +249,16 @@ For the tools nothing else is in the vault: no search hit, backlink, tag count, 
 `random` prints the path of a note picked at random, from the whole vault, a `--folder` or a `--tag` (and the tags under it), never a hidden one; the app's Open Random Note and the MCP server's `random_note` pick the same way.
 
 `tonight` prints the note to read tonight and the minutes it takes ([the spec](docs/specs/tonights-read.md)). `[tonight]` in the settings names the `folders` its notes come from, what to `exclude`, and `min_words` and `max_words`; every device names the same note for the same night. `--skip 1` passes over it for another one, and a notification rule with `tonight = true` rings with it in `agenda --notify`.
+
+`late` lists the open tasks whose day passed and that wait on nothing ([the spec](docs/specs/guided-review.md)), the ones the guided review of the other apps walks through. The GTK app has no pages for it, nor for the three below.
+
+`track` reads and writes the trackers ([the spec](docs/specs/trackers.md)): a `[trackers.<id>]` section names a note, a heading and how a day's line looks, such as `- {date:YYYY-MM-DD}: {value} kg`, and a value becomes that line, once a day. A notification rule with `tracker = "weight"` rings in `agenda --notify` when a day it is asked for has nothing logged.
+
+`ahead` lists the days marked in the notes ([the spec](docs/specs/dates-ahead.md)), `[expires:: 2030-02-10 Residence card]` and `[yearly:: 1990-05-04 Sara's birthday]`, up to `ahead.months` months on. It never shows the rest of a line, which can hold a document's number. A rule with `ahead = ["60", "14", "1"]` rings so many days before.
+
+The MCP server has `late_tasks`, `trackers`, `log_tracker` and `dates_ahead`, and `vault_brief` names the marked days that expired or come within a month.
+
+`shopping` reads one note as a list for the shop ([the spec](docs/specs/shopping-list.md)); an item added has no day, so it is never late.
 
 `sync` commits with obsidian-git's message (`update notes @ 2026-10-25 09:30:00 on x-wing`, or `-m`), pulls with `--rebase --autostash` and pushes, through the system `git`: your git config, credential helper and SSH agent apply, and it never waits on a password prompt. In a read-only clone (`daftar.readonly` in its git config) `sync` only pulls, with `--ff-only`, and every command that writes a note prints `this vault is read-only (daftar.readonly)` and exits 1, unless it has `--dry-run`; `mcp` serves the reading tools there, and `status` and `doctor` say that the clone is read-only. `doctor` also says, as `info`, when git runs its hooks from a folder the repository tracks (`core.hooksPath`), since whoever can push can then run a program at your next pull; `tracked_hooks_note = false` under `[git]` in `config.toml` silences it when that is your choice, and a vault cannot.
 

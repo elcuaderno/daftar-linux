@@ -125,6 +125,22 @@
     },
     "tonights-read": {
       "title": "Tonight's read: one note to read each night"
+    },
+    "guided-review": {
+      "title": "The guided review: the late tasks one at a time, then the week ahead",
+      "command": "file.review-late"
+    },
+    "trackers": {
+      "title": "Trackers: one tap that writes a line in a note",
+      "command": "go.trackers"
+    },
+    "dates-ahead": {
+      "title": "Dates ahead: what expires, and what comes each year",
+      "command": "go.dates-ahead"
+    },
+    "shopping-list": {
+      "title": "The shopping list: one note as a list for the shop",
+      "command": "go.shopping-list"
     }
   },
   "features": {
@@ -398,6 +414,18 @@
       },
       "tonights-read": {
         "state": "missing"
+      },
+      "guided-review": {
+        "state": "missing"
+      },
+      "trackers": {
+        "state": "missing"
+      },
+      "dates-ahead": {
+        "state": "missing"
+      },
+      "shopping-list": {
+        "state": "missing"
       }
     },
     "cli": {
@@ -653,6 +681,38 @@
         "evidence": [
           "crates/daftar-core/src/tonights_read.rs",
           "crates/daftar-cli/src/main.rs#Tonight"
+        ]
+      },
+      "guided-review": {
+        "state": "unreleased",
+        "note": "`late`, and the MCP `late_tasks`.",
+        "evidence": [
+          "crates/daftar-core/src/guided_review.rs",
+          "crates/daftar-cli/src/life.rs"
+        ]
+      },
+      "trackers": {
+        "state": "unreleased",
+        "note": "`track`, the MCP `trackers` and `log_tracker`, and the rule in `agenda --notify`.",
+        "evidence": [
+          "crates/daftar-core/src/trackers.rs",
+          "crates/daftar-cli/src/life.rs"
+        ]
+      },
+      "dates-ahead": {
+        "state": "unreleased",
+        "note": "`ahead`, the MCP `dates_ahead`, and the rule in `agenda --notify`.",
+        "evidence": [
+          "crates/daftar-core/src/dates_ahead.rs",
+          "crates/daftar-cli/src/life.rs"
+        ]
+      },
+      "shopping-list": {
+        "state": "unreleased",
+        "note": "`shopping`.",
+        "evidence": [
+          "crates/daftar-core/src/shopping_list.rs",
+          "crates/daftar-cli/src/life.rs"
         ]
       }
     }

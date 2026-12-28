@@ -263,7 +263,10 @@ fn every_listed_tool_keeps_to_the_profile() {
     let list = request(&mut server, "tools/list", json!({})).to_string();
     assert!(leaks(&list).is_empty(), "{list}");
     let names = listed(&mut server);
-    assert!(WRITES.iter().filter(|name| **name != "move_note").all(|name| names.contains(&(*name).to_string())), "{names:?}");
+    assert!(
+        WRITES.iter().filter(|name| !LEFT_OUT.iter().any(|(left, _)| left == *name)).all(|name| names.contains(&(*name).to_string())),
+        "{names:?}"
+    );
 
     // What reaches outside, by a path, a link's name, or a path out of the
     // scope and back, is answered as what is nowhere.

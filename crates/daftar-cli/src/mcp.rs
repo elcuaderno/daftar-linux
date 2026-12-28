@@ -516,6 +516,20 @@ impl Server {
                 let (path, at, _) = task_at(root, index, args)?;
                 vec![vault_commands::postpone(root, &path, at, args.optional("by").unwrap_or("day"), Day::today())?]
             }
+            "late_tasks" => crate::life::late(root, index, hidden, config, Day::today(), true),
+            "trackers" => crate::life::trackers(root, config, Day::today(), i64::try_from(args.count("days", 35)).unwrap_or(35), true),
+            "log_tracker" => {
+                let day = crate::day_argument(args.optional("day"))?;
+                vec![crate::life::log(root, config, args.text("id")?, args.optional("value").unwrap_or_default(), day)?]
+            }
+            "dates_ahead" => {
+                let today = Day::today();
+                let until = match args.0.get("days").and_then(Value::as_i64) {
+                    Some(days) => today.adding_days(days),
+                    None => daftar_core::DatesAhead::until(today, daftar_core::DatesAhead::months(config)),
+                };
+                crate::life::ahead(root, index, hidden, today, until, true)
+            }
             "plan_day" => {
                 let length = match args.0.get("length") {
                     None | Some(Value::Null) => None,
@@ -625,6 +639,8 @@ pub(crate) fn vault_brief(
     }
     lines.push(format!("\n{} more open tasks fall in the next {} days.", due.ahead, daftar_core::due_tasks::AHEAD_DAYS));
 
+    lines.extend(crate::life::brief(root, index, hidden, today));
+
     let keys = JobKeys::of(daftar_core::Settings::read(root).file());
     let search = JobSearch::new(index, &keys, |path| !hidden.contains(path));
     let events = search.upcoming(now, Some(now + chrono::Duration::days(7)));
@@ -702,7 +718,7 @@ pub(crate) fn vault_brief(
 }
 
 /// The tools that write to the vault, which `--read-only` leaves out.
-const WRITES: [&str; 15] = [
+const WRITES: [&str; 16] = [
     "capture",
     "append_to_note",
     "create_note",
@@ -716,6 +732,7 @@ const WRITES: [&str; 15] = [
     "commit",
     "move_note",
     "drill_rate",
+    "log_tracker",
     "add_task_id",
     "link_tasks",
 ];
@@ -1313,7 +1330,8 @@ impl Arguments<'_> {
 
 /// The tools, with their JSON schemas.
 /// The reading tools an `area` narrows; the write tools take none, as a task is written where it is.
-const AREA_TOOLS: [&str; 8] = ["tasks", "query_tasks", "ready_tasks", "waiting_tasks", "search", "semantic_search", "epics", "vault_brief"];
+const AREA_TOOLS: [&str; 9] =
+    ["late_tasks", "tasks", "query_tasks", "ready_tasks", "waiting_tasks", "search", "semantic_search", "epics", "vault_brief"];
 
 fn tools(read_only: bool) -> Vec<Value> {
     let string = |description: &str| json!({ "type": "string", "description": description });
@@ -1432,7 +1450,7 @@ fn tools(read_only: bool) -> Vec<Value> {
         tool("task_statuses", "The vault's task statuses: symbol, name, type and the next status.", json!({}), &[], false),
         tool(
             "vault_brief",
-            "Where things stand, in one call, to read first in a session: the overdue tasks, today's and the ones in progress, how many fall in the week ahead, the job search's booked events of the week with their prep notes, the drill cards due, the vault's audit (errors and memory warnings, with the vault's `.daftar.toml` options), and yesterday's commits.",
+            "Where things stand, in one call, to read first in a session: the overdue tasks, today's and the ones in progress, how many fall in the week ahead, the days marked in the notes that expired or come within a month, the job search's booked events of the week with their prep notes, the drill cards due, the vault's audit (errors and memory warnings, with the vault's `.daftar.toml` options), and yesterday's commits.",
             json!({ "audit": boolean("Use the vault's `[audit]` options too, as `just audit` (the quiet processes)") }),
             &[],
             false,
@@ -1620,6 +1638,38 @@ fn tools(read_only: bool) -> Vec<Value> {
     ];
     all.extend([
         tool(
+            "late_tasks",
+            "The late tasks to decide with the person, the oldest first: open, waiting on nothing, their due day (else the scheduled one) before today, the shopping list left out. One JSON array: `path`, `line` (from 1), `text`, `day`, `days_late`, `repeats`. Ask the person about each (do it today, another day, someday with no day, or cancel with a reason); never decide for them.",
+            json!({}),
+            &[],
+            false,
+        ),
+        tool(
+            "trackers",
+            "The trackers of the settings (`[trackers.<id>]`: a weight, exercise, a daily practice), each a log kept in a note. One JSON array: `id`, `name`, `kind` (check, number or text), `unit`, whether it is `asked` for today, today's `value` (null for none) and its `entries`.",
+            json!({ "days": integer("How many days of entries, 35 at first") }),
+            &[],
+            false,
+        ),
+        tool(
+            "log_tracker",
+            "Logs what the person did for a tracker: writes the day's line in its note, or puts a new value in the line that is there. Only what the person said, never a guess.",
+            json!({
+                "id": string("The tracker's id, as `trackers` lists it"),
+                "value": string("The number or the text; none for a check"),
+                "day": string("YYYY-MM-DD, `today` or `yesterday`; today at first"),
+            }),
+            &["id"],
+            true,
+        ),
+        tool(
+            "dates_ahead",
+            "The days marked in the notes: what expires (`[expires:: 2030-02-10 Passport]`) and what comes each year (`[yearly:: 1990-05-04 Sara's birthday]`), the expired first, then the soonest. One JSON array: `path`, `line` (from 1), `day`, `days` (from today, negative when expired), `kind`, `label`, `years`.",
+            json!({ "days": integer("Up to this many days ahead; the settings' `ahead.months` (12) at first") }),
+            &[],
+            false,
+        ),
+        tool(
             "get_task",
             "The task with an ID (🆔): its note and line, the line as written, its text, status (symbol, name, type, category), dates, reason, who it waits for and its epic, each task it depends on (⛔) with its text and status, and the open tasks it blocks.",
             json!({ "id": string("The task's ID") }),
@@ -1755,6 +1805,8 @@ impl Traits {
             "set_property" | "replace_section" => (true, true),
             "replace_in_note" | "edit_task" => (true, false),
             "set_task_status" | "add_task_id" | "link_tasks" | "plan_day" => (false, true),
+            // A day logged again takes the new value.
+            "log_tracker" => (true, true),
             _ => (false, false),
         };
         let title = match name {
@@ -1791,6 +1843,10 @@ impl Traits {
             "job_pipeline" => "Job Pipeline",
             "postpone_task" => "Postpone Task",
             "plan_day" => "Plan Day",
+            "late_tasks" => "Late Tasks",
+            "trackers" => "Trackers",
+            "log_tracker" => "Log Tracker",
+            "dates_ahead" => "Dates Ahead",
             "get_task" => "Get Task",
             "ready_tasks" => "Ready Tasks",
             "waiting_tasks" => "Waiting Tasks",

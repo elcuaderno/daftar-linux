@@ -33,6 +33,7 @@ mod ics;
 mod images;
 mod inbox;
 mod jobs;
+mod life;
 mod lint;
 mod lsp;
 mod mcp;
@@ -222,6 +223,50 @@ enum Command {
     Areas {
         /// One JSON array of `{"id", "name", "tasks", "folders", "jobs",
         /// "open", "do_today", "notes"}`.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The late tasks to decide, the oldest first: open, waiting on nothing,
+    /// their day passed. The app's guided review walks through the same ones.
+    Late {
+        /// Only the tasks of this area: its id or name, or `none`.
+        #[arg(long)]
+        area: Option<String>,
+        /// One JSON array of `{"path", "line", "text", "day", "days_late", "repeats"}`.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The trackers (`[trackers.<id>]` of the settings) asked for today and
+    /// what is logged; with an id, logs a value: `daftar-cli track weight 80.2`.
+    Track {
+        id: Option<String>,
+        /// The value; none for a check.
+        value: Vec<String>,
+        /// The day to log: YYYY-MM-DD, today, tomorrow or yesterday.
+        #[arg(long, requires = "id")]
+        day: Option<String>,
+        /// How many days of entries `--json` gives.
+        #[arg(long, default_value_t = life::TRACK_DAYS)]
+        days: i64,
+        /// One JSON array of every tracker, with its entries.
+        #[arg(long, conflicts_with = "id")]
+        json: bool,
+    },
+    /// The days marked in the notes, `[expires:: 2030-02-10 Passport]` and
+    /// `[yearly:: 1990-05-04 Sara's birthday]`: the expired, then the next ones.
+    Ahead {
+        /// Up to this many days ahead, in place of `ahead.months`.
+        #[arg(long)]
+        days: Option<i64>,
+        /// One JSON array of `{"path", "line", "day", "days", "kind", "label", "years"}`.
+        #[arg(long)]
+        json: bool,
+    },
+    /// What is to buy, from the note `shopping.note` names; `add` adds an item.
+    Shopping {
+        #[command(subcommand)]
+        action: Option<ShoppingAction>,
+        /// One JSON array of `{"line", "text", "section"}`.
         #[arg(long)]
         json: bool,
     },
@@ -1150,6 +1195,15 @@ enum HookAction {
     Refresh,
 }
 
+#[derive(Subcommand)]
+enum ShoppingAction {
+    /// Adds an item, with no day.
+    Add {
+        #[arg(required = true)]
+        text: Vec<String>,
+    },
+}
+
 /// The exit status of a command that searches by meaning when the model
 /// is not downloaded, so that a program running it can offer the download.
 const NO_MODEL: u8 = 3;
@@ -1255,6 +1309,7 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Tasks { area, action: None, .. }
         | Command::Search { area, .. }
         | Command::Epics { area, .. }
+        | Command::Late { area, .. }
         | Command::Agenda { area, .. } => area.clone(),
         _ => None,
     };
@@ -1397,6 +1452,35 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Areas { json } => {
             let index = Vault::index(&root, None);
             for line in areas::lines(&root, &index, &hidden, Day::today(), json)? {
+                out!("{line}");
+            }
+        }
+        Command::Late { json, .. } => {
+            for line in life::late(&root, &Vault::index(&root, None), &hidden, &config(&root), Day::today(), json) {
+                out!("{line}");
+            }
+        }
+        Command::Track { id: Some(id), value, day, .. } => {
+            out!("{}", life::log(&root, &config(&root), &id, &value.join(" "), day_argument(day.as_deref())?)?);
+        }
+        Command::Track { days, json, .. } => {
+            for line in life::trackers(&root, &config(&root), Day::today(), days, json) {
+                out!("{line}");
+            }
+        }
+        Command::Ahead { days, json } => {
+            let today = Day::today();
+            let months = daftar_core::DatesAhead::months(&config(&root));
+            let until = days.map_or_else(|| daftar_core::DatesAhead::until(today, months), |days| today.adding_days(days));
+            for line in life::ahead(&root, &Vault::index(&root, None), &hidden, today, until, json) {
+                out!("{line}");
+            }
+        }
+        Command::Shopping { action: Some(ShoppingAction::Add { text }), .. } => {
+            out!("{}", life::add_shopping(&root, &config(&root), &text.join(" "), Day::today())?);
+        }
+        Command::Shopping { json, .. } => {
+            for line in life::shopping(&root, &config(&root), json)? {
                 out!("{line}");
             }
         }
@@ -2046,7 +2130,11 @@ fn run(cli: Cli) -> Result<(), String> {
             let settings = config(&root);
             let search = daftar_core::JobSearch::new(&index, &daftar_core::JobKeys::of(&settings), |path| !hidden.contains(path));
             let tonight = || tonights_note(&root, &index, &settings, 0);
-            let rules = alerts::Rules { all: &daftar_core::NotificationRule::all(&settings), tonight: &tonight };
+            let trackers = daftar_core::Tracker::all(&settings);
+            let tracker = |id: &str| trackers.iter().find(|tracker| tracker.id == id).cloned();
+            let dates = || life::dates(&root, &index, &hidden);
+            let rules =
+                alerts::Rules { all: &daftar_core::NotificationRule::all(&settings), tonight: &tonight, tracker: &tracker, dates: &dates };
             alerts::run(&root, &search, &work::items(&root, &index, &hidden), &rules, lead, &chrono::Local, chrono::Utc::now())?;
         }
         Command::Agenda { day, json, waybar, area, .. } => {
