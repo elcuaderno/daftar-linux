@@ -89,8 +89,8 @@ impl DatesAhead {
         let title = Vault::title(path);
         let mut found = Vec::new();
         for kind in [DateKind::Expires, DateKind::Yearly] {
-            let days = front.values(kind.name()).into_iter().filter_map(|value| Day::parse(value.trim()));
-            found.extend(days.map(|day| DateField { path: path.into(), line: 0, day, kind, label: title.clone() }));
+            let day = front.values(kind.name()).first().and_then(|value| Day::parse(value.trim()));
+            found.extend(day.map(|day| DateField { path: path.into(), line: 0, day, kind, label: title.clone() }));
         }
         if !text.contains("::") {
             return found;
@@ -107,16 +107,28 @@ impl DatesAhead {
             if !line.contains("::") {
                 continue;
             }
-            for (key, _, value) in InlineFields::find_in(&INLINE_CODE.replace_all(&line, ""), &KEYS, true) {
+            // A code span is one mark while the fields are read, so a field in
+            // it is none, and a label keeps the code it holds.
+            let mut spans: Vec<String> = Vec::new();
+            let marked = INLINE_CODE.replace_all(&line, |span: &regex::Captures| {
+                spans.push(span[0].to_string());
+                mark(spans.len() - 1)
+            });
+            for (key, _, value) in InlineFields::find_in(&marked, &KEYS, true) {
                 let (day, label) = value.split_once(char::is_whitespace).unwrap_or((&value, ""));
                 let Some(day) = Day::parse(day) else { continue };
                 let kind = if key == KEYS[0] { DateKind::Expires } else { DateKind::Yearly };
                 let label = match label.trim() {
-                    "" => match headings.iter().rev().find(|heading| heading.line < at).map(|heading| heading.text.trim()) {
-                        Some(heading) if !heading.is_empty() && heading != title => format!("{heading} · {title}"),
+                    "" => match headings
+                        .iter()
+                        .rev()
+                        .find(|heading| heading.line < at)
+                        .map(|heading| InlineFields::without(&heading.text, &KEYS))
+                    {
+                        Some(heading) if !heading.trim().is_empty() && heading.trim() != title => format!("{} · {title}", heading.trim()),
                         _ => title.clone(),
                     },
-                    label => label.to_string(),
+                    label => spans.iter().enumerate().fold(label.to_string(), |label, (at, span)| label.replace(&mark(at), span)),
                 };
                 found.push(DateField { path: path.into(), line: at, day, kind, label });
             }
@@ -163,6 +175,12 @@ impl DatesAhead {
     }
 }
 
+/// What stands for the code span number [at] of a line: a character of
+/// Unicode's private area, which no one writes.
+fn mark(at: usize) -> String {
+    u32::try_from(at).ok().and_then(|at| char::from_u32(0xF0000 + at)).unwrap_or('\u{FFFFD}').to_string()
+}
+
 /// The first time on or after [today] that the month and day of [day] come,
 /// never before its own year; 29 February is the 28th in a year without one.
 fn next_time(day: Day, today: Day) -> Day {
@@ -201,6 +219,7 @@ mod tests {
             [("2030-02-10".into(), "Residence card".into())]
         );
         assert_eq!(marked("| a [expires:: 2030-02-10 A] | [yearly:: 1990-05-04 B] |").len(), 2);
+        assert_eq!(marked("`x` [expires:: 2030-02-10 Key of `web-1`]"), [("2030-02-10".into(), "Key of `web-1`".into())]);
         assert_eq!(marked("Lease [Expires ::2030-02-10]"), [("2030-02-10".into(), "Papers".into())]);
     }
 
@@ -247,6 +266,7 @@ mod tests {
     fn a_property_is_read() {
         let found = DatesAhead::in_note("House/Lease.md", "---\nexpires: 2027-02-01\n---\n");
         assert_eq!((found[0].day.to_string().as_str(), found[0].label.as_str()), ("2027-02-01", "Lease"));
+        assert_eq!(DatesAhead::in_note("House/Lease.md", "---\nexpires: [2027-02-01, 2028-02-01]\n---\n").len(), 1);
     }
 
     #[test]

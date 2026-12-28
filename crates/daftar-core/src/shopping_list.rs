@@ -4,11 +4,25 @@
 
 use std::collections::HashMap;
 
+use crate::note_lines;
 use crate::task_status::{TaskStatuses, TaskType};
-use crate::{ConfigFile, Day, NoteParser, ParsedTask, TaskFields, TaskLine};
+use crate::{ConfigFile, Day, FrontMatter, NoteParser, ParsedTask, TaskFields, TaskLine};
 
 /// How many of the things bought before are offered.
 const BEFORE: usize = 20;
+
+/// What adding an item did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Added {
+    /// The note's new text.
+    Written(String),
+    /// It is to buy already.
+    There,
+    /// It would be code: a code block above it is not closed.
+    InCode,
+    /// Nothing was typed.
+    Empty,
+}
 
 pub struct ShoppingList;
 
@@ -46,34 +60,40 @@ impl ShoppingList {
         bought.into_iter().take(BEFORE).map(|(_, _, text)| text).collect()
     }
 
-    /// [text] with [item] to buy, after the last task of the first heading
-    /// that has tasks; `None` when it is to buy already, or is blank.
-    pub fn added(text: &str, item: &str, today: Day, statuses: &TaskStatuses) -> Option<String> {
+    /// [text] with [item] to buy, after the last task, with its indented
+    /// lines, of the first heading that has tasks.
+    pub fn added(text: &str, item: &str, today: Day, statuses: &TaskStatuses) -> Added {
         let item = item.split_whitespace().collect::<Vec<_>>().join(" ");
         let key = folded(&item);
-        if key.is_empty() || Self::to_buy(text, statuses).iter().any(|task| folded(&task.text) == key) {
-            return None;
+        let fields = TaskFields { text: item, created: Some(today.to_string()), ..TaskFields::default() };
+        let Some(line) = TaskLine::written(&fields).filter(|_| !key.is_empty()) else { return Added::Empty };
+        if Self::to_buy(text, statuses).iter().any(|task| folded(&task.text) == key) {
+            return Added::There;
         }
-        let line = TaskLine::written(&TaskFields { text: item, created: Some(today.to_string()), ..TaskFields::default() })?;
         let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
-        let tasks = NoteParser::parse(text).tasks;
-        let last = tasks.first().and_then(|first| tasks.iter().rev().find(|task| task.section == first.section)).map(|task| task.line);
-        let Some(last) = last else {
-            let kept = text.trim_end();
-            return Some(if kept.is_empty() { format!("{line}{end}") } else { format!("{kept}{end}{end}{line}{end}") });
-        };
-        let mut out = String::new();
-        for (at, raw) in text.split_inclusive('\n').enumerate() {
-            out.push_str(raw);
-            if at == last {
-                if !raw.ends_with('\n') {
+        let note = NoteParser::parse(text);
+        let said = if let Some(first) = note.tasks.first() {
+            let lines: Vec<&str> = text.split('\n').collect();
+            let to = note.headings.iter().map(|heading| heading.line).find(|at| *at > first.line).unwrap_or(lines.len());
+            let last = note.tasks.iter().rev().map(|task| task.line).find(|at| *at < to).unwrap_or(first.line);
+            let front = FrontMatter::parse(&crate::text::lines(text)).line_count;
+            let last = note_lines::end_of_item(&lines, last, to, &note_lines::fenced(&lines, front));
+            let mut out = String::new();
+            for (at, raw) in text.split_inclusive('\n').enumerate() {
+                out.push_str(raw);
+                if at == last {
+                    out.push_str(if raw.ends_with('\n') { "" } else { end });
+                    out.push_str(&line);
                     out.push_str(end);
                 }
-                out.push_str(&line);
-                out.push_str(end);
             }
-        }
-        Some(out)
+            out
+        } else {
+            let kept = text.trim_end();
+            if kept.is_empty() { format!("{line}{end}") } else { format!("{kept}{end}{end}{line}{end}") }
+        };
+        // In a code block that is not closed it would be no task.
+        if NoteParser::parse(&said).tasks.len() > note.tasks.len() { Added::Written(said) } else { Added::InCode }
     }
 }
 
@@ -93,7 +113,7 @@ mod tests {
         TaskStatuses::from_json("{}")
     }
 
-    fn add(note: &str, item: &str) -> Option<String> {
+    fn add(note: &str, item: &str) -> Added {
         ShoppingList::added(note, item, Day::parse("2026-12-27").unwrap(), &statuses())
     }
 
@@ -112,20 +132,30 @@ mod tests {
 
     #[test]
     fn an_item_has_no_day() {
-        let said = add(NOTE, "Eggs").unwrap();
-        assert_eq!(said, NOTE.replace("2026-12-12\n", "2026-12-12\n- [ ] Eggs ➕ 2026-12-27\n"));
+        assert_eq!(add(NOTE, "Eggs"), Added::Written(NOTE.replace("2026-12-12\n", "2026-12-12\n- [ ] Eggs ➕ 2026-12-27\n")));
     }
 
     #[test]
     fn an_item_is_added_once() {
-        assert_eq!(add(NOTE, " bread "), None);
-        assert_eq!(add("- [ ] کره\n", "كره"), None);
-        assert_eq!(add(NOTE, "  "), None);
+        assert_eq!(add(NOTE, " bread "), Added::There);
+        assert_eq!(add("- [ ] کره\n", "كره"), Added::There);
+        assert_eq!(add(NOTE, "  "), Added::Empty);
     }
 
     #[test]
     fn a_new_note() {
-        assert_eq!(add("", "Eggs").as_deref(), Some("- [ ] Eggs ➕ 2026-12-27\n"));
-        assert_eq!(add("# Shop\n", "Eggs").as_deref(), Some("# Shop\n\n- [ ] Eggs ➕ 2026-12-27\n"));
+        assert_eq!(add("", "Eggs"), Added::Written("- [ ] Eggs ➕ 2026-12-27\n".into()));
+        assert_eq!(add("# Shop\n", "Eggs"), Added::Written("# Shop\n\n- [ ] Eggs ➕ 2026-12-27\n".into()));
+    }
+
+    #[test]
+    fn an_item_keeps_its_lines() {
+        let note = "## A\n\n- [ ] Bread\n    - brown\n\n## A\n\n- [ ] Lamp\n";
+        assert_eq!(add(note, "Eggs"), Added::Written(note.replace("brown\n", "brown\n- [ ] Eggs ➕ 2026-12-27\n")));
+    }
+
+    #[test]
+    fn an_open_code_block_is_refused() {
+        assert_eq!(add("```text\nx\n", "Eggs"), Added::InCode);
     }
 }

@@ -15,7 +15,7 @@ A shopping list is tasks with none of what a task has: no day, no priority, no p
 ## 2. Writing
 
 - **A tick** is the tick of any task. The item stays where it is, struck through, until the page is closed, so a wrong tap is seen and taken back.
-- **Add** writes `- [ ] <text> ➕ <today>` after the last task of the first heading that has tasks, or at the note's end after one blank line when it has none. It has no ⏳, whatever `tasks.default_scheduled` says. A text that is to buy already adds nothing, and says so.
+- **Add** writes `- [ ] <text> ➕ <today>` after the last task, with its indented lines, of the first heading that has tasks, or at the note's end after one blank line when it has none. It has no ⏳, whatever `tasks.default_scheduled` says. A text that is to buy already adds nothing, and says so. In a note with a code block that is not closed the item would be code, so it is refused: `A code block in Tasks/Shopping.md is not closed`.
 - Tapping one of Bought before adds it.
 - The note is made when it is not there.
 
@@ -34,3 +34,5 @@ The note is `## Food\n\n- [ ] Bread ➕ 2026-12-20\n- [x] Milk ✅ 2026-12-01\n-
 3. `anItemHasNoDay`: adding `Eggs` puts `- [ ] Eggs ➕ 2026-12-27` after the Rice line, with `tasks.default_scheduled = 3` too.
 4. `anItemIsAddedOnce`: adding ` bread ` changes nothing and says it is there; `كره` is there when `کره` is.
 5. `aNewNote`: adding to a note that is not there makes `- [ ] Eggs ➕ 2026-12-27\n`.
+6. `anItemKeepsItsLines`: in `## A\n\n- [ ] Bread\n    - brown\n\n## A\n\n- [ ] Lamp\n`, `Eggs` goes after `    - brown`.
+7. `anOpenCodeBlockIsRefused`: adding to `` ```text\nx\n `` is refused.

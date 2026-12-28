@@ -6,6 +6,7 @@ use std::fmt;
 
 use chrono::{Datelike, Weekday};
 
+use crate::note_lines;
 use crate::notification_rules::{is_id, is_note_path, one_line, weekday};
 use crate::periodic_notes::Clock;
 use crate::{ConfigFile, Day, FrontMatter, MomentFormat, NoteParser, Value};
@@ -55,6 +56,8 @@ pub enum TrackerFailure {
     NoNote(String),
     NoHeading(String, String),
     NoTable(String),
+    /// The line would be code, which nothing reads.
+    InCode(String),
 }
 
 impl fmt::Display for TrackerFailure {
@@ -65,6 +68,7 @@ impl fmt::Display for TrackerFailure {
             TrackerFailure::NoNote(note) => write!(f, "No note {note}"),
             TrackerFailure::NoHeading(heading, note) => write!(f, "No heading {heading} in {note}"),
             TrackerFailure::NoTable(place) => write!(f, "No table under {place}"),
+            TrackerFailure::InCode(note) => write!(f, "A code block in {note} is not closed"),
         }
     }
 }
@@ -207,16 +211,14 @@ impl Tracker {
                 return Ok(text.to_string());
             }
             let new = format!("{}{value}{}", &old[..found.at.start], &old[found.at.end..]);
-            let mut lines = lines;
-            lines[found.line] = &new;
-            return Ok(lines.join("\n"));
+            return Ok(with_line(lines, found.line, &new));
         }
-        let shape = shape(&self.line).ok_or(TrackerFailure::NotAValue)?;
-        let date = written(shape.format, day);
-        let line = match shape.after {
-            Some(after) => format!("{}{date}{}{value}{after}", shape.before, shape.between),
-            None => format!("{}{date}{}", shape.before, shape.between),
-        };
+        let empty = self.of_day(&lines, &section, day).next();
+        if let Some((line, at)) = empty {
+            let new = self.filled(lines[line], at, day, &value);
+            return Ok(with_line(lines, line, &new));
+        }
+        let line = self.written(day, &value);
         let crlf = text.contains("\r\n");
         let end = if crlf { "\r" } else { "" };
         let mut out: Vec<String> = lines.iter().map(ToString::to_string).collect();
@@ -224,7 +226,8 @@ impl Tracker {
             let place = || self.heading.clone().unwrap_or_else(|| crate::Vault::title(&self.note));
             Some(section.iter().copied().rfind(|at| lines[*at].trim().starts_with('|')).ok_or_else(|| TrackerFailure::NoTable(place()))?)
         } else {
-            last_item(&lines, &section)
+            let fenced = note_lines::fenced(&lines, FrontMatter::parse(&crate::text::lines(text)).line_count);
+            section.iter().copied().rfind(|at| is_item(lines[*at])).map(|at| note_lines::end_of_item(&lines, at, to, &fenced))
         };
         if let Some(last) = last {
             // The last line of a file with no newline at its end gets one.
@@ -234,7 +237,7 @@ impl Tracker {
             } else {
                 out.insert(last + 1, line + end);
             }
-            return Ok(out.join("\n"));
+            return self.read_back(out.join("\n"), day);
         }
         // No list yet: at the section's end, after one blank line.
         let from = (from..to).rev().find(|at| !lines[*at].trim().is_empty()).map_or(from, |at| at + 1);
@@ -257,7 +260,40 @@ impl Tracker {
         if !said.ends_with('\n') {
             said.push('\n');
         }
-        Ok(said)
+        self.read_back(said, day)
+    }
+
+    /// [said], the note with a line added for [day]: refused when the day is
+    /// not read back from it, as it would be written again at each log.
+    fn read_back(&self, said: String, day: Day) -> Result<String, TrackerFailure> {
+        if self.value(&said, day).is_some() { Ok(said) } else { Err(TrackerFailure::InCode(self.note.clone())) }
+    }
+
+    /// The template with [day] and [value] in it.
+    fn written(&self, day: Day, value: &str) -> String {
+        let Some(shape) = shape(&self.line) else { return String::new() };
+        let date = written(shape.format, day);
+        match shape.after {
+            Some(after) => format!("{}{date}{}{value}{after}", shape.before, shape.between),
+            None => format!("{}{date}{}", shape.before, shape.between),
+        }
+    }
+
+    /// [raw], a line of [day] that has no value, with [value]: in the empty
+    /// cell at [at] of a row, and any other line as the template writes it.
+    fn filled(&self, raw: &str, at: std::ops::Range<usize>, day: Day, value: &str) -> String {
+        let text = raw.trim_end();
+        let end = &raw[text.len()..];
+        if !self.is_row() {
+            return format!("{}{}{end}", &raw[..raw.len() - raw.trim_start().len()], self.written(day, value));
+        }
+        if at.start < text.len() {
+            return format!("{} {value} {}", raw[..at.start].trim_end(), &raw[at.start..]);
+        }
+        // A row cut short of the value's cell gets the cells up to it.
+        let place = cells(&self.line).iter().position(|cell| &self.line[cell.clone()] == VALUE).unwrap_or(0);
+        let missing = "  |".repeat(place.saturating_sub(cells(text).len()));
+        format!("{text}{}{missing} {value} |{end}", if text.ends_with('|') { "" } else { " |" })
     }
 
     fn is_row(&self) -> bool {
@@ -281,34 +317,38 @@ impl Tracker {
     fn section(&self, text: &str, lines: &[&str]) -> Result<Vec<usize>, TrackerFailure> {
         let (from, to) = self.bounds(text, lines)?;
         let front = FrontMatter::parse(&crate::text::lines(text)).line_count;
-        let mut fence: Option<String> = None;
-        let mut kept = Vec::new();
-        for (at, line) in lines.iter().enumerate().take(to).skip(front) {
-            let inside = fence.is_some();
-            crate::note_parser::fenced(line, &mut fence);
-            if at >= from && !inside && fence.is_none() {
-                kept.push(at);
-            }
-        }
-        Ok(kept)
+        let fenced = note_lines::fenced(lines, front);
+        Ok((from.max(front)..to).filter(|at| !fenced.contains(at)).collect())
     }
 
     /// The last line of [section] that is [day]'s and has an entry.
     fn find(&self, lines: &[&str], section: &[usize], day: Day) -> Option<Found> {
-        let shape = shape(&self.line)?;
-        let date = written(shape.format, day);
-        section.iter().rev().find_map(|&line| {
-            let raw = lines[line];
-            let at = if self.is_row() { self.in_row(raw, &date) } else { self.in_line(raw, &shape, &date) }?;
+        self.of_day(lines, section, day).find_map(|(line, at)| {
             let at = match self.kind {
                 TrackerKind::Number => {
-                    let number = number_in(&raw[at.clone()])?;
+                    let number = number_in(&lines[line][at.clone()])?;
                     at.start + number.start..at.start + number.end
                 }
                 TrackerKind::Text if at.is_empty() => return None,
                 TrackerKind::Text | TrackerKind::Check => at,
             };
             Some(Found { line, at })
+        })
+    }
+
+    /// The lines of [section] that are [day]'s, the last first, and where
+    /// the value is in each: an empty place when it has none.
+    fn of_day<'a>(
+        &'a self,
+        lines: &'a [&str],
+        section: &'a [usize],
+        day: Day,
+    ) -> impl Iterator<Item = (usize, std::ops::Range<usize>)> + 'a {
+        let shape = shape(&self.line).map(|shape| (written(shape.format, day), shape));
+        section.iter().rev().filter_map(move |&line| {
+            let (date, shape) = shape.as_ref()?;
+            let raw = lines[line];
+            Some((line, if self.is_row() { self.in_row(raw, date) } else { self.in_line(raw, shape, date) }?))
         })
     }
 
@@ -320,8 +360,8 @@ impl Tracker {
             return None;
         }
         match template.iter().position(|cell| &self.line[cell.clone()] == VALUE) {
-            Some(value) => row.get(value).cloned(),
-            None => Some(raw.len()..raw.len()),
+            Some(value) if value < row.len() => row.get(value).cloned(),
+            _ => Some(raw.trim_end().len()..raw.trim_end().len()),
         }
     }
 
@@ -416,24 +456,17 @@ fn ascii(c: char) -> char {
     }
 }
 
-/// The last line of the last item of [section]'s last list, with the lines
-/// indented under it.
-fn last_item(lines: &[&str], section: &[usize]) -> Option<usize> {
-    let is_item = |line: &str| {
-        let line = line.trim_start();
-        let mark = line.trim_start_matches(|c: char| c.is_ascii_digit());
-        ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark))
-            || (mark.len() < line.len() && (mark.starts_with(". ") || mark.starts_with(") ")))
-    };
-    let at = section.iter().rposition(|at| is_item(lines[*at]))?;
-    let mut last = section[at];
-    for &next in &section[at + 1..] {
-        if lines[next].trim().is_empty() || !lines[next].starts_with([' ', '\t']) {
-            break;
-        }
-        last = next;
-    }
-    Some(last)
+fn is_item(line: &str) -> bool {
+    let line = line.trim_start();
+    let mark = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark))
+        || (mark.len() < line.len() && (mark.starts_with(". ") || mark.starts_with(") ")))
+}
+
+/// [lines] as one text, with [new] in the place of the line [at].
+fn with_line<'a>(mut lines: Vec<&'a str>, at: usize, new: &'a str) -> String {
+    lines[at] = new;
+    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -524,13 +557,13 @@ line = "- {date:YYYY-MM-DD}"
     #[test]
     fn a_line_goes_after_the_last_item() {
         let weight = tracker("weight");
-        let said = weight.logged(WEIGHT, day("2026-12-30"), "92.8").unwrap();
-        assert_eq!(said, format!("{WEIGHT}- 30 Dec 2026: 92.8 Kg\n"));
+        let said = weight.logged(WEIGHT, day("2026-12-30"), "78.8").unwrap();
+        assert_eq!(said, format!("{WEIGHT}- 30 Dec 2026: 78.8 Kg\n"));
         let windows = WEIGHT.replace('\n', "\r\n");
-        assert_eq!(weight.logged(&windows, day("2026-12-30"), "92.8").unwrap(), format!("{windows}- 30 Dec 2026: 92.8 Kg\r\n"));
+        assert_eq!(weight.logged(&windows, day("2026-12-30"), "78.8").unwrap(), format!("{windows}- 30 Dec 2026: 78.8 Kg\r\n"));
         let above = format!("{WEIGHT}\n## After\n\n- x\n");
-        let said = weight.logged(&above, day("2026-12-30"), "92.8").unwrap();
-        assert_eq!(said, format!("{WEIGHT}- 30 Dec 2026: 92.8 Kg\n\n## After\n\n- x\n"));
+        let said = weight.logged(&above, day("2026-12-30"), "78.8").unwrap();
+        assert_eq!(said, format!("{WEIGHT}- 30 Dec 2026: 78.8 Kg\n\n## After\n\n- x\n"));
     }
 
     #[test]
@@ -541,8 +574,8 @@ line = "- {date:YYYY-MM-DD}"
 
     #[test]
     fn a_day_is_written_once() {
-        let said = tracker("weight").logged(WEIGHT, day("2026-10-21"), "93").unwrap();
-        assert_eq!(said, WEIGHT.replace("80.50 Kg (start)", "93 Kg (start)"));
+        let said = tracker("weight").logged(WEIGHT, day("2026-10-21"), "79").unwrap();
+        assert_eq!(said, WEIGHT.replace("80.50 Kg (start)", "79 Kg (start)"));
         let said = tracker("exercise").logged(EXERCISE, day("2026-12-26"), "B").unwrap();
         assert_eq!(said, EXERCISE.replace("A 30/30", "B"));
         assert_eq!(tracker("weight").logged(WEIGHT, day("2026-10-21"), "80.50").unwrap(), WEIGHT);
@@ -551,10 +584,10 @@ line = "- {date:YYYY-MM-DD}"
     #[test]
     fn digits_of_any_keyboard() {
         let weight = tracker("weight");
-        for typed in ["۹۲٫۸", "92,8", " 92.8 "] {
-            assert_eq!(weight.cleaned(typed).as_deref(), Ok("92.8"));
+        for typed in ["۷۸٫۸", "78,8", " 78.8 "] {
+            assert_eq!(weight.cleaned(typed).as_deref(), Ok("78.8"));
         }
-        for typed in ["about 92", "", "-3", "92.8.1"] {
+        for typed in ["about 78", "", "-3", "78.8.1"] {
             assert!(weight.cleaned(typed).is_err(), "{typed}");
         }
         assert!(tracker("exercise").cleaned("A | B").is_err());
@@ -585,8 +618,8 @@ line = "- {date:YYYY-MM-DD}"
         assert!(tracker("weight").asks_on(day("2026-12-30")));
         assert!(!tracker("weight").asks_on(day("2026-12-27")));
         assert!(tracker("prayer").asks_on(day("2026-12-27")));
-        let sunday = tracker("weight").logged(WEIGHT, day("2026-12-27"), "92").unwrap();
-        assert_eq!(tracker("weight").value(&sunday, day("2026-12-27")).as_deref(), Some("92"));
+        let sunday = tracker("weight").logged(WEIGHT, day("2026-12-27"), "78").unwrap();
+        assert_eq!(tracker("weight").value(&sunday, day("2026-12-27")).as_deref(), Some("78"));
     }
 
     #[test]
@@ -605,5 +638,30 @@ line = "- {date:YYYY-MM-DD}"
         let said = tracker("prayer").logged(note, day("2026-12-27"), "").unwrap();
         assert!(said.starts_with("---\nday: 1\n---\n"), "{said}");
         assert_eq!(tracker("prayer").value(&said, day("2026-12-27")).as_deref(), Some(""), "{said}");
+    }
+
+    #[test]
+    fn an_open_code_block_is_refused() {
+        let refused = tracker("prayer").logged("# Log\n\n```text\nx\n", day("2026-12-27"), "");
+        assert_eq!(refused.unwrap_err().to_string(), "A code block in Religious/Prayer Log.md is not closed");
+    }
+
+    #[test]
+    fn a_day_with_no_value_gets_it() {
+        let weight = tracker("weight");
+        let said = weight.logged("## Alex\n\n- 30 Dec 2026: none Kg\n- 31 Dec 2026: 80 Kg\n", day("2026-12-30"), "79").unwrap();
+        assert_eq!(said, "## Alex\n\n- 30 Dec 2026: 79 Kg\n- 31 Dec 2026: 80 Kg\n");
+        let table = "## Log\n\n| Date | Session | Alex |\n| --- | --- | --- |\n";
+        for (row, new) in [("| 2026-12-27 |  | yes |", "| 2026-12-27 | B | yes |"), ("| 2026-12-27 |", "| 2026-12-27 | B |")] {
+            let said = tracker("exercise").logged(&format!("{table}{row}\n"), day("2026-12-27"), "B").unwrap();
+            assert_eq!(said, format!("{table}{new}\n"));
+        }
+    }
+
+    #[test]
+    fn a_line_goes_after_the_whole_item() {
+        let note = "- 2026-12-26\n    a note\n\n    ```text\n    x\n    ```\n\nThe end.\n";
+        let said = tracker("prayer").logged(note, day("2026-12-27"), "").unwrap();
+        assert_eq!(said, note.replace("    ```\n\nThe", "    ```\n- 2026-12-27\n\nThe"));
     }
 }

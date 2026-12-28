@@ -67,6 +67,8 @@ The lines of the section are those from its heading to the next heading of the s
 - The value is trimmed. For a number, Persian and Arabic digits become `0`–`9`, and `,` and `٫` become `.`; what is not one number of 0 or more is refused. For a text, one that is empty, has a newline, or has a `|` in a row is refused.
 - **A day with no line** gets the template, filled in, after the last item of the section's last list (its indented lines included), or for a row after the last row of the section's last table. A row with no table in the section is refused: `No table under Log`. A line with no list in the section goes at the section's end, after one blank line. The note's line ending is kept.
 - **A day with a line** has its value replaced and nothing else: the number alone for a `number`, the cell's text for a row, the value for a line. The same value changes nothing. A `check` already there changes nothing.
+- **A day whose line has no value** gets it there: in the empty cell of a row (a row cut short gets the cells up to it), and any other line as the template writes it.
+- A line that would not be read back is refused, `A code block in Religious/Prayer Log.md is not closed`: in a code block with no end nothing reads it, and each log would add it again.
 - A row is written as the template fills it, not padded; the vault's formatter pads it.
 - A note, or a heading, that is not there is refused, naming it: `No note Diet/Weight.md`, `No heading Alex in Diet/Weight.md`. The app does not make a log the person did not ask for.
 - The write is the app's guarded one, made from the note's text as it is at the write. Undo takes the line out, or puts the old value back, while the line is still as written.
@@ -91,12 +93,14 @@ The weight note is `## Sara\n\n- 4 Jun 2025: 60.00 Kg\n\n## Alex\n\n- 21 Oct 202
 2. `aLineIsReadBack`: weight on 2026-10-21 is 80.50 and on 2026-10-22 is 79.40; on 2025-06-04 none, as that is under another heading.
 3. `aRowIsReadByItsCells`: exercise on 2026-12-26 is `A 30/30`, with the cells padded too.
 4. `theFirstNumberCounts`: `- 30 May 2025: 70.70 Kg / 72.35 Kg (two)` is 70.70.
-5. `aLineGoesAfterTheLastItem`: 92.8 on 2026-12-30 adds `- 30 Dec 2026: 92.8 Kg` as the last line; a note with `\r\n` keeps it.
+5. `aLineGoesAfterTheLastItem`: 78.8 on 2026-12-30 adds `- 30 Dec 2026: 78.8 Kg` as the last line; a note with `\r\n` keeps it.
 6. `aRowGoesAfterTheLastRow`: `Walk` on 2026-12-27 adds `| 2026-12-27 | Walk | yes | | |`.
-7. `aDayIsWrittenOnce`: 93 on 2026-10-21 makes that line `- 21 Oct 2026: 93 Kg (start)`; `B` on 2026-12-26 changes that cell alone, and `late start` stays.
-8. `digitsOfAnyKeyboard`: `۹۲٫۸` and `92,8` are 92.8; `about 92`, an empty text and `-3` are refused.
+7. `aDayIsWrittenOnce`: 79 on 2026-10-21 makes that line `- 21 Oct 2026: 79 Kg (start)`; `B` on 2026-12-26 changes that cell alone, and `late start` stays.
+8. `digitsOfAnyKeyboard`: `۷۸٫۸` and `78,8` are 78.8; `about 78`, an empty text and `-3` are refused.
 9. `aCheckIsALine`: prayer in `- 2026-12-26\n` is there on the 26th and not on the 27th; `- 2026-12-261` is not the 26th; logging the 26th again changes nothing.
 10. `aMissingPlaceIsNamed`: no note, no heading and no table give the three messages of §2.2.
 11. `onlyTheDaysAskedFor`: weight is asked for on Wednesday 2026-12-30 and not on 2026-12-27; an entry on another day is still read.
 12. `aTrackerRuleRings`: on 2026-12-30 with no weight it rings, `Weight` and `Nothing logged today.`; with one, on 2026-12-27, or for `tracker = "sleep"`, it does not.
 13. `anEmptyListGetsItsFirstLine`: `# Prayers\n` with prayer on 2026-12-27 is `# Prayers\n\n- 2026-12-27\n`.
+14. `anOpenCodeBlockIsRefused`: prayer on 2026-12-27 in `` # Log\n\n```text\nx\n `` is refused, naming the note.
+15. `aDayWithNoValueGetsIt`: 79 on 2026-12-30 makes `- 30 Dec 2026: none Kg` into `- 30 Dec 2026: 79 Kg`; `B` on 2026-12-27 fills the empty cell of `| 2026-12-27 |  | yes |`.

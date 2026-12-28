@@ -15,7 +15,7 @@ A passport, a residence card, an insurance and a lease end on a day that is writ
 - `[expires:: <day> <label>]` is a day that comes once. `[yearly:: <day> <label>]` comes each year on that month and day; 29 February is 28 February in a year without one. A `yearly` day's first time is its own year.
 - The day is `YYYY-MM-DD`, a real one, or the field is text. The label is the rest, trimmed, and may be empty.
 - The key and the brackets are read as the other inline fields' ([task-reasons-and-statuses.md](task-reasons-and-statuses.md) §1), but **every** field of a line counts, on any line of a note, a table's cell too. Fenced code, code spans, `%%` comments and the front matter are not read.
-- The front matter may have the properties `expires` and `yearly`, a day each, for a note that is about one thing.
+- The front matter may have the properties `expires` and `yearly`, one day each (the first of a list), for a note that is about one thing.
 - A task line may have a field; the task's own days and text rules are not changed by it.
 
 **The label is never taken from the line.** With no label it is the text of the heading the field is under, then the note's title: `Residence card · Alex Identity`; with no heading, or with one that is the title, the title alone. A line of an identity note holds the number beside the day, and a label is shown on a phone's lock screen.

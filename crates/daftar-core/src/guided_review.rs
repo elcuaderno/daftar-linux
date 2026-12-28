@@ -44,31 +44,24 @@ impl GuidedReview {
         late
     }
 
-    /// [raw] with the day that made it late, its 📅 or else its ⏳, set to [day].
+    /// [raw] with the day that made it late, its 📅 or else its ⏳, set to
+    /// [day]; every other byte stays.
     pub fn moved(raw: &str, day: Day) -> Option<String> {
-        let mut fields = TaskLine::fields(raw)?;
-        let late = if fields.due.is_some() { &mut fields.due } else { &mut fields.scheduled };
-        *late = Some(day.to_string());
-        TaskLine::edited(raw, &fields)
+        TaskLine::with_late_day(raw, &day.to_string())
     }
 
     /// [raw] without its ⏳ and its 📅; `None` for a repeating task, which
     /// needs a day to repeat from.
     pub fn someday(raw: &str) -> Option<String> {
-        let mut fields = TaskLine::fields(raw)?;
-        if !fields.recurring.as_deref().unwrap_or_default().is_empty() {
-            return None;
-        }
-        (fields.due, fields.scheduled) = (None, None);
-        TaskLine::edited(raw, &fields)
+        if TaskLine::fields(raw)?.recurring.is_some() { None } else { TaskLine::without_days(raw) }
     }
 
     /// Of the six days after [today], the one with the fewest open tasks of
     /// [tasks]; the earliest of those that are equal.
-    pub fn lightest_day(tasks: &[VaultTask], today: Day) -> Day {
+    pub fn lightest_day(tasks: &[VaultTask], today: Day, statuses: &TaskStatuses) -> Day {
         let count = |day: Day| {
             let day = day.to_string();
-            tasks.iter().filter(|t| !TaskLine::is_closed(t.task.status) && t.task.day() == Some(day.as_str())).count()
+            tasks.iter().filter(|t| !statuses.kind(t.task.status).is_closed() && t.task.day() == Some(day.as_str())).count()
         };
         (1..=WEEK).map(|n| today.adding_days(n)).min_by_key(|day| (count(*day), *day)).unwrap_or(today)
     }
@@ -139,6 +132,9 @@ mod tests {
             GuidedReview::moved("- [ ] Call ⏫ ⏳ 2026-12-06 📅 2026-12-10 ^c", day).as_deref(),
             Some("- [ ] Call ⏫ ⏳ 2026-12-06 📅 2026-12-30 ^c")
         );
+        // Two spaces, and a tag after the days: every other byte stays.
+        assert_eq!(GuidedReview::moved("* [ ] Call  me ⏳ 2026-12-06 #home", day).as_deref(), Some("* [ ] Call  me ⏳ 2026-12-30 #home"));
+        assert_eq!(GuidedReview::moved("- [ ] Call on 2026-12-06", day), None);
         assert_eq!(GuidedReview::moved("- [ ] Call ⏳ 2026-12-06", day).as_deref(), Some("- [ ] Call ⏳ 2026-12-30"));
     }
 
@@ -160,10 +156,10 @@ mod tests {
             "- [ ] F ⏳ 2027-01-02",
             "- [ ] G ⏳ 2027-01-02",
         ];
-        assert_eq!(GuidedReview::lightest_day(&tasks(&lines), today()).to_string(), "2026-12-30");
+        assert_eq!(GuidedReview::lightest_day(&tasks(&lines), today(), &statuses()).to_string(), "2026-12-30");
         lines.push("- [ ] H ⏳ 2026-12-30");
-        assert_eq!(GuidedReview::lightest_day(&tasks(&lines), today()).to_string(), "2027-01-01");
-        assert_eq!(GuidedReview::lightest_day(&[], today()).to_string(), "2026-12-28");
+        assert_eq!(GuidedReview::lightest_day(&tasks(&lines), today(), &statuses()).to_string(), "2027-01-01");
+        assert_eq!(GuidedReview::lightest_day(&[], today(), &statuses()).to_string(), "2026-12-28");
     }
 
     #[test]

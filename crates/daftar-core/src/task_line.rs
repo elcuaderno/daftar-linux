@@ -192,6 +192,15 @@ impl TaskMetadata {
         after.strip_prefix('\u{FE0F}').unwrap_or(after)
     }
 
+    /// [line] with the day of its field [emoji] set to [day], and nothing
+    /// else changed; `None` when it has no such field with a day.
+    fn with_day(emoji: &str, day: &str, line: &str) -> Option<String> {
+        let (meta, start) = Self::fields(line).1.into_iter().find(|(meta, _)| meta.emoji == emoji && !meta.value.is_empty())?;
+        let from = start + emoji.len();
+        let at = from + line[from..].find(meta.value.as_str())?;
+        Some(format!("{}{day}{}", &line[..at], &line[at + meta.value.len()..]))
+    }
+
     /// [line] without the fields of [emoji] that hold a value, and without
     /// the spaces before each: only the fields, the trailing ones `split`
     /// reads. The same emoji and date in the sentence is the sentence's.
@@ -530,6 +539,25 @@ impl TaskLine {
             }
         }
         Some(fields)
+    }
+
+    /// [raw] with its 📅, or with none its ⏳, set to [day]; every other
+    /// byte stays. `None` when it is no task, or has neither.
+    pub fn with_late_day(raw: &str, day: &str) -> Option<String> {
+        Self::changing(raw, |body| TaskMetadata::with_day("📅", day, body).or_else(|| TaskMetadata::with_day("⏳", day, body)))
+    }
+
+    /// [raw] without its ⏳ and its 📅; every other byte stays.
+    pub fn without_days(raw: &str) -> Option<String> {
+        Self::changing(raw, |body| Some(TaskMetadata::removing(&["⏳", "📅"], body)))
+    }
+
+    /// [raw] with what [change] makes of its text and fields; its box and
+    /// its block id stay.
+    fn changing(raw: &str, change: impl FnOnce(&str) -> Option<String>) -> Option<String> {
+        let body = PATTERN.captures(raw)?.get(3)?;
+        let end = body.start() + BLOCK_ID.find(body.as_str()).map_or(body.len(), |id| id.start());
+        Some(format!("{}{}{}", &raw[..body.start()], change(&raw[body.start()..end])?, &raw[end..]))
     }
 
     /// [raw] with its task written from [fields]: the same indent, bullet

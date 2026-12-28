@@ -10,8 +10,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use daftar_core::{
-    ConfigFile, DateAhead, DateField, DatesAhead, Day, ExcludedFiles, GuidedReview, ShoppingList, TaskStatuses, Tracker, TrackerFailure,
-    Vault, VaultEdits, VaultIndex,
+    Added, ConfigFile, DateAhead, DateField, DatesAhead, Day, ExcludedFiles, GuidedReview, ShoppingList, TaskStatuses, Tracker,
+    TrackerFailure, Vault, VaultEdits, VaultIndex,
 };
 
 /// The days of entries `track --json` gives when none are asked for: five weeks.
@@ -153,14 +153,20 @@ pub fn add_shopping(root: &Path, settings: &ConfigFile, item: &str, today: Day) 
     let note = shopping_note(settings)?;
     let statuses = TaskStatuses::load(root);
     let text = VaultEdits::text_within(root, &note);
-    let Some(said) = ShoppingList::added(text.as_deref().unwrap_or_default(), item, today, &statuses) else {
-        return Ok(if item.trim().is_empty() { "nothing to add".to_string() } else { format!("{note}\tthere already") });
+    let said = match ShoppingList::added(text.as_deref().unwrap_or_default(), item, today, &statuses) {
+        Added::Written(said) => said,
+        Added::There => return Ok(format!("{note}\tthere already")),
+        Added::InCode => return Err(format!("A code block in {note} is not closed")),
+        Added::Empty => return Err("nothing to add".to_string()),
     };
     if text.is_none() {
         VaultEdits::create(&note, root, &said).map_err(|e| format!("{note}: {e}"))?;
     } else {
-        VaultEdits::apply(&note, root, |now| Ok(ShoppingList::added(now, item, today, &statuses).unwrap_or_else(|| now.to_string())))
-            .map_err(|e| format!("{note}: {e}"))?;
+        let add = |now: &str| match ShoppingList::added(now, item, today, &statuses) {
+            Added::Written(said) => Ok(said),
+            _ => Err(daftar_core::Failure::TextMoved),
+        };
+        VaultEdits::apply(&note, root, add).map_err(|e| format!("{note}: {e}"))?;
     }
     Ok(format!("{}\t{}", Vault::title(&note), item.trim()))
 }
