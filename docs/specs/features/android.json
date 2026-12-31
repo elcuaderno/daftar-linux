@@ -315,7 +315,7 @@
       "shopping-list": {
         "state": "released",
         "version": "0.87.0",
-        "note": "The drawer's row and the launcher shortcut are there only when the vault sets `shopping.note`. The rules of 2026-12-31, the share target and the widget: unreleased.",
+        "note": "The drawer's row and the launcher shortcut are there only when the vault sets `shopping.note`. The rules of 2026-12-31, the share target and the widget are there since 0.88.0.",
         "evidence": [
           "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/ShoppingList.kt#ShoppingList",
           "app/src/main/kotlin/me/parham1995/notes/feature/shopping/ShoppingScreen.kt#ShoppingScreen",
