@@ -127,7 +127,9 @@ daftar-cli track                  # the trackers asked for today and what is log
 daftar-cli track weight 80.2      # logs it in the tracker's note, for today or --day yesterday
 daftar-cli ahead                  # the days marked `[expires:: …]` and `[yearly:: …]`: the expired, then the next; --days, --json
 daftar-cli shopping               # what is to buy, from the note `shopping.note` names; --json
-daftar-cli shopping add olive oil # adds an item, with no day
+daftar-cli shopping add olive oil # adds an item, with no day; --section Market puts it under that heading
+pbpaste | daftar-cli shopping add --section Market --move  # adds a list copied from a chat, and moves there what is under another heading
+daftar-cli shopping move olive oil --section Market  # moves an item, with its lines
 daftar-cli toggle Inbox 12        # ticks the task on line 12 of Inbox, as a click does
 daftar-cli toggle Inbox 12 --expect 'Water plants'  # only while line 12 is still that task
 daftar-cli repeat 'every jalali month' --from 2026-12-31  # the next days a 🔁 rule gives
@@ -258,7 +260,7 @@ For the tools nothing else is in the vault: no search hit, backlink, tag count, 
 
 The MCP server has `late_tasks`, `trackers`, `log_tracker` and `dates_ahead`, and `vault_brief` names the marked days that expired or come within a month.
 
-`shopping` reads one note as a list for the shop ([the spec](docs/specs/shopping-list.md)); an item added has no day, so it is never late.
+`shopping` reads one note as a list for the shop ([the spec](docs/specs/shopping-list.md)); an item added has no day. With no text, `shopping add` reads a list from stdin, an item a line, without the dates and names a chat puts in front. The items are in no task list or count (`tasks`, `late`, `plan`, `agenda`, `ics`, `areas`, `brief`, `review` and the MCP tools), whatever days they have; `query`, `--id`, `--epic` and `tasks --path Tasks/Shopping.md` still find them.
 
 `sync` commits with obsidian-git's message (`update notes @ 2026-10-25 09:30:00 on x-wing`, or `-m`), pulls with `--rebase --autostash` and pushes, through the system `git`: your git config, credential helper and SSH agent apply, and it never waits on a password prompt. In a read-only clone (`daftar.readonly` in its git config) `sync` only pulls, with `--ff-only`, and every command that writes a note prints `this vault is read-only (daftar.readonly)` and exits 1, unless it has `--dry-run`; `mcp` serves the reading tools there, and `status` and `doctor` say that the clone is read-only. `doctor` also says, as `info`, when git runs its hooks from a folder the repository tracks (`core.hooksPath`), since whoever can push can then run a program at your next pull; `tracked_hooks_note = false` under `[git]` in `config.toml` silences it when that is your choice, and a vault cannot.
 

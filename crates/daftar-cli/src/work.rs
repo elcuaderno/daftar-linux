@@ -13,8 +13,8 @@ use clap::Subcommand;
 use serde_json::{Value, json};
 
 use daftar_core::{
-    Day, ExcludedFiles, RandomNote, TaskArchive, TaskAt, TaskIds, TaskLine, TaskStatuses, Vault, VaultEdits, VaultIndex, VaultTask,
-    WorkItems, WorkSettings,
+    Day, ExcludedFiles, RandomNote, ShoppingList, TaskArchive, TaskAt, TaskIds, TaskLine, TaskStatuses, Vault, VaultEdits, VaultIndex,
+    VaultTask, WorkItems, WorkSettings,
 };
 
 #[derive(Subcommand)]
@@ -77,6 +77,12 @@ pub struct Filters {
 }
 
 impl Filters {
+    /// Whether the filters ask for tasks by name, an ID or an epic, which
+    /// the shopping list's items answer to as well.
+    pub fn names_tasks(&self) -> bool {
+        self.epic.is_some() || self.id.is_some()
+    }
+
     /// Whether [task] passes, as [work] reads it; [ready] is the Ready list.
     fn keeps(&self, work: &WorkItems, task: &VaultTask, epic: Option<&str>, ready: &HashSet<usize>) -> bool {
         let Some(i) = work.find(&task.path, task.task.line) else { return self.is_empty() };
@@ -116,6 +122,17 @@ pub fn items(root: &Path, index: &VaultIndex, hidden: &ExcludedFiles) -> WorkIte
     let work = WorkItems::new(index, &TaskStatuses::load(root), &WorkSettings::of(&crate::config(root)), |path| !shown.contains(path))
         .with_areas(&daftar_core::Areas::in_vault(root), index);
     if hidden.only.is_some() { work.within(|path| !hidden.contains(path)) } else { work }
+}
+
+/// [items] with Ready and Waiting as the lists show them: without the
+/// shopping list's note, whose items still block, count in an epic and
+/// answer to their ID (`docs/specs/shopping-list.md`, section 1).
+pub fn listed(root: &Path, index: &VaultIndex, hidden: &ExcludedFiles) -> WorkItems {
+    let work = items(root, index, hidden);
+    match ShoppingList::note(&crate::config(root)) {
+        Some(note) => work.within(|path| path != note && !hidden.contains(path)),
+        None => work,
+    }
 }
 
 /// The fields `--json` adds to [row], a task's record.

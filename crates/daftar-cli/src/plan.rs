@@ -11,7 +11,9 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 
 use daftar_core::day_plan::{self, Written};
-use daftar_core::{Areas, Day, DayPlan, ExcludedFiles, Failure, JobNotes, PlanSettings, TaskAt, TaskLine, Timeline, Vault, VaultEdits};
+use daftar_core::{
+    Areas, Day, DayPlan, ExcludedFiles, Failure, JobNotes, PlanSettings, ShoppingList, TaskAt, TaskLine, Timeline, Vault, VaultEdits,
+};
 
 /// What a plan was asked for.
 pub struct Request {
@@ -48,8 +50,12 @@ pub fn run<Tz: TimeZone>(root: &Path, hidden: &ExcludedFiles, request: &Request,
     }
     let working = areas.working_day(request.day, daftar_core::timeline::working_day(&settings));
     let meetings = crate::agenda::meetings(root, request.day);
-    let timeline = Timeline::new(request.day, &meetings, work.tasks(), zone, Some(now), &working);
+    // The shopping list's items are no work to plan, and take no time of the day.
+    let shopping = ShoppingList::note(&settings);
+    let listed = ShoppingList::left_out(work.tasks().to_vec(), shopping.as_deref());
+    let timeline = Timeline::new(request.day, &meetings, &listed, zone, Some(now), &working);
     let tasks = day_plan::candidates(&work, request.day, &areas, &jobs, scope.as_ref());
+    let tasks = ShoppingList::left_out(tasks, shopping.as_deref());
     let plan = day_plan::plan(&timeline, &tasks, &plan_settings, &areas, &jobs, &HashMap::new());
     let written = request.write.then(|| {
         day_plan::write(root, &plan.placed, &daftar_core::TaskStatuses::load(root), Day::from(now.with_timezone(zone).date_naive()))

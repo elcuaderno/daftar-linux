@@ -316,11 +316,11 @@ impl Server {
             "concepts" => concepts(root, index, hidden, args),
             "list_folder" => list_folder(index, hidden, args.optional("folder").unwrap_or_default())?,
             "tags" => tags(index, hidden, args.optional("tag")),
-            "tasks" => tasks(index, hidden, args)?,
+            "tasks" => tasks(index, hidden, config, args)?,
             "query_tasks" => query_tasks(root, index, hidden, args.text("query")?, args.optional("note"))?,
             "get_task" => work::get_task(&work::items(root, index, hidden), root, args.text("id")?)?,
-            "ready_tasks" => work::ready(&work::items(root, index, hidden), Day::today(), args.count("limit", 50)),
-            "waiting_tasks" => work::waiting(&work::items(root, index, hidden)),
+            "ready_tasks" => work::ready(&work::listed(root, index, hidden), Day::today(), args.count("limit", 50)),
+            "waiting_tasks" => work::waiting(&work::listed(root, index, hidden)),
             "epic_status" => work::epic_status(&work::items(root, index, hidden), &crate::note_path(index, args.text("note")?)?)?,
             "epics" => work::epics(&work::items(root, index, hidden), args.flag("all"), false),
             "add_task_id" => {
@@ -624,7 +624,7 @@ pub(crate) fn vault_brief(
     let today = Day::today();
     let mut lines = vec![format!("now: {}", now.format("%Y-%m-%d %A %H:%M"))];
 
-    let due = DueTasks::new(&hidden.tasks(index), today);
+    let due = DueTasks::new(&crate::life::listed(&crate::config(root), index, hidden), today);
     for (name, list, shown) in [
         ("overdue (📅 passed)", &due.overdue, 15),
         ("today (📅 or ⏳)", &due.today, 15),
@@ -885,12 +885,11 @@ fn tags(index: &VaultIndex, hidden: &ExcludedFiles, tag: Option<&str>) -> Vec<St
     notes
 }
 
-fn tasks(index: &VaultIndex, hidden: &ExcludedFiles, args: &Arguments) -> Result<Vec<String>, String> {
+fn tasks(index: &VaultIndex, hidden: &ExcludedFiles, config: &ConfigFile, args: &Arguments) -> Result<Vec<String>, String> {
     let by = args.optional("due").map(|text| crate::day_argument(Some(text))).transpose()?.map(|day| day.to_string());
     let all = args.flag("all");
     let path = args.optional("path");
-    let mut tasks: Vec<VaultTask> = hidden
-        .tasks(index)
+    let mut tasks: Vec<VaultTask> = crate::life::listed_under(config, index, hidden, path)
         .into_iter()
         .filter(|t| all || !TaskLine::is_closed(t.task.status))
         .filter(|t| path.is_none_or(|p| t.path.starts_with(p)))
@@ -1430,10 +1429,10 @@ fn tools(read_only: bool) -> Vec<Value> {
         ),
         tool(
             "tasks",
-            "Tasks in the Tasks plugin's format, the ones due first: `path:line`, a tab, `[status] text` and their dates (⏳ scheduled, 📅 due, ✅ done, ❌ cancelled, 🔁 repeat, 💬 reason, 👤 who it waits for).",
+            "Tasks in the Tasks plugin's format, the ones due first: `path:line`, a tab, `[status] text` and their dates (⏳ scheduled, 📅 due, ✅ done, ❌ cancelled, 🔁 repeat, 💬 reason, 👤 who it waits for). The shopping list's items are left out, here and in the brief, Ready and Waiting, unless `path` is its note.",
             json!({
                 "due": string("Only those due or scheduled by this day: YYYY-MM-DD, `today`, `tomorrow` or `yesterday`"),
-                "path": string("Only in notes whose path starts with this, as `Tasks/`"),
+                "path": string("Only in notes whose path starts with this, as `Tasks/`; a note's whole path for the shopping list"),
                 "all": boolean("Done and cancelled tasks too"),
                 "limit": integer("How many, 200 at first"),
             }),
@@ -2471,6 +2470,34 @@ mod tests {
         );
         let (text, _) = call(&mut server, "job_pipeline", json!({ "days": 3 }));
         assert!(text.contains("(none booked)"), "{text}");
+    }
+
+    /// docs/specs/shopping-list.md, section 1: the lists leave the shopping
+    /// list's items out; a path that is its note, a query, an epic and an ID
+    /// ask for them by name.
+    #[test]
+    fn the_shopping_list_is_in_no_list() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join(".daftar.toml"), "[shopping]\nnote = \"Shop.md\"\n").unwrap();
+        fs::write(root.path().join("Party.md"), "---\ntype: epic\nstatus: active\n---\n").unwrap();
+        fs::write(
+            root.path().join("Shop.md"),
+            "- [ ] Lamp 📅 2000-01-01\n- [/] Paint [epic:: [[Party]]] 🆔 pa-in12\n- [ ] Rope [waiting:: Sara]\n",
+        )
+        .unwrap();
+        fs::write(root.path().join("Home.md"), "- [ ] Call Sara 📅 2000-01-01\n").unwrap();
+        let mut server = server(root.path(), true);
+        for name in ["tasks", "ready_tasks", "late_tasks", "plan_day", "vault_brief"] {
+            let (text, error) = call(&mut server, name, json!({}));
+            let kept = ["Lamp", "Paint", "Rope"].iter().any(|item| text.contains(item));
+            assert!(!error && text.contains("Call Sara") && !kept, "{name}: {text}");
+        }
+        assert_eq!(call(&mut server, "waiting_tasks", json!({})).0, "(nothing)");
+        let (text, _) = call(&mut server, "tasks", json!({ "path": "Shop.md" }));
+        assert_eq!(text.lines().count(), 3, "{text}");
+        assert!(call(&mut server, "query_tasks", json!({ "query": "not done" })).0.contains("Lamp"));
+        assert!(call(&mut server, "get_task", json!({ "id": "pa-in12" })).0.contains("Paint"));
+        assert!(call(&mut server, "epic_status", json!({ "note": "Party" })).0.contains("Paint"));
     }
 
     /// docs/specs/day-planning.md, 3.6: `plan_day` answers as `plan --json`,

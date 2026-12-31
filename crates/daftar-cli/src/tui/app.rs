@@ -949,6 +949,8 @@ impl App {
             }
             format!("Tasks · {}", Vault::title(&path))
         } else {
+            let shopping = daftar_core::ShoppingList::note(&crate::config(&self.root));
+            let tasks = daftar_core::ShoppingList::left_out(tasks, shopping.as_deref());
             let mut open: Vec<VaultTask> = tasks.into_iter().filter(|t| t.task.is_open()).collect();
             open.sort_by(|a, b| {
                 let day = |t: &VaultTask| t.task.day().unwrap_or("9999").to_string();

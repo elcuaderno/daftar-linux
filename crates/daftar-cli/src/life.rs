@@ -5,13 +5,14 @@
 //! (`docs/specs/dates-ahead.md`) and the shopping list
 //! (`docs/specs/shopping-list.md`).
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use serde_json::{Value, json};
 
 use daftar_core::{
-    Added, ConfigFile, DateAhead, DateField, DatesAhead, Day, ExcludedFiles, GuidedReview, ShoppingList, TaskStatuses, Tracker,
-    TrackerFailure, Vault, VaultEdits, VaultIndex,
+    Added, ConfigFile, DateAhead, DateField, DatesAhead, Day, ExcludedFiles, GuidedReview, MovedItem, SharedItems, ShoppingList,
+    TaskStatuses, Tracker, TrackerFailure, Vault, VaultEdits, VaultIndex, VaultTask,
 };
 
 /// The days of entries `track --json` gives when none are asked for: five weeks.
@@ -19,10 +20,27 @@ pub const TRACK_DAYS: i64 = 35;
 /// How many days ahead `vault_brief` names a marked day.
 const SOON: i64 = 30;
 
+/// The tasks the lists and their counts are made of: the ones of the notes
+/// shown, without the shopping list's (`docs/specs/shopping-list.md`, section 1).
+pub fn listed(settings: &ConfigFile, index: &VaultIndex, hidden: &ExcludedFiles) -> Vec<VaultTask> {
+    ShoppingList::left_out(hidden.tasks(index), ShoppingList::note(settings).as_deref())
+}
+
+/// [listed], for a list of the notes under [path]: the shopping list's items
+/// too when [path] is its note, since that asks for them by name.
+pub fn listed_under(settings: &ConfigFile, index: &VaultIndex, hidden: &ExcludedFiles, path: Option<&str>) -> Vec<VaultTask> {
+    if names_the_shopping_list(settings, path) { hidden.tasks(index) } else { listed(settings, index, hidden) }
+}
+
+/// Whether [path] is the shopping list's note, with its `.md` or without.
+pub fn names_the_shopping_list(settings: &ConfigFile, path: Option<&str>) -> bool {
+    let note = ShoppingList::note(settings);
+    path.zip(note.as_deref()).is_some_and(|(path, note)| path == note || note.strip_suffix(".md") == Some(path))
+}
+
 /// The late tasks to decide, the oldest first; [json] one array.
 pub fn late(root: &Path, index: &VaultIndex, hidden: &ExcludedFiles, settings: &ConfigFile, today: Day, json: bool) -> Vec<String> {
-    let shopping = ShoppingList::note(settings);
-    let late = GuidedReview::late(&hidden.tasks(index), today, &TaskStatuses::load(root), shopping.as_deref());
+    let late = GuidedReview::late(&listed(settings, index, hidden), today, &TaskStatuses::load(root), None);
     if json {
         let rows = late.iter().map(|late| {
             json!({
@@ -147,28 +165,106 @@ pub fn shopping(root: &Path, settings: &ConfigFile, json: bool) -> Result<Vec<St
     Ok(items.into_iter().map(|item| item.text).collect())
 }
 
-/// Adds [item] to the shopping list, whose note is made when it is not
-/// there; what it did.
-pub fn add_shopping(root: &Path, settings: &ConfigFile, item: &str, today: Day) -> Result<String, String> {
+/// What `shopping add` and `shopping move` write to.
+pub struct Shelf<'a> {
+    /// The heading the items go under, made when it is not there; none
+    /// chosen, the first that has tasks.
+    pub section: Option<&'a str>,
+    /// Items to buy under another heading are moved to [section].
+    pub bring: bool,
+}
+
+/// Adds [items] to the shopping list in one write, its note made when it
+/// is not there; a line for each: the list, the item and what was not added.
+pub fn add_shopping(root: &Path, settings: &ConfigFile, items: &[String], shelf: &Shelf, today: Day) -> Result<Vec<String>, String> {
     let note = shopping_note(settings)?;
     let statuses = TaskStatuses::load(root);
-    let text = VaultEdits::text_within(root, &note);
-    let said = match ShoppingList::added(text.as_deref().unwrap_or_default(), item, today, &statuses) {
-        Added::Written(said) => said,
-        Added::There => return Ok(format!("{note}\tthere already")),
-        Added::InCode => return Err(format!("A code block in {note} is not closed")),
-        Added::Empty => return Err("nothing to add".to_string()),
-    };
-    if text.is_none() {
-        VaultEdits::create(&note, root, &said).map_err(|e| format!("{note}: {e}"))?;
-    } else {
-        let add = |now: &str| match ShoppingList::added(now, item, today, &statuses) {
-            Added::Written(said) => Ok(said),
-            _ => Err(daftar_core::Failure::TextMoved),
+    let mut lines = Vec::new();
+    write_shopping(root, &note, |text| {
+        let look = ShoppingList::look(text, items, shelf.section, &statuses);
+        let written = match ShoppingList::added_all(text, items, shelf.section, shelf.bring, today, &statuses) {
+            Added::Written(written) => written,
+            Added::There => text.to_string(),
+            Added::InCode => return Err(not_closed(&note)),
+            Added::Empty => return Err("nothing to add".to_string()),
         };
-        VaultEdits::apply(&note, root, add).map_err(|e| format!("{note}: {e}"))?;
+        // Read again: an item in a quote stays where it is.
+        let brought: HashSet<String> =
+            ShoppingList::look(&written, items, shelf.section, &statuses).here.into_iter().map(|(item, _)| item).collect();
+        let list = Vault::title(&note);
+        let under = |section: &str| if section.is_empty() { String::new() } else { format!(", under {section}") };
+        lines = look.new.iter().map(|item| format!("{list}\t{item}")).collect();
+        lines.extend(look.elsewhere.iter().map(|(item, from)| {
+            if brought.contains(item) { moved_line(&list, item, from) } else { format!("{list}\t{item}\tthere already{}", under(from)) }
+        }));
+        lines.extend(look.here.iter().map(|(item, section)| format!("{list}\t{item}\tthere already{}", under(section))));
+        Ok(written)
+    })?;
+    Ok(lines)
+}
+
+/// Moves the item to buy that reads as [item] to [section] of the shopping
+/// list, with its lines; what it did.
+pub fn move_shopping(root: &Path, settings: &ConfigFile, item: &str, section: &str) -> Result<String, String> {
+    let note = shopping_note(settings)?;
+    let statuses = TaskStatuses::load(root);
+    let list = Vault::title(&note);
+    let mut line = String::new();
+    if section.trim_matches(|c: char| c == '#' || c.is_whitespace()).is_empty() {
+        return Err("name the section to move it to".to_string());
     }
-    Ok(format!("{}\t{}", Vault::title(&note), item.trim()))
+    write_shopping(root, &note, |text| {
+        let look = ShoppingList::look(text, &[item.to_string()], Some(section), &statuses);
+        if let Some((item, section)) = look.here.first() {
+            line = format!("{list}\t{item}\tthere already, under {section}");
+            return Ok(text.to_string());
+        }
+        let gone = || format!("{item} is not to buy in {note}");
+        let (_, from) = look.elsewhere.first().ok_or_else(gone)?;
+        let tasks = ShoppingList::find(text, item, &statuses);
+        let task = tasks.first().ok_or_else(gone)?;
+        line = moved_line(&list, &task.text, from);
+        match ShoppingList::moved(text, task.line, &task.text, section, &statuses) {
+            MovedItem::Written(written) => Ok(written),
+            MovedItem::There => Ok(text.to_string()),
+            MovedItem::Gone => Err(gone()),
+            MovedItem::InCode => Err(not_closed(&note)),
+        }
+    })?;
+    Ok(line)
+}
+
+/// The items of a text shared from another app, a line each.
+pub fn shared_items(text: &str) -> Vec<String> {
+    SharedItems::of(text)
+}
+
+fn moved_line(list: &str, item: &str, from: &str) -> String {
+    if from.is_empty() { format!("{list}\t{item}\tmoved") } else { format!("{list}\t{item}\tmoved from {from}") }
+}
+
+fn not_closed(note: &str) -> String {
+    format!("A code block in {note} is not closed")
+}
+
+/// The list's [note] as [edit] makes it from what it holds as it is
+/// written; made when it is not there. A refusal of [edit] writes nothing.
+fn write_shopping(root: &Path, note: &str, edit: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
+    if VaultEdits::text_within(root, note).is_none() {
+        let written = edit("")?;
+        return VaultEdits::create(note, root, &written).map_err(|e| format!("{note}: {e}"));
+    }
+    let mut refused = None;
+    let applied = VaultEdits::apply(note, root, |now| {
+        edit(now).map_err(|why| {
+            refused = Some(why);
+            daftar_core::Failure::TextMoved
+        })
+    });
+    match refused {
+        Some(why) => Err(why),
+        None => applied.map_err(|e| format!("{note}: {e}")),
+    }
 }
 
 #[cfg(test)]
@@ -233,10 +329,53 @@ mod tests {
     fn the_shopping_list_is_made_and_added_to() {
         let (root, _, settings) = vault(&[]);
         assert!(shopping(root.path(), &settings, false).unwrap().is_empty());
-        add_shopping(root.path(), &settings, "Eggs", today()).unwrap();
-        assert!(add_shopping(root.path(), &settings, "eggs", today()).unwrap().contains("there already"));
-        add_shopping(root.path(), &settings, "Bread", today()).unwrap();
+        let add = |item: &str| add_shopping(root.path(), &settings, &[item.to_string()], &Shelf { section: None, bring: false }, today());
+        assert_eq!(add("Eggs").unwrap(), ["Shop\tEggs"]);
+        assert_eq!(add("eggs").unwrap(), ["Shop\teggs\tthere already"]);
+        assert_eq!(add(" ").unwrap_err(), "nothing to add");
+        add("Bread").unwrap();
         assert_eq!(shopping(root.path(), &settings, false).unwrap(), ["Eggs", "Bread"]);
         assert!(shopping(root.path(), &ConfigFile::new(""), false).is_err());
+    }
+
+    #[test]
+    fn a_pasted_list_goes_in_its_section() {
+        let (root, _, settings) = vault(&[("Shop.md", "## Food\n\n- [ ] Bread\n    - brown\n\n## House\n\n- [ ] Lamp\n")]);
+        let chat = "[30/12/2026, 11:58] Sara: Eggs\n- bread\n☑ Tea\nLamp\neggs\n";
+        let add = |section, bring| add_shopping(root.path(), &settings, &shared_items(chat), &Shelf { section, bring }, today()).unwrap();
+        let text = || fs::read_to_string(root.path().join("Shop.md")).unwrap();
+        assert_eq!(
+            add(Some("House"), false),
+            ["Shop\tEggs", "Shop\tbread\tthere already, under Food", "Shop\tLamp\tthere already, under House"]
+        );
+        assert_eq!(text(), "## Food\n\n- [ ] Bread\n    - brown\n\n## House\n\n- [ ] Lamp\n- [ ] Eggs ➕ 2026-12-27\n");
+        let said = add(Some("House"), true);
+        assert_eq!(said[0], "Shop\tbread\tmoved from Food");
+        assert_eq!(said.len(), 3);
+        assert_eq!(text(), "## Food\n\n## House\n\n- [ ] Lamp\n- [ ] Eggs ➕ 2026-12-27\n- [ ] Bread\n    - brown\n");
+    }
+
+    #[test]
+    fn an_item_is_moved_by_its_text() {
+        let (root, _, settings) = vault(&[("Shop.md", "## Food\n\n- [ ] Soap (hand) ➕ 2026-12-20\n- [x] Tea ✅ 2026-12-01\n")]);
+        let shift = |item: &str| move_shopping(root.path(), &settings, item, "House");
+        assert_eq!(shift("soap").unwrap(), "Shop\tSoap (hand)\tmoved from Food");
+        assert_eq!(shift("soap").unwrap(), "Shop\tsoap\tthere already, under House");
+        assert_eq!(shift("Tea").unwrap_err(), "Tea is not to buy in Shop.md");
+        let text = fs::read_to_string(root.path().join("Shop.md")).unwrap();
+        assert_eq!(text, "## Food\n\n- [x] Tea ✅ 2026-12-01\n\n## House\n\n- [ ] Soap (hand) ➕ 2026-12-20\n");
+        // With no note there is nothing to move, and none is made.
+        fs::remove_file(root.path().join("Shop.md")).unwrap();
+        assert!(shift("soap").is_err() && !root.path().join("Shop.md").exists());
+    }
+
+    #[test]
+    fn a_refused_item_writes_nothing() {
+        let open = "```text\nx\n";
+        let (root, _, settings) = vault(&[("Shop.md", open)]);
+        let shelf = Shelf { section: None, bring: false };
+        let refused = add_shopping(root.path(), &settings, &["Eggs".into()], &shelf, today()).unwrap_err();
+        assert_eq!(refused, "A code block in Shop.md is not closed");
+        assert_eq!(fs::read_to_string(root.path().join("Shop.md")).unwrap(), open);
     }
 }

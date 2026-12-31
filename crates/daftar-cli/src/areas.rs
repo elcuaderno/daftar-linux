@@ -35,7 +35,7 @@ pub fn lines(root: &Path, index: &VaultIndex, hidden: &ExcludedFiles, today: Day
         return Err(NO_AREAS.into());
     }
     let statuses = TaskStatuses::load(root);
-    let tasks = hidden.tasks(index);
+    let tasks = crate::life::listed(&crate::config(root), index, hidden);
     let (open, none_open) = areas.open_counts(&tasks, index, &statuses);
     let jobs = JobNotes::of(index);
     let in_scope = |scope: &Scope| -> (Vec<VaultTask>, usize) {

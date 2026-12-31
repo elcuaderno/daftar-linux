@@ -195,7 +195,8 @@ enum Command {
         /// Only the ones due or scheduled by this day (YYYY-MM-DD, `today`, `tomorrow` or `yesterday`).
         #[arg(long)]
         due: Option<String>,
-        /// Only the tasks in notes whose path starts with this.
+        /// Only the tasks in notes whose path starts with this. The shopping
+        /// list's items are listed only when this is its note.
         #[arg(long)]
         path: Option<String>,
         /// Closed tasks too.
@@ -262,7 +263,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// What is to buy, from the note `shopping.note` names; `add` adds an item.
+    /// What is to buy, from the note `shopping.note` names; `add` adds an
+    /// item or a pasted list, `move` takes an item to another section.
     Shopping {
         #[command(subcommand)]
         action: Option<ShoppingAction>,
@@ -1197,10 +1199,26 @@ enum HookAction {
 
 #[derive(Subcommand)]
 enum ShoppingAction {
-    /// Adds an item, with no day.
+    /// Adds an item, with no day; with no text, the list read from stdin, an
+    /// item a line, as a chat or a note gives it: `pbpaste | daftar-cli shopping add --section Market`.
     Add {
+        text: Vec<String>,
+        /// The heading to add it under, a shop most often, made at the end
+        /// when the note has none; the first with tasks when not given.
+        #[arg(long)]
+        section: Option<String>,
+        /// Items to buy under another heading already are moved to the section.
+        #[arg(long = "move", requires = "section")]
+        bring: bool,
+    },
+    /// Moves an item to buy to another section, with its indented lines:
+    /// `daftar-cli shopping move olive oil --section Market`.
+    Move {
         #[arg(required = true)]
         text: Vec<String>,
+        /// The heading to move it under, made at the end when the note has none.
+        #[arg(long)]
+        section: String,
     },
 }
 
@@ -1420,14 +1438,17 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Tasks { action: None, due, path, all, upcoming, filters, json, .. } => {
             let index = Vault::index(&root, None);
             let by = due.as_deref().map(|text| day_argument(Some(text))).transpose()?.map(|day| day.to_string());
-            let tasks: Vec<_> = hidden
-                .tasks(&index)
+            // The shopping list's items are listed only when they are asked for by name.
+            let settings = config(&root);
+            let named = filters.names_tasks() || life::names_the_shopping_list(&settings, path.as_deref());
+            let tasks: Vec<_> = if named { hidden.tasks(&index) } else { life::listed(&settings, &index, &hidden) };
+            let tasks: Vec<_> = tasks
                 .into_iter()
                 .filter(|t| all || !TaskLine::is_closed(t.task.status))
                 .filter(|t| path.as_deref().is_none_or(|p| t.path.starts_with(p)))
                 .filter(|t| by.as_deref().is_none_or(|by| t.task.due.as_deref().or(t.task.scheduled.as_deref()).is_some_and(|d| d <= by)))
                 .collect();
-            let work = work::items(&root, &index, &hidden);
+            let work = if named { work::items(&root, &index, &hidden) } else { work::listed(&root, &index, &hidden) };
             let mut tasks = filters.apply(&index, &work, tasks, Day::today())?;
             if upcoming {
                 for line in upcoming_lines(&tasks, Day::today(), json, &work) {
@@ -1476,8 +1497,19 @@ fn run(cli: Cli) -> Result<(), String> {
                 out!("{line}");
             }
         }
-        Command::Shopping { action: Some(ShoppingAction::Add { text }), .. } => {
-            out!("{}", life::add_shopping(&root, &config(&root), &text.join(" "), Day::today())?);
+        Command::Shopping { action: Some(ShoppingAction::Add { text, section, bring }), .. } => {
+            let items = if text.is_empty() {
+                life::shared_items(&std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?)
+            } else {
+                vec![text.join(" ")]
+            };
+            let shelf = life::Shelf { section: section.as_deref(), bring };
+            for line in life::add_shopping(&root, &config(&root), &items, &shelf, Day::today())? {
+                out!("{line}");
+            }
+        }
+        Command::Shopping { action: Some(ShoppingAction::Move { text, section }), .. } => {
+            out!("{}", life::move_shopping(&root, &config(&root), &text.join(" "), &section)?);
         }
         Command::Shopping { json, .. } => {
             for line in life::shopping(&root, &config(&root), json)? {
@@ -2148,7 +2180,8 @@ fn run(cli: Cli) -> Result<(), String> {
             let scope = area.as_deref().map(|typed| areas.scope(typed)).transpose()?;
             let view = agenda::AreaView { areas: &areas, jobs: &daftar_core::JobNotes::of(&index), scope: scope.as_ref() };
             let working = areas.working_day(day, daftar_core::timeline::working_day(&settings));
-            let agenda = agenda::Agenda::new(&root, &hidden.tasks(&index), &search, &keys, &view, day, &zone, now, &working);
+            let agenda =
+                agenda::Agenda::new(&root, &life::listed(&settings, &index, &hidden), &search, &keys, &view, day, &zone, now, &working);
             match (json, waybar) {
                 (true, _) => out!("{}", agenda.json()),
                 (_, true) => out!("{}", agenda.waybar()),
@@ -2175,7 +2208,7 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Ics { days, output } => {
             let index = Vault::index(&root, None);
             let search = daftar_core::JobSearch::new(&index, &daftar_core::JobKeys::of(&config(&root)), |path| !hidden.contains(path));
-            let events = ics::events(&hidden.tasks(&index), &search, Day::today(), days);
+            let events = ics::events(&life::listed(&config(&root), &index, &hidden), &search, Day::today(), days);
             ics::put(&ics::calendar(&events, chrono::Utc::now()), output.as_deref())?;
         }
         Command::Mcp { read_only, profile, http: McpHttp { http: None, .. } } => {
@@ -2406,6 +2439,7 @@ fn writes(command: &Command) -> bool {
         | Command::Clip { .. }
         | Command::SortHeadings { .. }
         | Command::Capture { .. }
+        | Command::Shopping { action: Some(_), .. }
         | Command::Plan { write: true, .. }
         | Command::Plan { clear: Some(_), .. }
         | Command::Inbox { action: Some(inbox::Action::Move { .. }), .. }
@@ -2714,7 +2748,9 @@ mod tests {
             files
         };
         let before = files();
-        let writing: [&[&str]; 29] = [
+        let writing: [&[&str]; 31] = [
+            &["shopping", "add", "Eggs"],
+            &["shopping", "move", "Eggs", "--section", "House"],
             &["append", "Note", "a line"],
             &["new", "Fresh", "text"],
             &["mv", "Note", "Moved"],
@@ -2810,6 +2846,85 @@ mod tests {
         assert_eq!(lines[1], "Tasks/Personal.md:5\t[ ] e ⏳ 2026-12-02");
         assert_eq!(lines.iter().filter(|l| l.starts_with('#')).count(), 4);
         assert_eq!(run_in(root, &["tasks", "--upcoming", "--json"]), Ok(()));
+    }
+
+    /// docs/specs/shopping-list.md, test 8: the lists leave the shopping
+    /// list's items out, and what asks for them by name keeps them.
+    #[test]
+    fn the_lists_leave_the_shopping_list_out() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path();
+        fs::create_dir_all(root.join("Tasks")).unwrap();
+        fs::write(
+            root.join("Tasks/Shopping.md"),
+            "- [ ] Lamp ⏳ 2026-12-01\n- [ ] Rope 📅 2026-12-27\n- [/] Paint\n- [ ] Soap ⏳ 2026-12-29 🆔 so-ap12\n- [w] Oil\n- [x] Tea ✅ 2026-12-26\n",
+        )
+        .unwrap();
+        fs::write(root.join("Tasks/Home.md"), "- [ ] Call Sara ⏳ 2026-12-27\n- [ ] Wash up ⏳ 2026-12-27 ⛔ so-ap12\n").unwrap();
+        let areas = "[areas.home]\nname = \"Home\"\ntasks = [\"Tasks/Home.md\", \"Tasks/Shopping.md\"]\n";
+        let statuses = "[tasks.statuses.waiting]\nsymbol = \"w\"\nname = \"Waiting\"\nnext = \"x\"\ntype = \"ON_HOLD\"\n";
+        let today = Day::parse("2026-12-27").unwrap();
+        let hidden = ExcludedFiles::default();
+        let look = |shopping: &str| {
+            fs::write(root.join(".daftar.toml"), format!("{shopping}{areas}{statuses}")).unwrap();
+            let index = Vault::index(root, None);
+            let tasks = life::listed(&config(root), &index, &hidden);
+            let work = work::listed(root, &index, &hidden);
+            (index, tasks, work)
+        };
+        let ready = |work: &daftar_core::WorkItems| -> Vec<String> {
+            let picked = work.ready(today).into_iter().flat_map(|group| group.tasks);
+            picked.map(|i| work.tasks()[i].task.text.clone()).collect()
+        };
+        let named = "[shopping]\nnote = \"Tasks/Shopping.md\"\n\n";
+
+        let (index, tasks, work) = look(named);
+        assert_eq!(tasks.iter().map(|t| t.task.text.as_str()).collect::<Vec<_>>(), ["Call Sara", "Wash up"]);
+        // Wash up waits on Soap, which is in no list and still blocks.
+        assert_eq!(ready(&work), ["Call Sara"]);
+        assert!(!work.waiting().iter().flat_map(|group| &group.tasks).any(|&i| work.tasks()[i].path == "Tasks/Shopping.md"));
+        assert_eq!(work.with_id("so-ap12").len(), 1);
+        let due = daftar_core::DueTasks::new(&tasks, today);
+        assert!(due.slipped.is_empty() && due.in_progress.is_empty() && due.ahead == 0 && due.today.len() == 2);
+        assert!(daftar_core::Upcoming::new(&tasks, today).days.is_empty());
+        assert_eq!(daftar_core::GuidedReview::lightest_day(&tasks, today, &TaskStatuses::load(root)).to_string(), "2026-12-28");
+        let areas: serde_json::Value = serde_json::from_str(&areas::lines(root, &index, &hidden, today, true).unwrap()[0]).unwrap();
+        // Its note still counts as one of the area's.
+        assert_eq!((areas[0]["open"].as_u64(), areas[0]["notes"].as_u64()), (Some(2), Some(2)));
+        let review = review::markdown(root, &index, |_| false, review::Week::before(today), today);
+        assert!(review.contains("0 tasks done") && review.contains("Call Sara") && !review.contains("Lamp"), "{review}");
+        let request = plan::Request { day: today, area: None, length: None, write: false };
+        let now = Day::parse("2026-12-26").unwrap().date().and_hms_opt(8, 0, 0).unwrap().and_utc();
+        let planned = plan::run(root, &hidden, &request, &chrono::Utc, now).unwrap().lines();
+        assert!(planned.len() == 1 && planned[0].ends_with("Call Sara"), "{planned:?}");
+        // Named by its path, with the `.md` or without; a folder does not name it.
+        let settings = config(root);
+        for (path, asked) in [("Tasks/Shopping.md", true), ("Tasks/Shopping", true), ("Tasks/", false), ("Tasks/Shop", false)] {
+            assert_eq!(life::names_the_shopping_list(&settings, Some(path)), asked, "{path}");
+        }
+
+        let (_, tasks, work) = look("");
+        assert_eq!(tasks.len(), 8);
+        assert_eq!(ready(&work), ["Call Sara", "Rope", "Lamp", "Paint"]);
+    }
+
+    #[test]
+    fn shopping_takes_a_section_and_a_move() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path();
+        fs::write(root.join(".daftar.toml"), "[shopping]\nnote = \"Shop.md\"\n").unwrap();
+        fs::write(root.join("Shop.md"), "## Food\n\n- [ ] Bread\n").unwrap();
+        let text = || fs::read_to_string(root.join("Shop.md")).unwrap();
+        let day = Day::today();
+        assert_eq!(run_in(root, &["shopping", "add", "olive", "oil", "--section", "Market"]), Ok(()));
+        assert_eq!(text(), format!("## Food\n\n- [ ] Bread\n\n## Market\n\n- [ ] olive oil ➕ {day}\n"));
+        assert_eq!(run_in(root, &["shopping", "add", "Bread", "--section", "Market", "--move"]), Ok(()));
+        assert_eq!(text(), format!("## Food\n\n## Market\n\n- [ ] olive oil ➕ {day}\n- [ ] Bread\n"));
+        assert_eq!(run_in(root, &["shopping", "move", "olive", "oil", "--section", "Food"]), Ok(()));
+        assert_eq!(text(), format!("## Food\n\n- [ ] olive oil ➕ {day}\n\n## Market\n\n- [ ] Bread\n"));
+        assert!(run_in(root, &["shopping", "add", "Tea", "--move"]).is_err(), "--move needs a section");
+        assert!(run_in(root, &["shopping", "move", "Tea", "--section", "Food"]).is_err());
+        assert!(run_in(root, &["shopping", "move", "Bread", "--section", "#"]).is_err(), "no section is named");
     }
 
     /// docs/specs/redesign.md, case 63: `--area` keeps one area's tasks,

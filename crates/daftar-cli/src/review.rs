@@ -10,7 +10,7 @@ use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 
-use daftar_core::{CalendarWeek, Day, Git, ParsedTask, TaskStatuses, TaskType, Vault, VaultIndex};
+use daftar_core::{CalendarWeek, Day, Git, ParsedTask, ShoppingList, TaskStatuses, TaskType, Vault, VaultIndex};
 
 use crate::check;
 
@@ -52,6 +52,7 @@ struct Found<'a> {
 /// and the week ahead starts there.
 pub fn markdown(root: &Path, index: &VaultIndex, hidden: impl Fn(&str) -> bool, week: Week, today: Day) -> String {
     let statuses = TaskStatuses::load(root);
+    let now = today.to_string();
     let mut tasks: Vec<Found> = Vec::new();
     for (path, note) in &index.notes {
         if hidden(path) || CalendarWeek::is_week_note(path) {
@@ -60,22 +61,28 @@ pub fn markdown(root: &Path, index: &VaultIndex, hidden: impl Fn(&str) -> bool, 
         tasks.extend(note.parsed.tasks.iter().map(|task| Found { path, task }));
     }
     tasks.sort_by(|a, b| (a.path, a.task.line).cmp(&(b.path, b.task.line)));
+    let warnings: Vec<(&Found, String)> =
+        tasks.iter().flat_map(|t| check::task_problems(t.task, &statuses, &now).into_iter().map(move |(_, what)| (t, what))).collect();
+    // What is bought is no work done: the lists leave the shopping list's note out.
+    let shopping = ShoppingList::note(&crate::config(root));
+    let tasks: Vec<&Found> = tasks.iter().filter(|t| shopping.as_deref() != Some(t.path)).collect();
     let kind = |t: &Found| statuses.kind(t.task.status);
     let open = |t: &&Found| matches!(kind(t), TaskType::Todo | TaskType::InProgress | TaskType::OnHold);
     let ahead = Week { from: today, to: today.adding_days(6) };
-    let now = today.to_string();
 
     let done: Vec<&Found> =
-        tasks.iter().filter(|t| kind(t) == TaskType::Done && t.task.done.as_deref().is_some_and(|d| week.holds(d))).collect();
-    let cancelled: Vec<&Found> =
-        tasks.iter().filter(|t| kind(t) == TaskType::Cancelled && t.task.cancelled.as_deref().is_some_and(|d| week.holds(d))).collect();
-    let mut overdue: Vec<&Found> = tasks.iter().filter(open).filter(|t| t.task.due.as_deref().is_some_and(|d| d < now.as_str())).collect();
+        tasks.iter().copied().filter(|t| kind(t) == TaskType::Done && t.task.done.as_deref().is_some_and(|d| week.holds(d))).collect();
+    let cancelled: Vec<&Found> = tasks
+        .iter()
+        .copied()
+        .filter(|t| kind(t) == TaskType::Cancelled && t.task.cancelled.as_deref().is_some_and(|d| week.holds(d)))
+        .collect();
+    let mut overdue: Vec<&Found> =
+        tasks.iter().copied().filter(open).filter(|t| t.task.due.as_deref().is_some_and(|d| d < now.as_str())).collect();
     overdue.sort_by(|a, b| a.task.due.cmp(&b.task.due));
-    let mut coming: Vec<&Found> = tasks.iter().filter(open).filter(|t| t.task.day().is_some_and(|d| ahead.holds(d))).collect();
+    let mut coming: Vec<&Found> = tasks.iter().copied().filter(open).filter(|t| t.task.day().is_some_and(|d| ahead.holds(d))).collect();
     coming.sort_by(|a, b| a.task.day().cmp(&b.task.day()));
-    let progress: Vec<&Found> = tasks.iter().filter(|t| kind(t) == TaskType::InProgress).collect();
-    let warnings: Vec<(&Found, String)> =
-        tasks.iter().flat_map(|t| check::task_problems(t.task, &statuses, &now).into_iter().map(move |(_, what)| (t, what))).collect();
+    let progress: Vec<&Found> = tasks.iter().copied().filter(|t| kind(t) == TaskType::InProgress).collect();
     let behind = meetings(root, week);
     let next = meetings(root, ahead);
     let changes = changes(root, week, &hidden);
