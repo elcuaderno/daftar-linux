@@ -36,7 +36,7 @@ The **late day** is the 📅 when there is one, else the ⏳. The oldest late da
 
 ### 2.1 The lightest day
 
-Of the six days after today, the one with the fewest open tasks whose day (📅, else ⏳) it is; the earliest of those that are equal. It is worked out again after each answer, so a run of `W` spreads the tasks over the week. Every task of the vault's lists counts, whatever the focus.
+Of the six days after today, the one with the fewest open tasks whose day (📅, else ⏳) it is; the earliest of those that are equal. It is worked out again after each answer, so a run of `W` spreads the tasks over the week. Every task of the vault's lists counts, whatever the focus; the shopping list's ([shopping-list.md](shopping-list.md)) do not.
 
 ## 3. The week ahead
 

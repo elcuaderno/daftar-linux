@@ -171,6 +171,8 @@ Two task lists beside Today:
 - **Ready**: the open tasks that are not `ON_HOLD`, not blocked, and whose start (`🛫`) and scheduled (`⏳`) days, where they have them, are today or earlier. A task with neither date is ready. Grouped by note, then heading; inside a group, by due day (none last), then priority, then position.
 - **Waiting**: the open tasks that are `ON_HOLD` or have a `waiting` field. Grouped by the `waiting` value (case-insensitive, its wikilink's display text when it is one), those with none under **Someone**; inside a group, the oldest `⏳` first, then position.
 
+The tasks of the shopping list's note are in neither ([shopping-list.md](shopping-list.md) §1).
+
 The apps compute both lists directly by these rules, and the CLI (§8) and the MCP server (§9) give the same lists.
 
 ## 7. Queries

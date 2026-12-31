@@ -315,10 +315,13 @@
       "shopping-list": {
         "state": "released",
         "version": "0.87.0",
-        "note": "The drawer's row and the launcher shortcut are there only when the vault sets `shopping.note`.",
+        "note": "The drawer's row and the launcher shortcut are there only when the vault sets `shopping.note`. The rules of 2026-12-31, the share target and the widget: unreleased.",
         "evidence": [
           "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/ShoppingList.kt#ShoppingList",
-          "app/src/main/kotlin/me/parham1995/notes/feature/shopping/ShoppingScreen.kt#ShoppingScreen"
+          "app/src/main/kotlin/me/parham1995/notes/feature/shopping/ShoppingScreen.kt#ShoppingScreen",
+          "core/markdown/src/main/kotlin/me/parham1995/notes/markdown/SharedItems.kt#SharedItems",
+          "app/src/main/kotlin/me/parham1995/notes/feature/shopping/ShoppingShareActivity.kt#ShoppingShareActivity",
+          "app/src/main/kotlin/me/parham1995/notes/widget/ShoppingWidget.kt#ShoppingAppWidget"
         ]
       }
     }

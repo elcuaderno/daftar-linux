@@ -713,7 +713,7 @@
       "shopping-list": {
         "state": "released",
         "version": "0.45.0",
-        "note": "`shopping`.",
+        "note": "`shopping`; not yet: the rules of 2026-12-31.",
         "evidence": [
           "crates/daftar-core/src/shopping_list.rs",
           "crates/daftar-cli/src/life.rs"
