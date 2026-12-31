@@ -717,7 +717,7 @@
         "parts": [
           {
             "what": "the rules of 2026-12-31",
-            "version": null
+            "version": "0.46.0"
           }
         ],
         "evidence": [
