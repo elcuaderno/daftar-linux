@@ -21,7 +21,7 @@ A version is the first release that has the spec. "In part" is a release that ha
 | [The holidays of a place, and the day picker](calendar-events.md) | 0.16.0 | 0.14.0 | not yet | 0.14.0 | `daftar-cli`: `events`. |
 | [Pictures from the web, only when asked](remote-images.md) | 0.16.0 | 0.18.0 | 0.61.0 | – | |
 | [New Task, and the created date in the task form](new-task.md) | 0.19.0 | 0.22.0 | 0.62.0 | – | |
-| [Quick add: a new task typed as one line](quick-add.md) | next release | not yet | 0.78.0 | – | macOS: New Task and quick capture; Today's field adds a task for today and reads no words. |
+| [Quick add: a new task typed as one line](quick-add.md) | 0.46.0 | not yet | 0.78.0 | – | macOS: New Task and quick capture; Today's field adds a task for today and reads no words. |
 | [daftar-cli for a program: `--json` and `fmt --stdin`](cli-json.md) | 0.20.0 | 0.25.0 | – | 0.23.0 | macOS: runs it. Linux: runs it for Problems and the formatter. Android: `daftar-cli` cannot run there. |
 | [The Problems panel, and formatting a note on leaving the editor](problems-and-format.md) | 0.20.0 | 0.25.0 | – | – | Android: `daftar-cli` cannot run there. |
 | [Review Cards: the drills in the app](drill-review.md) | 0.20.0 | not yet | not yet | 0.20.0 | `daftar-cli`: `drill`, and the MCP tools. |
