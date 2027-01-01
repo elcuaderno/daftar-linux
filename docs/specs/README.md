@@ -21,7 +21,7 @@ A version is the first release that has the spec. "In part" is a release that ha
 | [The holidays of a place, and the day picker](calendar-events.md) | 0.16.0 | 0.14.0 | not yet | 0.14.0 | `daftar-cli`: `events`. |
 | [Pictures from the web, only when asked](remote-images.md) | 0.16.0 | 0.18.0 | 0.61.0 | – | |
 | [New Task, and the created date in the task form](new-task.md) | 0.19.0 | 0.22.0 | 0.62.0 | – | |
-| [Quick add: a new task typed as one line](quick-add.md) | not yet | not yet | 0.78.0 | – | macOS: Today's field adds a task for today and reads no words. |
+| [Quick add: a new task typed as one line](quick-add.md) | next release | not yet | 0.78.0 | – | macOS: New Task and quick capture; Today's field adds a task for today and reads no words. |
 | [daftar-cli for a program: `--json` and `fmt --stdin`](cli-json.md) | 0.20.0 | 0.25.0 | – | 0.23.0 | macOS: runs it. Linux: runs it for Problems and the formatter. Android: `daftar-cli` cannot run there. |
 | [The Problems panel, and formatting a note on leaving the editor](problems-and-format.md) | 0.20.0 | 0.25.0 | – | – | Android: `daftar-cli` cannot run there. |
 | [Review Cards: the drills in the app](drill-review.md) | 0.20.0 | not yet | not yet | 0.20.0 | `daftar-cli`: `drill`, and the MCP tools. |
@@ -54,7 +54,7 @@ A version is the first release that has the spec. "In part" is a release that ha
 | [The guided review: the late tasks one at a time, then the week ahead](guided-review.md) | 0.44.0 | not yet | 0.87.0 | 0.45.0 | macOS: File › Review Late Tasks…, with keys. Android: From Today's Slipped head and the drawer; the phone has no Review place. Finish's words are a toast.. `daftar-cli`: `late`, and the MCP `late_tasks`.. |
 | [Trackers: one tap that writes a line in a note](trackers.md) | 0.44.0 | not yet | 0.87.0 | 0.45.0 | macOS: a card on Today, and a page. Android: The card on Home and Today, the page, the widget and the `tracker` rule.. `daftar-cli`: `track`, the MCP `trackers` and `log_tracker`, and the rule in `agenda --notify`.. |
 | [Dates ahead: what expires, and what comes each year](dates-ahead.md) | 0.44.0 | not yet | 0.87.0 | 0.45.0 | macOS: a page, a line on Today and the reader's mark. Android: The page, Today's line, the reading view's mark and the `ahead` rule. A note opens at the field's heading, not at its line.. `daftar-cli`: `ahead`, the MCP `dates_ahead`, and the rule in `agenda --notify`.. |
-| [The shopping list: one note as a list for the shop](shopping-list.md) | 0.44.0 | not yet | 0.87.0 | 0.45.0 | macOS: a page, with a field that adds an item or a pasted list; the rules of 2026-12-31 in the next release. Android: The drawer's row and the launcher shortcut are there only when the vault sets `shopping.note`. The rules of 2026-12-31, the share target and the widget are there since 0.88.0.. `daftar-cli`: `shopping`, with `add` and `move`.; the rules of 2026-12-31 since 0.46.0. |
+| [The shopping list: one note as a list for the shop](shopping-list.md) | 0.44.0 | not yet | 0.87.0 | 0.45.0 | macOS: a page, with a field that adds an item or a pasted list; the rules of 2026-12-31 since 0.45.1. Android: The drawer's row and the launcher shortcut are there only when the vault sets `shopping.note`. The rules of 2026-12-31, the share target and the widget are there since 0.88.0.. `daftar-cli`: `shopping`, with `add` and `move`.; the rules of 2026-12-31 since 0.46.0. |
 
 <!-- /features -->
 
