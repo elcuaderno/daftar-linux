@@ -56,6 +56,15 @@ A card `Tonight's read` with the note's title, then its folder's name and `N min
 
 The app does not say that a note was read, and keeps no count: an open note is not a read one. A habit tracker is the person's own.
 
+### 4.1 The Today page
+
+A desktop app shows the note on its Today page (`redesign.md` §7) too, since its home page is only there while no note is open.
+
+- **The card** `Tonight's read` has the title, the folder's name, `N min` and `Another one`, as the home page's has. In the short layout it stands after Slipped and waiting, and in the full one after the job search; in both, the dates near and the links or the weekly review come after it.
+- **The chip** `Tonight's read · N min` is the last of the chips under the summary, before the day's holidays, and scrolls to the card. Do today may list fifty tasks, and the card is under them.
+- Neither is there when the home page has no card, nor under a focus: the note belongs to no area's work.
+- Both pages name the same note, and `Another one` on one of them changes the other.
+
 ## 5. The notification
 
 A fourth kind of notification rule (`notification-rules.md`, `more-vault-settings.md` §5):
@@ -87,4 +96,5 @@ The notes of tests 3 to 5 are `Learning/A.md` to `Learning/H.md`, and each fits 
 6. `theFoldersAreAPath`: `folders = ["/Learning/"]`, `exclude = ["Learning/References", "Learning/Fruits.md"]` takes `Learning/Go/Maps.md`, and not `Learning/Go/Go.md` (a folder note), `Learning2/X.md`, `Learning/References/X.md`, `Learning/Fruits.md` or `Tasks/X.md`.
 7. `theWordsAreOfTheProse`: `---\ntags: a b c\n---\nDon't stop.\n\n` then a fence of `yaml` with `a: b` and then `می‌خواهم بروم` has 4 words. 1000 words are 5 minutes, 10 are 1.
 8. `offWithNoFolders`: with no `folders` nothing is picked, and the rule does not ring.
-9. `aTonightRule`: `tonight = true` and `at = "22:30"` is a rule titled `Tonight's read`; `tonight = false`, or `tonight = true` beside `heading`, is none.
+9. `tonightOnToday` (an app with a Today page that shows it): with a note of 11 minutes the chip is `Tonight's read · 11 min` and goes to the card; with no note there is no chip and no card.
+10. `aTonightRule`: `tonight = true` and `at = "22:30"` is a rule titled `Tonight's read`; `tonight = false`, or `tonight = true` beside `heading`, is none.

@@ -347,7 +347,8 @@ Today keeps the four parts Parham reads every day (decision 4) and gives the res
 3. **Do today:** one list (§7.2). Quick add stands right above it, as `TodayQuickAdd` stands above the first list on macOS now. When the list is empty, it is the empty state `Nothing due today` in its compact style (§11.1), with **Show Upcoming**.
 4. **Next in the job search:** the next booked event from now on, with its Preparation link and `N more booked · Job Search`, as [job-board.md](job-board.md) §2 says. When the vault has applications and none is booked, one muted line `Nothing booked` and a **Job Search** link, so the part keeps its place; with no application in the vault, the part is absent.
 5. **Slipped and waiting:** one card with two groups (§7.3). It is absent when both are empty.
-6. **The links:** one row of chips at the bottom (§7.5): the weekly review, and the holidays ahead.
+6. **Tonight's read:** the card of [tonights-read.md](tonights-read.md) §4.1, on an app that shows it here. It is absent with no note for tonight and under a focus.
+7. **The links:** one row of chips at the bottom (§7.5): the weekly review, and the holidays ahead.
 
 Each task is shown once on the page: a task in Do today is never in Slipped and waiting.
 
@@ -378,7 +379,7 @@ On Android the day is at the end of the row's title line instead of a mark in fr
 ### 7.4 The summary and the chips
 
 - **The summary** (§12.3): `<date>` · `<n> meetings` · `<n> overdue` · `<n> due` · `free <length>`, each part but the date left out at 0. The date is the weekday, day and month (`Tuesday 1 December`), with the Jalali date after it in parentheses when `appearance.persian_calendar` is on; the free time is the day's free time left from now, written as `Timeline.duration` writes it (`free 3h 30m`).
-- **The chips**, one row under the summary, each left out at 0, in this order: `N in progress`, `N slipped`, `N waiting`, `N cards due`, then today's own holidays and feasts. A chip that names a part of the page scrolls to it; `cards due` opens Review Cards. On Linux the row is an `adw::WrapBox` (§15), in place of the `gtk::FlowBox` of today.
+- **The chips**, one row under the summary, each left out at 0, in this order: `N in progress`, `N slipped`, `N waiting`, `N cards due`, `Tonight's read · N min` ([tonights-read.md](tonights-read.md) §4.1), then today's own holidays and feasts. A chip that names a part of the page scrolls to it; `cards due` opens Review Cards. On Linux the row is an `adw::WrapBox` (§15), in place of the `gtk::FlowBox` of today.
 - What leaves the header: macOS's `done this week` goes to the Review page's header; Linux's `N this week`, `N ready` and `N waiting` buttons (`win.ready`, `win.waiting`) go to the sidebar's counts (§3.2).
 
 ### 7.5 The links
